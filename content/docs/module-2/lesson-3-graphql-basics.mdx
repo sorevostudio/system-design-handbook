@@ -1,0 +1,331 @@
+---
+title: "GraphQL Basics"
+description: The fixed thali vs the build-your-own plate — asking for exactly the data you need.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+GraphQL lets the client **write down exactly which pieces of data it
+wants — across many related things — and get it all back in one single
+request**, instead of ordering several fixed plates and throwing half the
+food away.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Remember our restaurant from Lesson 1? It serves **fixed thalis** — set
+plates. The "Standard Thali" always comes with rice, dal, two sabzis,
+roti, papad, and a sweet. No changes allowed.
+
+Now imagine you only want **roti and dal**. Your options at the fixed-thali
+restaurant:
+
+- Order the full thali and **waste** the rice, sabzis, papad, and sweet.
+  (You got *too much* — this is called **over-fetching**.)
+- Or you discover the thali doesn't include curd, which you also want —
+  so you place a **second order** just for curd, and wait again.
+  (One order wasn't *enough* — this is called **under-fetching**.)
+
+Feeding one person just took two orders and a pile of wasted food.
+
+Now imagine a different restaurant across the street: a
+**build-your-own-plate counter**. You take a slip of paper and write:
+
+> "1 roti, small dal, small curd, no rice, no sweet."
+
+You hand over **one slip**, and **one plate** comes back with exactly
+those things. Nothing wasted, nothing missing, one trip.
+
+There's a catch, though. The fixed-thali kitchen is blazingly fast —
+they pre-make identical thalis all day and can even keep a few ready on
+the counter. The build-your-own kitchen must **read every slip and
+assemble every plate individually**. A customer can also write a
+monster slip — "40 items, each in a custom size" — that ties up the
+kitchen while the queue grows behind them.
+
+**REST is the fixed thali: fast, simple, sometimes wasteful. GraphQL is
+the build-your-own plate: exactly what you asked for, in one trip, but
+the kitchen works harder for every order.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+GraphQL (a *query language* for APIs, created at Facebook) changes who
+decides the shape of the response:
+
+| Thali counter piece | GraphQL piece | What it does |
+|---|---|---|
+| The slip where you write your plate | **Query** | A text description of exactly which fields you want, sent by the client |
+| The list of everything the kitchen stocks | **Schema** | A published, typed catalog of every data type and field the API can serve |
+| The cooks who fetch each item | **Resolvers** | Server functions, one per field, that know how to fetch that piece of data |
+| One counter for all orders | **Single endpoint** | Almost always just `POST /graphql` — the query in the body says everything |
+
+In REST, the **server** decides response shapes: `GET /users/42` returns
+the full fixed user object. In GraphQL, the **client** decides. To show a
+profile screen with a user's name, their last 3 posts, and each post's
+like count, the client sends one query:
+
+```graphql
+{
+  user(id: 42) {
+    name
+    posts(last: 3) {
+      title
+      likeCount
+    }
+  }
+}
+```
+
+With REST this screen might need `GET /users/42`, then `GET
+/users/42/posts`, then one more call per post for likes — several round
+trips, each returning extra unwanted fields. With GraphQL: **one request,
+one response, exactly those fields, nothing more.**
+
+(For changing data, GraphQL has **mutations** — the same idea, but for
+writes. And the schema is *typed*: the server publishes exactly what
+fields exist and their types, so tools can auto-complete queries and catch
+mistakes before sending.)
+
+## 4. Why this exists
+
+<a id="why" />
+
+GraphQL was born from a very specific pain: **mobile apps on slow
+networks**. Around 2012, Facebook's mobile app needed rich screens
+(news feed: posts + authors + comments + like counts + photos...), but
+building them from fixed REST endpoints meant:
+
+- **Many round trips per screen.** On a 3G connection where every round
+  trip costs half a second, five sequential calls means a visibly slow
+  app.
+- **Over-fetching on metered data.** Fixed responses carried dozens of
+  fields the screen never displayed — wasted bytes users were paying for.
+- **Endpoint explosion.** Teams kept creating special-purpose endpoints
+  (`/feed_for_iphone_v3`) for each screen, which multiplied into an
+  unmaintainable pile.
+
+GraphQL flips the model: publish one flexible, typed catalog (the schema)
+and let each screen ask for its exact shape. New screen? No new endpoint —
+just a new query. Frontend and backend teams stop blocking each other.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The same profile screen, built both ways:
+
+<CompareDiagrams>
+<CompareCol label="REST — three fixed plates, two of them wasteful">
+
+```mermaid
+flowchart TB
+    App[App: profile screen] -->|GET /users/42| S[REST API]
+    App -->|GET /users/42/posts| S
+    App -->|GET /posts/7/likes| S
+    S --> R1[Full user object\n30 fields, need 2]
+    S --> R2[Full posts list\nneed only 3 titles]
+    S --> R3[Likes data]
+```
+
+</CompareCol>
+<CompareCol label="GraphQL — one slip, one exact plate">
+
+```mermaid
+flowchart TB
+    App[App: profile screen] -->|one query:\nname, 3 post titles,\nlike counts| G[GraphQL endpoint]
+    G --> Rs[Resolvers fetch\neach field]
+    Rs --> DB[(Same databases\nunderneath)]
+    G -->|one response\nexactly those fields| App
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Notice the databases underneath are the same. GraphQL changes the
+**conversation between client and server**, not how data is stored.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+What happens when the app loads that profile screen via GraphQL:
+
+1. **The client writes one query** naming exactly the fields the screen
+   needs, and sends it as the body of a single `POST /graphql` request.
+2. **The server validates the query against the schema.** Asking for a
+   field that doesn't exist? Instant, precise error — before any database
+   is touched.
+3. **The server walks the query, calling resolvers.** The `user` resolver
+   fetches user 42; inside it, the `posts` resolver fetches that user's
+   last 3 posts; inside *those*, the `likeCount` resolver runs for each
+   post.
+4. **Danger point:** naive resolvers call the database once *per field per
+   item* — 1 user + 1 posts-list + 3 like-counts = 5 queries, and it
+   explodes with list size. This is the famous **N+1 problem**, solved by
+   batching tools (commonly called "dataloaders") that merge those lookups.
+5. **The results are assembled into one JSON response** shaped exactly
+   like the query, and sent back.
+6. **Failure case:** GraphQL usually returns `200 OK` even for failures,
+   with an `errors` list inside the body — one part of your query can
+   succeed while another part fails. Powerful, but it breaks the
+   status-code habits from Lesson 2, and clients must check the body.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**GitHub** ran a famous public REST API for years (Lesson 1) — and then
+also launched a public **GraphQL API** (its API v4), explaining openly
+that integrators often needed several REST calls and lots of unused fields
+to build one view. With the GraphQL version, a tool that wants "this
+repository's name, its 5 newest issues, and each issue's author" gets it
+in exactly one request.
+
+The fact that GitHub runs **both** APIs side by side is itself the lesson:
+GraphQL didn't kill REST. Each style pays off for different consumers —
+simple integrations still use REST; data-rich dashboards lean on GraphQL.
+
+*This is a simplified, educational summary based on GitHub's own public
+API documentation and announcements — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Adopting GraphQL because it's trendy.** If your API is a handful of
+  simple, flat endpoints, GraphQL adds a schema, resolvers, and new
+  tooling for no benefit. REST was fine.
+- **Ignoring the N+1 problem.** Resolvers that individually query the
+  database turn one innocent-looking query into hundreds of database
+  hits. Batching is not optional at any real scale.
+- **No limits on query depth or cost.** GraphQL lets clients ask for
+  `friends { friends { friends { ... } } }`. Without depth limits and
+  query-cost budgets, one query — malicious or accidental — can flatten
+  your server. This is a real security issue, not a nicety.
+- **Assuming HTTP caching still works.** Everything is a `POST` to one
+  URL, so the web's built-in GET caching (Lesson 1's superpower) does
+  nothing. You must design caching deliberately.
+- **Treating `200 OK` as success.** Errors live in the response body.
+  Monitoring that only watches status codes will report a burning GraphQL
+  service as perfectly healthy.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Either style is effortless. Honestly, REST is *less* work
+to set up — GraphQL's schema and resolvers are an upfront investment.
+
+**10,000 users, mobile-heavy:** GraphQL starts earning its keep. Screens
+that needed 5 REST round trips now cost 1, which users on slow networks
+actually feel. Bandwidth drops because responses carry no unused fields.
+Meanwhile the REST camp is handling the same pressure by hand-building
+combined endpoints — which works, but multiplies endpoints to maintain.
+
+**1,000,000 users:** GraphQL's costs surface. Every query is custom, so
+you can't cache responses at the edge the way you cache `GET /menu` —
+teams add "persisted queries" (pre-registered, whitelisted queries) to
+claw caching and safety back. Query cost analysis becomes mandatory so one
+deep query can't act as a self-inflicted denial-of-service. And with many
+teams owning many data types, companies split the schema across services
+and stitch it together ("federation"). REST at the same scale has the
+opposite problem set: endpoint sprawl and chatty clients, but trivially
+cacheable, predictable load per endpoint.
+
+**Neither wins outright at scale — they fail in different, well-known
+ways, and mature companies often run both.**
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Exact data vs server effort.** GraphQL eliminates over- and
+  under-fetching, but every response is assembled to order. REST's fixed
+  plates are wasteful and *cheap to serve*.
+- **One flexible endpoint vs easy caching.** REST's cacheable GETs are a
+  scaling gift. GraphQL trades that away and makes you rebuild caching
+  yourself.
+- **Client freedom vs server safety.** The more shapes clients can ask
+  for, the harder it is to guarantee every shape is fast and safe. Fixed
+  endpoints are a form of protection.
+- **Typed schema vs upfront cost.** The schema gives auto-completion,
+  validation, and self-documentation — after you invest in designing and
+  maintaining it.
+- **Rule of thumb:** many client types, rich nested data, slow networks →
+  GraphQL shines. Simple resource CRUD, public API for third parties,
+  heavy caching needs → REST shines.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"REST vs GraphQL — how do you choose?"* — here's
+a clean, spoken answer:
+
+> "REST exposes fixed resources on multiple endpoints, and the server
+> decides response shapes; GraphQL exposes one endpoint with a typed
+> schema, and the client specifies exactly which fields it wants, across
+> nested relationships, in a single request. GraphQL solves REST's two
+> classic pains — over-fetching, where fixed responses carry unused
+> fields, and under-fetching, where one screen needs several round trips.
+> The price: you lose plain HTTP caching since everything is a POST to
+> one URL, resolvers can cause N+1 database query explosions without
+> batching, and you must enforce query depth and cost limits or one deep
+> query can take the server down. So I'd pick GraphQL for diverse clients
+> and data-rich screens — especially mobile — and REST for simple CRUD,
+> third-party-facing APIs, and anything that leans on edge caching. They
+> also coexist fine; GitHub publicly runs both."
+
+Interviewers are listening for: can you name **over-fetching,
+under-fetching, caching loss, and N+1** — and do you answer "it depends"
+with real criteria instead of picking a religion?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Take an Instagram-style profile screen: username, bio, follower count,
+and the 6 latest posts with their thumbnail and like count.
+
+1. List every REST call needed to build it with these endpoints:
+   `GET /users/:id`, `GET /users/:id/posts`, `GET /posts/:id/likes`.
+   Count the round trips.
+2. Write the single GraphQL query (rough syntax is fine) that fetches the
+   same screen.
+3. Count roughly how many *database* lookups a naive GraphQL server makes
+   for your query. Where does the N+1 problem bite?
+4. Decide: which style would you pick for this app if 90% of your users
+   are on mobile? Defend it in two sentences.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"REST serves fixed thalis. GraphQL lets you write your own plate — and
+makes the kitchen work for it."**
+
+Whenever someone says "should we use GraphQL?", picture the two counters:
+pre-made plates flying out fast (some food wasted, some trips repeated)
+vs custom slips assembled to order (nothing wasted, one trip, busier
+kitchen). Then ask which pain your app actually has.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the thali vs build-your-own-plate story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the REST vs GraphQL diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="WebSocket basics — when request/response isn't enough."
+    href="/docs/module-2/lesson-4-websocket-basics"
+  />
+</Cards>

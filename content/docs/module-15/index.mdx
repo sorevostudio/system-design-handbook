@@ -1,0 +1,100 @@
+---
+title: "Module 15: The Interview Framework"
+description: A repeatable 9-step plan for any System Design interview, one full worked example, and the moves that make candidates pass or fail.
+---
+
+## What you'll learn in this module
+
+Everything in this course so far taught you the *building blocks* — load
+balancers, caches, databases, queues, replication, sharding. This module
+teaches you how to **use all of it inside 45 minutes, under pressure, while
+a stranger watches you think**.
+
+That situation is the System Design interview, and it has a secret: **the
+question almost never matters**. "Design Instagram," "Design WhatsApp,"
+"Design a URL shortener" — they all get answered with the *same sequence of
+steps*. Interviewers are not testing whether you have memorized the
+Instagram architecture. They are testing whether you have a **method**.
+
+## Why a framework beats improvising
+
+Imagine two students in the same exam:
+
+- Student A reads the question and starts writing whatever comes to mind
+  first. Sometimes it's brilliant. Sometimes they spend 30 minutes on one
+  small part and never finish. Under stress, their mind goes blank.
+- Student B has a fixed plan: read the question twice, list what's asked,
+  answer in a known order, keep an eye on the clock. Even on a bad day,
+  they produce a complete, structured answer.
+
+Student B wins almost every time — not because they are smarter, but
+because **a repeatable framework removes decisions you don't need to make
+in the moment**. You never wonder "what should I do next?" — you already
+know. All your brainpower goes into the actual design.
+
+A framework also protects you from the two most common ways candidates
+fail:
+
+1. **Jumping straight to technology** ("I'll use Kafka and Redis!") before
+   anyone knows what the system even needs to do.
+2. **Running out of time** because there was no plan for the 45 minutes.
+
+## The three lessons
+
+<Cards>
+  <Card
+    title="Lesson 1 — The 9-Step Framework"
+    description="The complete repeatable plan, step by step, with timings for a 45-minute interview."
+    href="/docs/module-15/lesson-1-the-9-step-framework"
+  />
+  <Card
+    title="Lesson 2 — Worked Example: Design a Photo-Sharing App"
+    description="A realistic interview transcript applying all 9 steps end-to-end, with commentary on every move."
+    href="/docs/module-15/lesson-2-worked-example"
+  />
+  <Card
+    title="Lesson 3 — Red Flags and Power Moves"
+    description="What makes candidates fail, what makes them shine, and a checklist you can memorize."
+    href="/docs/module-15/lesson-3-red-flags-and-power-moves"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="An interviewer says 'Design Instagram,' and the candidate opens with 'I'd use Kafka, Redis, and Cassandra.' Why is this a red flag?"
+  options={[
+    "Those tools are outdated, and the interviewer expects newer ones",
+    "Nobody has clarified what the system needs to do yet — technology chosen before requirements is Student A writing before reading the question",
+    "The candidate should have started by estimating the number of servers instead",
+    "Naming specific tools is forbidden — interviews should stay abstract"
+  ]}
+  answer={1}
+  explanation="Requirements come first because every later step feeds on them. Jumping straight to technology is one of the two most common ways candidates fail — the tools might even be right, but there is no way to know yet."
+/>
+
+<Quiz
+  question="Which step of the 9-step framework should get the biggest slice of your 45 minutes, and why?"
+  options={[
+    "Step 1, clarifying requirements — everything else depends on it, so spend 20 minutes there",
+    "Step 2, estimating scale — precise numbers are what interviewers grade hardest",
+    "Step 6, the deep dive — going deep into one or two components is where hires are actually decided",
+    "Step 9, the final summary — the last impression is the one that sticks"
+  ]}
+  answer={2}
+  explanation="The early steps matter but must stay crisp — around 5 minutes each. The deep dive gets roughly 12 minutes because showing real depth on one component is what separates a pass from a polite rejection."
+/>
+
+<Quiz
+  question="Interview judgment call: you glance at the clock — minute 25 of 45 — and you still have not drawn the high-level design. What do you do?"
+  options={[
+    "Keep going carefully in order — a thorough answer beats a finished one",
+    "Go silent for a couple of minutes to think through the fastest path forward",
+    "Restart the interview approach from step 1 to avoid building on rushed work",
+    "Compress — tell the interviewer you are speeding up, sketch the high-level design now, and protect time for the deep dive"
+  ]}
+  answer={3}
+  explanation="The framework includes the clock: check it at every step boundary and compress when behind, out loud. Going silent is its own failure — the interviewer cannot give credit for thoughts they never heard."
+/>

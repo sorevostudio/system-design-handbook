@@ -1,0 +1,89 @@
+---
+title: "Module 7: File and Media Storage"
+description: Object storage, image and video upload, video processing, CDN delivery, and metadata storage.
+---
+
+Apps aren't just rows in a database — they're photos, videos, voice notes,
+and PDFs. This module is about where those big files live, how they get
+uploaded without melting your servers, how one video becomes hundreds of
+playable pieces, and how they reach users fast from anywhere on Earth.
+
+## The journey through this module
+
+1. **Object storage** — the cloakroom-with-tokens model (S3-style) that
+   every big app uses instead of folders on a disk.
+2. **Image upload** — presigned URLs, background resizing, and the
+   Instagram-style photo flow.
+3. **Video upload and processing** — chunked uploads, transcoding, and
+   adaptive streaming, the YouTube way.
+4. **CDN delivery and metadata** — branch libraries near every user, plus
+   the catalog that keeps track of every file, with Netflix as the
+   extreme example.
+
+<Cards>
+  <Card
+    title="Lesson 1: Object Storage"
+    description="A cloakroom with tokens — buckets, keys, durability, and why files don't belong on your server's disk."
+    href="/docs/module-7/lesson-1-object-storage"
+  />
+  <Card
+    title="Lesson 2: Image Upload"
+    description="The passport photo studio — presigned URLs, direct uploads, background resizing, and Instagram's photo flow."
+    href="/docs/module-7/lesson-2-image-upload"
+  />
+  <Card
+    title="Lesson 3: Video Upload and Processing"
+    description="A book printed in every edition — chunked uploads, transcoding, segments, and YouTube's pipeline."
+    href="/docs/module-7/lesson-3-video-upload-and-processing"
+  />
+  <Card
+    title="Lesson 4: CDN Delivery and Metadata"
+    description="Branch libraries and the card catalog — edge caching, signed URLs, metadata databases, and Netflix Open Connect."
+    href="/docs/module-7/lesson-4-cdn-delivery-and-metadata"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="Interview question: how should an Instagram-scale app receive millions of photo uploads without melting its API servers?"
+  options={[
+    "Send photos through the API servers, but add more servers whenever uploads spike",
+    "Give the phone a short-lived presigned URL so it uploads straight to object storage, then process copies in the background",
+    "Have users email photos to the platform, which processes them in batches overnight",
+    "Compress every photo on the phone so the API servers only receive tiny files"
+  ]}
+  answer={1}
+  explanation="Routing image bytes through your API servers is the classic mistake — it works in the demo and melts in production. The one-time permission slip lets heavy bytes skip your servers entirely."
+/>
+
+<Quiz
+  question="Why does YouTube transcode every uploaded video into many qualities cut into small segments, instead of just serving the original file?"
+  options={[
+    "So any device on any network can start playing fast and switch quality as the connection changes",
+    "Because original video files are illegal to distribute without conversion",
+    "To make the video smaller so it fits under the object storage size limit",
+    "Because browsers can only play videos shorter than a few seconds at a time"
+  ]}
+  answer={0}
+  explanation="Like a book printed in every edition: a 2 GB original would buffer forever on a phone on mobile data. A ladder of qualities in few-second segments lets playback start in under a second and adapt mid-stream."
+/>
+
+<Quiz
+  question="Your users in Brazil complain that images hosted in your Mumbai storage bucket load slowly. What is the standard fix?"
+  options={[
+    "Add more API servers in Mumbai to serve the images faster",
+    "Ask Brazilian users to enable caching in their browser settings",
+    "Move the whole storage bucket to Brazil, closer to those users",
+    "Put a CDN in front of storage, so copies get cached at edge locations near every user"
+  ]}
+  answer={3}
+  explanation="Distance is the problem, and branch libraries are the answer: a CDN caches popular files at edges worldwide, so each user fetches from nearby. Moving the bucket just relocates the problem to another continent."
+/>
+
+<Cards>
+  <Card title="← Back to Module 6" description="Queues and Async Systems." href="/docs/module-6" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

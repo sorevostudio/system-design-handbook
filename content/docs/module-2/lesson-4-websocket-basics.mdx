@@ -1,0 +1,326 @@
+---
+title: "WebSocket Basics"
+description: Letters vs a phone call — how apps get live updates without asking again and again.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A WebSocket is a **phone call between your app and the server**: dial
+once, keep the line open, and then *either side* can speak at any moment —
+unlike HTTP, where you can only send a letter and wait for the reply.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine you ordered a birthday cake and you want to know the moment it's
+ready. You have two ways to stay updated.
+
+**Way 1: Letters.** You write to the bakery: "Is my cake ready?" The
+bakery writes back: "Not yet." Each letter is a complete, separate
+exchange — after the reply, the conversation is *over*. So if you want
+updates, you must keep sending letters:
+
+- 9:00 — "Ready?" → "No."
+- 9:10 — "Ready?" → "No."
+- 9:20 — "Ready?" → "No."
+- 9:25 — the cake is actually ready... but nobody tells you, because
+  **the bakery cannot send you a letter first** in this system. It only
+  ever *replies*.
+- 9:30 — "Ready?" → "Yes! It's been sitting here for 5 minutes."
+
+Notice the two built-in problems: you **wasted many letters** asking, and
+you still **found out late**. That is HTTP: the client always asks, the
+server only ever answers.
+
+**Way 2: A phone call.** You call the bakery once and say, "Let's just
+stay on the line." Now:
+
+- The line stays **open**.
+- The **moment** the cake is ready, the baker speaks up: "It's done!" —
+  you learn *instantly*, with zero asking.
+- You can also speak whenever you like: "Add candles please." Both sides
+  can talk, any time, in either order.
+
+The cost? **Someone at the bakery has to hold a phone to their ear the
+whole time.** One open call is nothing. A thousand customers all staying
+on the line means the bakery needs a huge switchboard — even if most
+callers are silent for hours.
+
+**HTTP is letters: ask, get one answer, done. A WebSocket is a phone
+call: connect once, stay connected, and either side can speak instantly.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Phone call piece | WebSocket piece | What it does |
+|---|---|---|
+| Dialing the number | **Handshake** | The connection actually *starts* as a normal HTTP request that says "upgrade me to WebSocket"; the server agrees, and the line switches over |
+| The open line | **Persistent connection** | One TCP connection (the reliable pipe from Module 1) held open for minutes or hours |
+| Either side speaking anytime | **Full-duplex messages** | Client and server both push small messages ("frames") whenever they want — no request needed first |
+| Hanging up / the line dropping | **Close / disconnect** | Either side can end it; networks also drop lines, so real apps auto-reconnect |
+
+Jargon check: **full-duplex** just means "both directions at the same
+time" — like a phone call, not like a walkie-talkie.
+
+Where you already use WebSockets every day:
+
+- **Chat apps** — messages appear the instant the other person sends them.
+- **Live cricket scores / stock tickers** — the server pushes each update.
+- **Multiplayer games** — positions stream both ways continuously.
+- **Collaborative docs** — you see your teammate's cursor move live.
+
+The halfway options worth knowing by name: **polling** (sending the
+"ready?" letter every few seconds — simple, wasteful, always a bit late)
+and **Server-Sent Events / SSE** (a one-way line where only the *server*
+speaks — great for pure notifications, no client chatter allowed).
+
+## 4. Why this exists
+
+<a id="why" />
+
+HTTP was designed for documents: ask for a page, receive it, goodbye. The
+server physically **cannot start a conversation** — it doesn't even know
+your address in a callable way; it only ever answers whoever knocked.
+
+But modern apps are full of events that happen **on the server first**:
+someone sends you a message, your driver arrives, a bid beats yours.
+With request/response alone, the only workaround is polling — millions of
+clients asking "anything new?" every few seconds, with almost every answer
+being "no." That's a mountain of wasted requests, wasted battery, wasted
+server capacity, *and* updates still arrive seconds late.
+
+WebSockets exist to flip the direction: **let the server push the event
+the instant it happens**, over a line that's already open, at the cost of
+keeping that line open.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The same chat app, built both ways:
+
+<CompareDiagrams>
+<CompareCol label="HTTP polling — letters every few seconds">
+
+```mermaid
+flowchart TB
+    C[Chat app] -->|any new messages?| S[Server]
+    S -->|no| C
+    C -->|any new messages?| S
+    S -->|no| C
+    C -->|any new messages?| S
+    S -->|yes, 1 message\nfinally| C
+```
+
+</CompareCol>
+<CompareCol label="WebSocket — one open phone line">
+
+```mermaid
+flowchart TB
+    C[Chat app] -->|connect once\nHTTP upgrade| S[Server]
+    S -->|line accepted\nstays open| C
+    S -->|new message pushed\nthe instant it arrives| C
+    C -->|user reply pushed\nsame open line| S
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Left side: many requests, mostly useless, updates always late by one
+polling gap. Right side: one connection, zero asking, instant delivery
+both ways.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+What happens when you open a chat app and a friend messages you:
+
+1. **Your app makes a normal HTTP request** with a special header asking
+   to *upgrade* the connection to a WebSocket (and your auth token —
+   Lesson 5 — so the server knows who's calling).
+2. **The server replies `101 Switching Protocols`** — a real status code
+   meaning "okay, this line is now a phone call, not letters."
+3. **The connection stays open.** Your app sends nothing; the server
+   sends nothing. An open, silent line costs a little memory on the
+   server, but no traffic. Tiny "ping/pong" heartbeats flow occasionally
+   so both sides know the line isn't dead.
+4. **Your friend hits send.** Their message travels up *their* WebSocket
+   to the server.
+5. **The server finds your open connection** and pushes the message down
+   it immediately. It appears on your screen in milliseconds — you never
+   asked.
+6. **You reply** — your message goes up the same open line. No new
+   connection, no headers, no handshake. Just a tiny frame.
+7. **Failure case:** you drive through a tunnel and the line silently
+   dies. The heartbeat stops answering, both sides notice, and your app
+   **auto-reconnects** and asks "what did I miss?" — real WebSocket apps
+   always need this reconnect-and-catch-up logic, because long-lived
+   connections *will* drop.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Slack** has publicly described how its clients receive messages: when
+you open Slack, the app establishes a persistent WebSocket connection to
+Slack's servers, and every new message, typing indicator, emoji reaction,
+and presence change ("online" dots) is pushed down that connection in
+real time. That's why a message appears on your screen the instant a
+teammate sends it — no refresh, no polling.
+
+Slack engineers have also written publicly about the hard part: **holding
+millions of simultaneous open connections**, and the "reconnect storm"
+problem — when a network blip disconnects a huge number of clients, they
+all try to reconnect at once, hammering the servers. Real-time is easy
+for one user and a serious engineering discipline for millions.
+
+*This is a simplified, educational summary based on Slack's own public
+engineering blog posts and API documentation — not internal confidential
+detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Using WebSockets for everything.** Loading a profile page doesn't
+  need a phone call — a letter is perfect. WebSockets are for
+  *server-initiated, frequent* updates. Plain request/response should
+  stay HTTP.
+- **No reconnect logic.** Connections drop constantly in the real world
+  (mobile networks, laptops sleeping). An app without auto-reconnect and
+  "catch up on what I missed" silently goes stale.
+- **Forgetting the messages-while-offline gap.** WebSocket delivery isn't
+  storage. If the user was disconnected for 30 seconds, those pushed
+  messages are *gone* unless you also persist them and re-fetch on
+  reconnect.
+- **Authenticating only at connect time and never again.** A line can
+  stay open for hours after you've logged the user out or revoked their
+  access. Long-lived connections need re-checks.
+- **Ignoring load balancer timeouts.** Many proxies silently kill
+  connections idle for 60 seconds. Without heartbeats, your "open" line
+  is a dead line and nobody knows.
+- **Polling with a tiny interval as a "quick fix."** Polling every 1
+  second from 100k clients is 100k requests/second of mostly "no" — you've
+  built a denial-of-service attack against yourself.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One server holds 100 open connections without noticing.
+WebSockets feel free.
+
+**10,000 users:** Still fine on memory, but a new *shape* of problem
+appears: HTTP servers are stateless (Lesson 1) — any server can answer
+any request — but a WebSocket **lives on one specific server**. If user A
+is connected to server 1 and user B to server 2, how does B's message
+reach A? The servers now need a shared message bus (a pub/sub system like
+Redis — later modules) so any server can hand a message to whichever
+server holds the recipient's line.
+
+**1,000,000 users:** Connections are now your scarcest resource. A
+million open sockets means serious memory across a fleet of connection
+servers, load balancers configured for long-lived connections, and
+heartbeat traffic alone becoming significant. Deployments get tricky:
+restarting a server disconnects every user on it, and they all reconnect
+at once — so you drain servers gradually and add random delays ("jitter")
+to client reconnects to avoid stampedes. Compare: a million users
+*polling* would be even worse (constant request floods), which is why
+push wins at scale for truly real-time products — but it wins by taking
+on a genuinely harder operational problem.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Instant updates vs held resources.** Push means zero delay and zero
+  wasted asking — paid for by every user permanently occupying server
+  memory, even while idle.
+- **HTTP's statelessness vs WebSocket's statefulness.** HTTP scales by
+  forgetting; WebSockets *are* state. You trade easy horizontal scaling
+  for real-time power, then buy the scaling back with pub/sub plumbing.
+- **WebSocket vs polling vs SSE.** Polling: simplest, wasteful, seconds
+  of delay — fine for "check every minute" needs. SSE: server-push only,
+  simpler than WebSockets — great for notifications and live feeds.
+  WebSocket: full two-way — needed for chat and games. Pick the weakest
+  tool that meets the need.
+- **Freshness vs battery and data.** On phones, holding connections and
+  receiving pushes costs battery. This is why mobile apps often lean on
+  platform push notification services when the app is in the background
+  instead of keeping their own socket open.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How would you deliver real-time updates —
+WebSockets or HTTP?"* — here's a clean, spoken answer:
+
+> "HTTP is strictly request/response — the server can never initiate, so
+> real-time over plain HTTP means polling, which wastes requests and
+> still delivers updates late. A WebSocket starts as an HTTP request that
+> upgrades to a persistent, full-duplex connection, after which either
+> side can push messages instantly — ideal for chat, live scores,
+> collaborative editing. The tradeoffs: each client holds an open,
+> stateful connection, so servers carry memory per user and I lose HTTP's
+> stateless scaling — at scale I need a pub/sub layer so a message
+> arriving at one connection server can reach a user connected to
+> another, plus heartbeats, auto-reconnect with jitter to avoid
+> reconnect storms, and message persistence so users catch up after
+> drops. If updates are one-directional, Server-Sent Events is a simpler
+> middle option, and if updates are infrequent, honest polling is fine.
+> I'd only reach for WebSockets when the product genuinely needs
+> low-latency, two-way push."
+
+Interviewers are listening for: do you know the server **can't initiate
+over HTTP**, and do you understand that WebSockets trade **statelessness
+for state** — with the pub/sub and reconnect consequences that follow?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+For each of these five features, choose **plain HTTP, polling, SSE, or
+WebSocket** — and write one sentence of justification:
+
+1. Loading your profile page when you open the app.
+2. A live cricket score widget on a news site (updates every ball).
+3. WhatsApp-style one-to-one chat.
+4. An email app checking for new mail when it's okay to be a minute late.
+5. A multiplayer racing game.
+
+Then answer: for feature 3, what exactly should the app do in the 10
+seconds after your phone reconnects from a dead zone? List the steps.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"HTTP sends letters. WebSockets keep the phone line open."**
+
+If the client must always ask first, it's letters — and someone asking
+"anything new?" every 5 seconds is just spamming letters. The moment the
+*server* needs to speak first — a message, a goal, a driver arriving —
+you need the open phone line, and you need to be ready to pay the
+switchboard cost of millions of held lines.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the letters vs phone call story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the polling vs WebSocket diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Authentication tokens — how a server remembers who you are."
+    href="/docs/module-2/lesson-5-authentication-tokens"
+  />
+</Cards>

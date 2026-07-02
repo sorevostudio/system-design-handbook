@@ -1,0 +1,9 @@
+{
+  "title": "9. Real-Time Systems",
+  "pages": [
+    "lesson-1-websockets-long-polling-sse",
+    "lesson-2-push-notifications",
+    "lesson-3-presence-online-offline",
+    "lesson-4-chat-architecture"
+  ]
+}

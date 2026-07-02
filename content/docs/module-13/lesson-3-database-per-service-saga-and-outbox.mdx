@@ -1,0 +1,334 @@
+---
+title: "Database per Service, Saga & Outbox"
+description: Every stall keeps its own notebook — and how to finish a job across many notebooks without losing money.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Database per service** gives every microservice its own private data
+store; the **saga pattern** completes multi-service work as a chain of
+steps with undo actions; and the **outbox pattern** guarantees that "save
+data" and "tell others about it" happen together or not at all.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+In our food court, every stall keeps its **own account notebook**. The
+dosa stall's notebook lists dosa sales; the juice stall's notebook lists
+juice sales. No stall is allowed to scribble in another stall's notebook —
+if the juice stall wants to know something about dosas, it must *ask* the
+dosa stall.
+
+Why so strict? Because when everyone wrote in one giant shared notebook,
+chaos followed: the ice-cream guy once crossed out a dosa entry by
+mistake, and when the dosa stall wanted to reorganize its pages, every
+other stall had to stop and agree first.
+
+**One notebook per stall = database per service.**
+
+But now a puzzle. A customer orders a **combo meal**: dosa + juice +
+ice cream, paid together. Three stalls, three notebooks — and either the
+*whole* combo happens or *none* of it. Nobody may keep the money for half
+a combo.
+
+The food court invents a routine — a **saga**:
+
+1. The dosa stall writes "combo #42: dosa reserved" and passes a token to
+   the juice stall.
+2. The juice stall writes "combo #42: juice reserved" and passes the token
+   on.
+3. The ice-cream stall is **out of stock**. Uh oh.
+4. The token travels *backwards*: the juice stall crosses out its entry
+   ("juice cancelled"), then the dosa stall crosses out its entry, and the
+   customer is refunded. Every notebook is clean again.
+
+Each stall did its step, and each stall knew how to **undo** its step if a
+later stall failed. That undo step is called a *compensation*.
+
+One more trap remains. The dosa stall writes "combo #42 reserved" in its
+notebook, then must *shout* to the juice stall — but what if the cook
+writes the entry and then faints before shouting? The entry exists, the
+message never went, and the juice stall waits forever.
+
+The fix: next to the notebook sits a small **"letters to send" tray**
+(the outbox). Writing the entry and dropping the letter into the tray
+happen in one motion of the pen — same notebook, same instant. A runner
+comes by every minute, takes letters from the tray, and delivers them. If
+the cook faints, the letter is still in the tray; the runner delivers it
+when things recover. **The message can be late, but it can never be
+lost.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+**Database per service** means each microservice owns its data
+completely: its own database (or schema), which no other service may read
+or write directly. Others go through its API. This keeps services truly
+independent — the order team can change its tables without breaking the
+payment team — and lets each service pick the database type that fits it
+(SQL for payments, a search engine for search).
+
+The price: **no more cross-service transactions**. In a monolith, "create
+order + charge card" could be one database transaction — an all-or-nothing
+unit the database guarantees. Across two databases, no such guarantee
+exists. Two patterns fill the gap:
+
+**Saga pattern:** a multi-service operation becomes a sequence of *local*
+transactions — each service does its own small, safe write — connected by
+events or messages. If step N fails, the saga runs **compensating
+actions** (undo steps) for steps N−1 back to 1: cancel the reservation,
+refund the charge. Two flavors exist:
+
+- **Choreography** — no boss; each service hears an event and reacts
+  ("order created → payment service charges"). Simple for short chains,
+  hard to follow for long ones.
+- **Orchestration** — one coordinator service (the orchestrator) tells
+  each service what to do next and tracks where the saga is. Easier to
+  see and debug, but the orchestrator is one more thing to build.
+
+**Outbox pattern:** solves the *dual-write problem* — the danger of
+writing to your database and then, separately, publishing a message,
+where a crash between the two leaves them out of sync. Instead, the
+service writes the business data **and** the message into an `outbox`
+table **inside the same local transaction** (so both commit or neither
+does). A separate relay process reads the outbox and publishes the
+messages to the queue, marking them sent. Delivery becomes *at-least-once*
+— possibly repeated, never lost — so receivers must handle duplicates
+(be **idempotent**: processing the same message twice has the same effect
+as once).
+
+## 4. Why this exists
+
+<a id="why" />
+
+- **Database per service exists** because a shared database is a hidden
+  coupling: every schema change becomes an all-team negotiation, one
+  service's heavy query slows everyone, and no service can ever pick a
+  better-fitting database. Splitting the code but sharing the database
+  gives you the "distributed monolith" from Lesson 1.
+- **Sagas exist** because true distributed transactions across services
+  (a protocol called two-phase commit) lock everyone until the slowest
+  participant answers — brutal for performance and availability. Sagas
+  trade that lock-step guarantee for a practical promise: *the system may
+  be briefly inconsistent, but it always ends consistent* (all steps done,
+  or all undone). This "ends up correct" property is called **eventual
+  consistency**.
+- **The outbox exists** because the dual-write problem is not rare — any
+  crash, deploy, or network blip between "save" and "publish" triggers
+  it, and the resulting silent data mismatch is among the hardest bugs to
+  find. Tying the message to the database transaction removes the gap
+  entirely.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+A saga for "place order," with the outbox making each hand-off safe:
+
+```mermaid
+flowchart TB
+    O[Order Service] --> ODB[(Order DB\norders + outbox table)]
+    ODB --> Relay[Outbox Relay\nreads tray, publishes]
+    Relay --> Q[[Message Queue]]
+    Q --> P[Payment Service]
+    P --> PDB[(Payment DB\npayments + outbox table)]
+    Q --> S[Stock Service]
+    S --> SDB[(Stock DB)]
+    P -. payment failed event .-> Q
+    Q -. cancel order .-> O
+```
+
+Solid arrows are the happy path; dotted arrows are the compensation path
+when payment fails. Notice every service touches **only its own
+database** — all coordination flows through messages.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+"Place order" as a choreography saga with outboxes:
+
+1. **Order service** receives the request. In *one local transaction* it
+   writes the order (status: `PENDING`) and an `OrderCreated` message into
+   its outbox table. Both commit together — or neither.
+2. **The relay** picks `OrderCreated` from the outbox and publishes it to
+   the queue. If the relay crashes mid-way, it re-sends on restart —
+   duplicates possible, loss impossible.
+3. **Payment service** consumes the event, checks it hasn't processed
+   this order before (idempotency check), charges the card, and — same
+   trick — writes the payment plus a `PaymentCompleted` outbox message in
+   one local transaction.
+4. **Stock service** hears `PaymentCompleted`, reserves the items, emits
+   `StockReserved`.
+5. **Order service** hears `StockReserved` and flips the order to
+   `CONFIRMED`. The saga is complete; three databases agree.
+6. **Failure path:** suppose stock is empty at step 4. Stock service emits
+   `StockFailed`. Payment service hears it and **compensates** — issues a
+   refund and emits `PaymentRefunded`. Order service hears that and marks
+   the order `CANCELLED`. For a few seconds the system was "half done" —
+   money taken, no stock — but the compensations rolled everything back to
+   a clean state.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Uber** has publicly described how a trip involves many services — rider,
+driver, trip, pricing, payment — each owning its own storage, coordinated
+through asynchronous flows rather than one big transaction. Uber's
+engineering blog has also described building *idempotent, exactly-once-
+effect* payment flows, precisely because messages between money-touching
+services can be retried and duplicated.
+
+The saga pattern itself is even older than microservices: it comes from a
+1987 database research paper on breaking long transactions into smaller
+ones with compensations — the industry rediscovered it when microservices
+made the problem universal.
+
+*This is a simplified, educational summary based on Uber's public
+engineering blog and published research — not internal confidential
+detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Sharing one database "temporarily."** The order team reads the
+  payment team's tables directly because it's quick. Two years later, no
+  one can change any table without a cross-team meeting.
+- **Writing to the DB and publishing to the queue as two separate steps.**
+  This *is* the dual-write bug. It works 999 times, then a crash on the
+  1000th leaves an order that payments never heard about.
+- **Forgetting compensations.** A saga without undo steps isn't a saga —
+  it's a chain that strands the system half-done on the first failure.
+  Every forward step needs a written, tested undo.
+- **Assuming compensation equals time travel.** A refund is not "the
+  charge never happened" — the customer still saw money leave and return.
+  Some steps (a sent email!) can't be uncompensated at all, only followed
+  by an apology. Order your saga so hard-to-undo steps come *last*.
+- **Non-idempotent consumers.** The outbox guarantees at-least-once
+  delivery, so duplicates *will* arrive. A payment service that charges
+  twice on a duplicate event is a lawsuit, not a bug ticket.
+- **Choreographing a 12-step saga.** Past a few steps, nobody can answer
+  "where is order #42 stuck?" Use an orchestrator for long flows.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** You're on a monolith with one database. `BEGIN
+TRANSACTION` … `COMMIT` does everything this lesson describes, for free.
+Genuinely enjoy it.
+
+**10,000 users:** You've split out one or two services (say, payments).
+Now you have your first cross-service flow — and your first dual-write
+risk. This is the moment to adopt the outbox, while there's only one
+place to add it. Keep sagas short: two or three steps.
+
+**1,000,000 users:** Dozens of services, and flows like "place order"
+cross five of them. Choreography events crisscross so much that debugging
+means archaeology, so critical flows move to orchestrators that track
+every saga's state. Outbox relays now move millions of messages an hour
+and become tuned infrastructure (many teams switch to *change data
+capture* — tailing the database's own internal change log — as a faster
+relay). Dashboards track "sagas stuck in compensation," because at this
+scale, some payment is *always* mid-rollback somewhere, and that's
+normal — as long as it finishes.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Independence vs easy consistency.** Database per service buys team
+  autonomy and per-service tech choices — and sells off cross-service
+  transactions and simple joins. You *will* pay with sagas and duplicated
+  reference data.
+- **Sagas: availability vs instant correctness.** No global locks means
+  the system stays fast and available, but readers can observe in-between
+  states (order exists, payment pending). Products must tolerate short
+  inconsistency windows.
+- **Choreography vs orchestration.** Choreography has no central
+  bottleneck but hides the flow; orchestration makes the flow visible and
+  debuggable but adds a component and a bit of coupling.
+- **Outbox: safety vs freshness and plumbing.** Messages become
+  unlosable, but they ride through a relay (slight delay), arrive
+  possibly-duplicated (consumers must be idempotent), and you now operate
+  an outbox table and relay per service.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How do you keep data consistent across
+microservices?"* — here's a clean, spoken answer:
+
+> "Each microservice should own its database — that's what keeps services
+> independently deployable — but it means I lose cross-service ACID
+> transactions. For operations spanning services, I'd use the saga
+> pattern: break the operation into local transactions in each service,
+> connected by events, and define a compensating action for each step so
+> a failure partway triggers rollback actions in reverse order — for
+> example, refunding a charge if stock reservation fails. For short flows
+> I'd use choreography over events; for longer flows an orchestrator that
+> tracks saga state explicitly. The second key piece is the outbox
+> pattern, which solves the dual-write problem: instead of writing to the
+> database and publishing an event as two separate steps that can split
+> on a crash, I write the business row and the event into an outbox table
+> in the same local transaction, and a relay publishes from the outbox.
+> That gives at-least-once delivery, so consumers must be idempotent. The
+> overall tradeoff is eventual consistency: the system is briefly
+> inconsistent during a saga but always converges."
+
+Interviewers are listening for: do you know *why* transactions break at
+service boundaries, and do you mention compensations, the dual-write
+problem, and idempotency unprompted?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the "book a trip" saga for a travel app with three services:
+flights, hotels, payments.
+
+1. Write the **forward steps** in order, one line each.
+2. Write the **compensation** for each step (what exactly gets undone,
+   and can it be fully undone?).
+3. The hotel service crashes *after* payment succeeded. Trace what
+   happens, message by message, until the system is clean.
+4. Mark the exact spot where a dual-write bug could occur in the flights
+   service, and one sentence on how the outbox removes it.
+5. Bonus: which step should go **last** because it's hardest to undo?
+
+If your compensations are vaguer than your forward steps, you've found
+the classic mistake — sharpen them.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Own notebook. Undo steps. Letters in the tray."**
+
+Each service writes only its own notebook (database per service); combo
+orders succeed fully or get crossed out step by step (saga); and no
+message is ever shouted — it's dropped in the tray with the same pen
+stroke, so it can be late but never lost (outbox).
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the notebooks, combo meal, and letter tray story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="CQRS & Event Sourcing — separate reading from writing, and store history instead of state."
+    href="/docs/module-13/lesson-4-cqrs-and-event-sourcing"
+  />
+</Cards>

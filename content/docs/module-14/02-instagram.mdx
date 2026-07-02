@@ -1,0 +1,359 @@
+---
+title: "Design Instagram"
+description: A photo feed for a billion people — media storage, feed fanout, and counting likes at scale.
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+Instagram lets you post photos and short videos, follow people, and scroll
+a feed of posts from everyone you follow — plus like and comment on them.
+The hard part isn't posting a photo; it's showing **hundreds of millions
+of people a fresh, fast, personal feed** the instant they open the app.
+
+**Class-2 analogy:** Imagine a school where every child has a notice board
+outside their classroom. When you draw a picture, the school office makes
+photocopies and pins one copy on the board of **every friend who follows
+you**. So when your friends walk past their own board, your drawing is
+already there — they never have to walk around to every artist's desk
+asking "did you draw anything new?" The office does the walking in
+advance; the reader just looks at one board.
+
+## 2. Requirements
+
+> **You:** "Core features: post photo/video, follow users, view a feed of
+> followed users, like and comment. Anything else — stories, reels, DMs?"
+>
+> **Interviewer:** "Just the core feed for today."
+>
+> **You:** "Feed order — strictly newest-first, or ranked by an algorithm?"
+>
+> **Interviewer:** "Start with newest-first; mention where ranking plugs in."
+>
+> **You:** "Can I assume the system is read-heavy — far more scrolling
+> than posting?"
+>
+> **Interviewer:** "Yes, assume about 100 reads for every write."
+>
+> **You:** "Do some accounts have tens of millions of followers?"
+>
+> **Interviewer:** "Yes — handle celebrities. That's the interesting bit."
+
+**Functional requirements:**
+
+- Upload a photo/video with a caption
+- Follow / unfollow users
+- Home feed: recent posts from people you follow
+- Like and comment on posts
+- View a user's profile grid
+
+**Non-functional requirements:**
+
+- **Feed loads fast** — under ~200 ms to first posts
+- **Read-heavy** — optimize for reads (100:1 read:write)
+- **Highly available** — a slightly stale feed is fine; a down feed is not
+  (choose availability over perfect consistency)
+- **Durable media** — never lose a user's photos
+- Eventual consistency is acceptable (your friend may see your post a few
+  seconds late — nobody notices)
+
+## 3. Scale estimation
+
+**Users:**
+
+- 2 billion total, ~500 million daily active users (DAU)
+
+**Writes (posts):**
+
+- Assume 100 million new posts/day
+- 100,000,000 ÷ 86,400 s ≈ **~1,200 posts/second** (peak maybe 5,000/s)
+
+**Reads (feed views):**
+
+- Each DAU opens the feed ~5 times/day, each open pulls ~20 posts
+- 500M × 5 = 2.5 billion feed requests/day ≈ **~30,000 feed requests/sec**
+  (peak ~100,000/s) — confirming: massively read-heavy.
+
+**Media storage:**
+
+- Average photo after compression, with a few generated sizes: ~500 KB
+- 100M posts/day × 500 KB = **50 TB of new media per day**
+- Per year: 50 TB × 365 ≈ **~18 PB/year** — this is why media lives in
+  blob storage (S3-style object store), never in a database.
+
+**Fanout writes (the hidden multiplier):**
+
+- Average user has ~200 followers. Every post becomes ~200 feed-entry
+  writes: 1,200 posts/s × 200 = **~240,000 feed writes/second**.
+- A celebrity with 100M followers would need **100 million writes for one
+  post** — this single number is why the celebrity problem exists.
+
+**Bandwidth:** 30,000 feed loads/s × 20 posts × 500 KB would be 300 GB/s
+if every image came from our servers — which is why a **CDN** (Content
+Delivery Network: servers near users that cache files) serves nearly all
+images.
+
+## 4. API design
+
+```http title="API design"
+POST /posts
+  body: { caption, media_upload_id }         -> { post_id }
+
+POST /media/upload                            // returns media_upload_id;
+  (client uploads the file first, then creates the post referring to it)
+
+GET  /feed?cursor=abc&limit=20               -> { posts[], next_cursor }
+
+POST /users/{userId}/follow                  // and DELETE to unfollow
+
+POST /posts/{postId}/like                    // idempotent: liking twice = liked once
+POST /posts/{postId}/comments  body: { text }
+```
+
+The feed uses **cursor-based pagination** — the `cursor` is an opaque
+bookmark meaning "I've seen everything after this point," which stays
+correct even while new posts keep arriving (page numbers would drift).
+
+## 5. Data model
+
+```text title="Data model"
+users
+  user_id, username, bio, avatar_url, followers_count, following_count
+
+follows                       // who follows whom
+  follower_id, followee_id, created_at
+  // indexed both ways: "who do I follow?" and "who follows me?"
+
+posts
+  post_id, author_id, caption, media_refs[], like_count, comment_count, created_at
+
+feed_entries                  // precomputed feed, one row per reader
+  reader_id, post_id, author_id, created_at
+  // sharded by reader_id; capped, e.g. newest ~800 entries per reader
+
+likes
+  post_id, user_id, created_at        // unique (post_id, user_id)
+
+comments
+  comment_id, post_id, author_id, text, created_at
+
+media (object store + metadata)
+  media_ref, sizes{thumb, medium, full}, cdn_url
+```
+
+`like_count` on the post is a **denormalized counter** — a stored copy of
+"how many rows are in likes" — because counting millions of rows on every
+feed render would be far too slow.
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    C[Phone app] --> LB[Load Balancer] --> API[API Servers]
+    C -.images.-> CDN[(CDN\ncached photos)]
+    API --> POST[Post Service] --> PDB[(Posts DB)]
+    POST --> Q[Fanout Queue]
+    Q --> FW[Fanout Workers]
+    FW --> FDB[(Feed Entries\nsharded by reader)]
+    API --> FEED[Feed Service] --> FDB
+    FEED --> CACHE[(Redis feed cache)]
+    API --> MEDIA[Media Service] --> BLOB[(Object Storage)]
+    BLOB --> CDN
+    API --> SOC[Likes and Comments] --> SDB[(Social DB)]
+```
+
+Walk through the two main flows:
+
+**Posting a photo:**
+
+1. The app uploads the image to the **Media Service**, which stores the
+   original in object storage and generates resized versions (thumbnail,
+   feed size, full size).
+2. The app calls `POST /posts`. The Post Service writes the post row and
+   drops a "new post" event onto the **fanout queue**.
+3. **Fanout workers** pick it up, fetch the author's follower list, and
+   insert a `feed_entry` for each follower. This happens in the
+   background — the poster already got a success response in step 2.
+
+**Opening the feed:**
+
+1. The Feed Service reads your precomputed `feed_entries` (often straight
+   from a Redis cache — one fast lookup, no joins).
+2. It "hydrates" the entries: fetch post details, author info, like counts
+   (mostly from caches).
+3. Image URLs point at the **CDN**, so the heavy bytes never touch our
+   API servers.
+
+## 7. Deep dives
+
+### Deep dive 1: Fanout-on-write vs fanout-on-read — the celebrity problem
+
+**Fanout-on-write** (push): copy the post into every follower's feed at
+post time. Reads are instant. **Fanout-on-read** (pull): store nothing per
+reader; when someone opens their feed, fetch recent posts from all the
+people they follow and merge. Writes are cheap, reads are expensive.
+
+<CompareDiagrams>
+<CompareCol label="Fanout-on-write — great for normal users">
+
+```mermaid
+flowchart TB
+    P[1 new post] --> W[Fanout workers]
+    W --> F1[(Follower A feed)]
+    W --> F2[(Follower B feed)]
+    W --> F3[(Follower C feed)]
+    R[Reader opens app] --> F1
+```
+
+</CompareCol>
+<CompareCol label="Fanout-on-read — great for celebrities">
+
+```mermaid
+flowchart TB
+    R[Reader opens app] --> M[Merge at read time]
+    M --> A1[(Celebrity posts)]
+    M --> A2[(Friend posts)]
+    M --> A3[(Friend posts)]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Neither works alone. Pure push means one celebrity post = 100 million
+writes (minutes of queue backlog, huge cost). Pure pull means every feed
+open queries hundreds of authors (slow reads).
+
+**The hybrid answer** (used in practice by Instagram/Twitter-style
+systems): push for normal users; for accounts above a follower threshold
+(say 1 million), **don't fan out** — instead, at read time, merge the
+reader's precomputed feed with fresh posts pulled from the few celebrities
+they follow. Each reader follows only a handful of celebrities, so the
+read-time merge stays cheap.
+
+### Deep dive 2: Likes at scale — the counter problem
+
+A viral post can receive **tens of thousands of likes per second**. If
+every like does `UPDATE posts SET like_count = like_count + 1`, all those
+updates fight over one row — a **hot row** — and the database chokes.
+
+```mermaid
+flowchart LR
+    L[Like taps] --> R[(Redis INCR\nper-post counter)]
+    R -->|flush every few seconds| DB[(Posts DB\ndurable count)]
+    L --> LT[(Likes table\nwho liked what)]
+```
+
+Standard fix:
+
+1. Record the like row (`post_id, user_id`) for correctness and dedupe.
+2. Increment a **Redis counter** (in-memory, handles 100k+ ops/sec easily).
+3. A background job flushes counters to the database every few seconds.
+4. Display reads come from Redis; nobody cares if the count says 10,432
+   for two seconds while it's really 10,479 — **approximately-right,
+   instantly-available** beats exactly-right-but-slow here.
+
+### Deep dive 3: Media pipeline and the CDN
+
+Photos are ~99% of the bytes. The pipeline:
+
+1. **Direct upload:** the app gets a pre-signed URL (a temporary permission
+   slip) and uploads the file straight to object storage — bytes skip our
+   API servers entirely.
+2. **Processing:** workers generate multiple sizes (thumbnail ~20 KB, feed
+   ~200 KB, full ~1 MB) and strip metadata. Phones on slow networks get
+   the small version — huge real-world win.
+3. **Serving:** all image URLs point at the CDN. A popular photo is
+   fetched from origin storage once per CDN region, then served millions
+   of times from the edge. Origin traffic drops by ~95%+.
+
+### Deep dive 4: Where ranking plugs in
+
+Real Instagram doesn't show newest-first; it ranks. Architecturally the
+change is small: after fetching your ~500 candidate feed entries, a
+**ranking service** scores them (predicted chance you'll like/comment,
+using a machine-learning model) and reorders before returning. The
+storage, fanout, and hydration layers don't change — ranking is a layer
+*on top of* candidate retrieval, not a replacement for it. Saying exactly
+this sentence in an interview lands well.
+
+## 8. What breaks and how we handle it
+
+- **Fanout queue backs up** (a flood of posts, or workers die) → posts
+  still succeed and profiles show them immediately; feeds go slightly
+  stale for a few minutes. Because we chose availability + eventual
+  consistency, this degrades gracefully. Add workers, drain the queue.
+- **A feed-store shard dies** → only readers on that shard are affected.
+  Fallback: serve their feed by pull (query followed authors directly) —
+  slower but alive. Replicas make this rare.
+- **Redis cache cluster fails** → requests fall through to the database.
+  Danger: a **thundering herd** (everyone missing cache at once). Protect
+  with request coalescing (only one request per key refills the cache)
+  and serving slightly stale data during the storm.
+- **Hot celebrity post melts a post-DB shard** → cache post content
+  aggressively at the CDN/edge; the hybrid fanout already keeps their
+  posts out of the write path.
+- **Media upload succeeds but post-create fails** → orphan file in
+  storage. A cleanup job deletes media not referenced by any post after
+  24 h. (Two-step operations always need a janitor.)
+- **Double-tap double-like** → unique constraint on (post_id, user_id);
+  the second like is a no-op. Idempotency again.
+
+## 9. Tradeoffs and alternatives
+
+- **Push vs pull vs hybrid fanout.** Push: fast reads, expensive writes,
+  wasted work for inactive users. Pull: cheap writes, slow reads. Hybrid:
+  best of both, more moving parts. At Instagram scale, hybrid is the only
+  sane answer — but for a 10k-user app, pure pull with a cache is simpler
+  and correct.
+- **Precomputed feeds cost storage.** ~800 entries × 500M users is real
+  money. Optimization: only fan out to users active in the last N days;
+  rebuild feeds lazily for returning dormant users.
+- **Consistency choice.** We chose available + eventually consistent
+  (AP-style). A banking system would choose the opposite. Feeds are the
+  textbook case where staleness is invisible and downtime is not.
+- **SQL vs NoSQL.** Real early Instagram famously ran on **sharded
+  PostgreSQL** (public engineering blogs) — proof that "big scale" doesn't
+  automatically mean NoSQL. Feed entries, though, fit wide-column stores
+  (Cassandra-style) beautifully: write-heavy, keyed by one ID, no joins.
+
+## 10. Final architecture summary
+
+One sentence: **store media in object storage behind a CDN, precompute
+each reader's feed at write time via queue-driven fanout, pull celebrity
+posts at read time, and keep counters approximately-right in Redis.**
+
+```mermaid
+flowchart TB
+    U[Users] --> CDN[(CDN\nall images)]
+    U --> LB[Load Balancer] --> API[API layer]
+    API --> PS[Post Service] --> PDB[(Posts DB\nsharded SQL)]
+    PS --> Q[Queue] --> FW[Fanout Workers] --> FEEDS[(Feed store\nsharded by reader)]
+    API --> FS[Feed Service] --> FEEDS
+    FS --> CEL[Celebrity pull\nmerge at read]
+    FS --> RANK[Ranking layer]
+    API --> CNT[(Redis counters)] --> PDB
+    API --> OBJ[(Object storage)] --> CDN
+```
+
+## 11. Interview tips
+
+- **The whole interview hinges on fanout.** Interviewers ask "what happens
+  when Cristiano Ronaldo posts?" — they want push/pull/hybrid with the
+  follower-count threshold. Have this answer polished.
+- **Say "read-heavy, 100:1" early.** It justifies every later choice:
+  precomputation, caching, CDN, eventual consistency.
+- **Never put images in the database.** Object storage + CDN, and mention
+  pre-signed direct uploads for bonus points.
+- **Hot counters.** If they probe likes on a viral post, give the
+  Redis-increment + periodic-flush pattern and say "approximate counts are
+  a product-acceptable tradeoff."
+- **Cursor pagination, not page numbers** — feeds mutate while you scroll.
+- **Know the real history:** Instagram started on Django + one PostgreSQL
+  box and sharded from there. Citing that shows you separate *actual
+  engineering* from resume-driven architecture.
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design YouTube — upload, transcode, and serve video at planet scale." href="/docs/module-14/03-youtube" />
+</Cards>

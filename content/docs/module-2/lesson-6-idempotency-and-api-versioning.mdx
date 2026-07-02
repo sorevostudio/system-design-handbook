@@ -1,0 +1,346 @@
+---
+title: "Idempotency and API Versioning"
+description: The lift button and the old menu on the wall — safe retries, and changing an API without breaking anyone.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Idempotency** means pressing the lift button five times still brings
+one lift; **API versioning** means the shop keeps the old menu on the
+wall even after printing a new one — together they make APIs safe to
+*retry* and safe to *change*.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Two small stories, one theme: **APIs must keep their promises, even when
+the world is messy.**
+
+**Story 1 — the lift button.** You press the lift button. Nothing seems
+to happen. Did it register? You press it again. And again, impatiently.
+Here's the magic: **no matter how many times you press, exactly one lift
+comes.** Pressing an already-pressed button changes nothing. The button
+was *designed* for impatient, uncertain humans.
+
+Now imagine a badly designed world where every press summoned one more
+lift: unsure whether your first press worked, your three presses summon
+three lifts. Replace "lift" with "₹5,000 payment" and you see the
+problem: you tap **Pay**, the spinner hangs, you tap again... did you
+just pay twice? **A well-designed "Pay" button must behave like the lift
+button: repeat presses, one effect.** That property is called
+**idempotency** (say it: eye-DEM-po-tent-see) — a scary word for "doing
+it again changes nothing."
+
+**Story 2 — the old menu on the wall.** A restaurant prints a new menu:
+prices changed, the "Special Thali" is renamed, two dishes dropped. But
+hundreds of regulars order by memory — "one Special Thali!" If the
+restaurant instantly threw out the old menu, every regular's order would
+break at once, and they'd leave angry.
+
+The wise owner keeps **both menus on the wall**: "Menu v1" and
+"Menu v2." Old regulars keep ordering from v1 and get exactly what they
+always got. New customers use v2. Over months, the owner tells v1
+regulars "we're retiring the old menu on 1st June" — and only then takes
+it down. **That's API versioning: never yank the old menu out of a
+regular's hands mid-order.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+**Idempotency.** An operation is *idempotent* if doing it once or ten
+times leaves the system in the same state. Networks make this essential:
+when a request times out, the client **cannot know** whether the server
+did the work and only the *reply* got lost. The only safe cure is retry —
+and retries are only safe if repeats are harmless.
+
+| Operation | Naturally idempotent? | Why |
+|---|---|---|
+| `GET /orders/7` | Yes | Reading changes nothing |
+| `PUT /users/42` with "name = Prince" | Yes | Setting a value twice = setting it once |
+| `DELETE /orders/7` | Yes, in effect | It's gone either way; second call just returns "not found" |
+| `POST /payments` | **NO** | Each call *creates* — twice means two payments |
+
+That dangerous `POST` is fixed with an **idempotency key**: the client
+generates a unique ID for the *operation* (say `pay-abc-123`) and sends
+it in a header. First time, the server does the work and **stores the
+result under that key**. A retry with the same key does no new work — the
+server just replays the saved result. The button remembers it was
+pressed.
+
+**Versioning.** An API is a *contract* — clients (mobile apps, partner
+systems) are built against exact field names, URLS, and behaviors. A
+**breaking change** — renaming a field, removing one, changing a meaning —
+instantly breaks every deployed client, including mobile apps that users
+may never update. Common versioning styles:
+
+- **URL path:** `/v1/orders` vs `/v2/orders` — visible, explicit, the
+  most common.
+- **Header-based:** a version header per request; cleaner URLs, less
+  obvious.
+- **Date-pinned:** each client account is pinned to the API behavior as
+  of a date (you'll see this in the company example).
+
+And the golden rule that avoids most versions entirely: **additive
+changes are safe.** *Adding* a new optional field breaks nobody — old
+clients simply ignore it. Only *removing, renaming, or changing meaning*
+demands a new version.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Both ideas exist because of the same two truths:
+
+- **Networks are unreliable (Module 1).** Requests time out, connections
+  drop, and the client is left in genuine doubt: did it happen? Retrying
+  is the only practical answer — mobile apps and payment systems retry
+  *automatically*, by design. Without idempotency, every retry risks
+  double charges, duplicate orders, double-sent messages. With it,
+  retrying is free. **Idempotency is what turns "scary retry" into "safe
+  retry."**
+- **Clients are out of your control.** Once an API is public, code you
+  will never see — and mobile app versions users will never update —
+  depends on its exact behavior. You can't "just fix" the API the way you
+  refactor internal code. Versioning is how an API evolves *without
+  punishing everyone who trusted it*.
+
+An API without idempotency punishes clients for bad networks. An API
+without versioning punishes clients for *your* progress. Good APIs
+promise: retries won't hurt you, and upgrades won't ambush you.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The payment retry, with and without an idempotency key:
+
+<CompareDiagrams>
+<CompareCol label="No idempotency — the retry charges twice">
+
+```mermaid
+flowchart TB
+    C[App: Pay 5000] -->|POST /payments| S[Server]
+    S --> P1[Payment 1 created]
+    S -.->|reply lost\nin the network| C
+    C -->|timeout! retry\nPOST /payments| S
+    S --> P2[Payment 2 created\nuser charged twice]
+```
+
+</CompareCol>
+<CompareCol label="With idempotency key — one charge, always">
+
+```mermaid
+flowchart TB
+    C[App: Pay 5000\nkey pay-abc-123] -->|POST + key| S[Server]
+    S --> P1[Payment created\nresult saved under key]
+    S -.->|reply lost\nin the network| C
+    C -->|timeout! retry\nsame key| S
+    S -->|key seen before:\nreplay saved result\nno new charge| C
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Same flaky network on both sides. The only difference is whether the
+button *remembers being pressed*.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+An end-to-end payment on a bad network:
+
+1. **The app prepares the payment** and generates a fresh idempotency
+   key, `pay-abc-123`, tied to *this* checkout attempt.
+2. **Request sent:** `POST /v1/payments` with the key in a header (and
+   the auth token from Lesson 5).
+3. **The server checks its key store.** Never seen `pay-abc-123` → it
+   records the key, charges the card, saves the result under the key,
+   and replies `201 Created`.
+4. **The reply dies in a tunnel.** The app times out, knowing nothing.
+5. **The app retries automatically** — same body, same key.
+6. **The server sees the key exists**, does **no** second charge, and
+   replays the stored `201` response. The app shows "Payment successful"
+   once. The user never knew any of this happened.
+7. **Versioning enters quietly:** that `/v1/` in the URL is the promise.
+   Months later the team redesigns the payment response for `/v2/`. The
+   old mobile app keeps calling `/v1/payments` and keeps working; the new
+   release uses `/v2/`. After long notice, telemetry shows v1 traffic
+   near zero, and v1 is retired on the announced date.
+8. **Failure case:** if the *user* genuinely pays twice on purpose (two
+   separate checkouts), each checkout gets its **own** key — idempotency
+   dedupes *retries of one attempt*, not *separate attempts*. Scoping the
+   key correctly is the whole game.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Stripe** (met in Lesson 2) is the textbook public example of *both*
+ideas at once. Its API docs tell every integrator to send an
+`Idempotency-Key` header with charge requests: Stripe stores the result
+of the first request under that key and replays it for any retry, so a
+network blip can never double-charge a customer — exactly the saved-result
+mechanism above.
+
+For versioning, Stripe publicly uses **date-pinned versions**: your
+account is pinned to the API version (like `2024-06-20`) current when you
+signed up, and Stripe keeps *old versions working for years* — code
+integrated long ago keeps behaving as the day it was written, while new
+accounts get the newest behavior. Money APIs live and die by these two
+promises: retries are safe, and upgrades never ambush you.
+
+*This is a simplified, educational summary based on Stripe's own public
+API documentation — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Assuming retries are rare.** Retries are *constant* at scale: mobile
+  networks, impatient users double-tapping, and automatic retry logic in
+  every HTTP library. Design for them from day one on any
+  money-or-inventory endpoint.
+- **Generating the idempotency key on the server.** Then the retry gets
+  a *new* key and the dedupe never triggers. The **client** must mint the
+  key, once per logical attempt, and reuse it for every retry.
+- **Keys without expiry.** Stored keys pile up forever. Real systems keep
+  them for a sane window (e.g. 24 hours) — long enough to cover any retry
+  storm.
+- **Matching the key but not the body.** Same key with a *different*
+  amount is a bug or an attack; the server should reject it, not
+  cheerfully replay the old result.
+- **Breaking the API "just this once."** Renaming a field feels tiny;
+  every deployed mobile app crashes tonight. If it removes, renames, or
+  changes meaning — it's breaking, and it needs a version.
+- **Versioning every sneeze.** New version per minor addition multiplies
+  maintenance. Additive changes need *no* new version; save versions for
+  true breaks.
+- **Retiring old versions silently.** Deprecation (jargon: officially
+  marking something for future removal) needs loud, repeated,
+  long-horizon notice — then a shutdown on the promised date, not before.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Timeouts are rare; a duplicate charge is a personal apology
+and a manual refund. One API version. You can *feel* every client.
+
+**10,000 users:** Retries are now a daily statistical certainty —
+duplicate writes appear weekly and erode trust fast ("this app charged me
+twice" is a one-star review). You add idempotency keys on every unsafe
+endpoint, stored in a fast shared store (this store itself must be
+shared across all your load-balanced servers — a retry may land on a
+different machine than the original!). Meanwhile your first breaking
+change looms, and old mobile app versions in the wild force your first
+real `/v2`.
+
+**1,000,000 users:** Both concerns become infrastructure. The idempotency
+key store handles enormous write traffic with tight latency — and needs
+care around *simultaneous* duplicates (original and retry arriving at the
+same instant on two servers must still produce one charge: an atomic
+"claim the key" operation, not a casual check-then-write). Retry storms —
+thousands of clients auto-retrying during a wobble — are survivable
+precisely *because* retries are idempotent. On versioning: several
+versions live at once, so you run telemetry per version, sunset schedules,
+and translation layers so old versions become thin wrappers over the new
+core instead of five separately maintained codebases.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Safety vs bookkeeping.** Idempotency keys demand a fast, shared,
+  always-consulted store on your hottest write path — real cost, paid to
+  make every retry free. For money and orders it's non-negotiable; for a
+  "like" button, cheaper dedupe may do.
+- **Where idempotency lives.** Naturally idempotent designs (`PUT` "set
+  state to X") need no key machinery but don't fit every action;
+  key-based dedupe fits everything but adds moving parts.
+- **Stability vs velocity.** Supporting v1 for years is a gift to
+  integrators and a tax on your team — every old version is code kept
+  alive. Killing versions fast keeps you nimble and burns partner trust.
+  Public APIs must lean stable; internal APIs between your own services
+  can move much faster.
+- **Explicit vs invisible versioning.** `/v1/` in the URL is impossible
+  to miss but ugly and eternal in links; header or date pinning is
+  cleaner but easier for an integrator to forget they depend on.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How do you make an API safe to retry, and how
+do you evolve it without breaking clients?"* — here's a clean, spoken
+answer:
+
+> "Networks fail after the server may have already done the work, so
+> clients must retry — and retries are only safe if operations are
+> idempotent, meaning repeating them doesn't change the outcome. GET,
+> PUT, and DELETE are naturally idempotent; POST isn't, so for creates
+> like payments the client sends an idempotency key — a unique ID per
+> logical attempt. The server atomically claims the key, performs the
+> work once, stores the response, and replays that stored response for
+> any retry with the same key. Stripe's Idempotency-Key header is the
+> canonical public example. For evolution: an API is a contract with
+> clients you don't control, so additive changes — new optional fields —
+> ship freely, while breaking changes — removing or renaming fields or
+> changing semantics — go behind a new version, via URL path like /v2,
+> headers, or date-pinning per account. Old versions stay up with a
+> loud, long deprecation window, and telemetry tells you when they're
+> actually safe to retire."
+
+Interviewers are listening for: do you know **the reply can be lost after
+the work succeeded** (the whole reason idempotency exists), and do you
+treat a public API as a **contract**, not code you can refactor?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+You run a movie-ticket booking API.
+
+1. Classify each endpoint as naturally idempotent, needs an idempotency
+   key, or safely non-idempotent: `GET /shows`, `POST /bookings`,
+   `DELETE /bookings/9`, `PUT /users/42/email`, `POST /bookings/9/pay`.
+2. For `POST /bookings`, define exactly *when* the app generates a new
+   idempotency key vs reuses one. What happens if a user books the same
+   show twice on purpose?
+3. Your v2 must rename `seat_no` to `seatNumber` and split `name` into
+   `firstName` + `lastName`. Which of these force a new version, and
+   which could have shipped additively?
+4. Write the 3-sentence deprecation email you'd send to partners about
+   retiring v1 — include a date and what breaks.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Press the lift button twice — one lift comes. Print a new menu — the
+old one stays on the wall."**
+
+Idempotency protects clients from the network's lies; versioning protects
+them from your progress. Both are the same promise wearing different
+clothes: *once someone depends on this API, it behaves — no surprise
+charges, no vanished menus.*
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the lift button and old menu stories." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the retry diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 3: Databases — where all this data actually lives."
+    href="/docs/module-3"
+  />
+</Cards>

@@ -1,0 +1,366 @@
+---
+title: "Design Amazon"
+description: An everything store — catalog and search, an always-available cart, oversell-proof inventory, and order workflows.
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+Amazon (the shopping site) lets hundreds of millions of people browse a
+catalog of hundreds of millions of products, add items to a cart, check
+out, pay, and receive packages — with sales events (Prime Day, Diwali,
+Black Friday) that multiply traffic many times over in a single hour. The
+famous hard parts: a cart that must **never fail or lose items**, and
+inventory that must **never sell the same last unit twice**.
+
+**Class-2 analogy:** Think of a gigantic toy shop. Browsing the shelves is
+easy — thousands of kids can look at the same toy at once, and the shelf
+doesn't care. But there is only **one** last red bicycle. If two kids grab
+it at the same moment, the shopkeeper must make sure only one of them
+actually gets it — politely telling the other "sorry, just sold out." And
+each kid's shopping basket is sacred: even if a shelf collapses somewhere
+in the store, no toy may ever silently vanish from a kid's basket.
+
+## 2. Requirements
+
+> **You:** "Scope: browse/search products, product page, cart, checkout
+> with payment, order tracking, inventory. Skip seller onboarding,
+> reviews, recommendations?"
+>
+> **Interviewer:** "Right. Go deepest on cart, checkout, and inventory."
+>
+> **You:** "Consistency stance — is a slightly stale product page okay?"
+>
+> **Interviewer:** "Stale pages fine. But never oversell inventory, and
+> never lose a cart or double-charge."
+>
+> **You:** "Should I design for flash-sale spikes?"
+>
+> **Interviewer:** "Yes — assume 10x normal traffic on sale days."
+
+**Functional requirements:**
+
+- Search and browse the catalog; view a product page
+- Cart: add/remove items, persists across devices and sessions
+- Checkout: reserve stock, take payment, create the order
+- Order lifecycle: placed → paid → packed → shipped → delivered
+- Inventory tracking per product per warehouse
+
+**Non-functional requirements:**
+
+- **Browse path: available and fast above all** — every 100 ms of latency
+  measurably costs sales (a famous Amazon finding)
+- **Cart: always writable** — "add to cart must never fail" was the
+  publicly stated design goal behind Amazon's Dynamo paper
+- **Checkout/inventory/payment: correct above all** — no oversell, no
+  double-charge; exactly-once *effects*
+- Survive 10× spikes; the site never fully goes down — features shed
+  instead
+
+## 3. Scale estimation
+
+**Traffic:**
+
+- ~300 million active customers; assume 100M daily visitors
+- 100M visitors × ~20 page views = 2B page views/day ≈ **~25,000 page
+  views/second average; plan 10× = 250,000/s on Prime Day**
+- Each page fans out internally to dozens of services (price, stock,
+  images, delivery estimate…) → **millions of internal requests/second.**
+
+**The funnel (the key shape of this system):**
+
+- 2B product views → ~50M add-to-carts → ~10M orders/day
+- Orders: 10,000,000 ÷ 86,400 ≈ **~120 orders/second average**, maybe
+  1,000+/s at sale peaks.
+- So: reads outnumber orders by ~10,000 : 1. **Browse is a caching
+  problem; checkout is a correctness problem. Two different systems
+  wearing one website.**
+
+**Storage:**
+
+- Catalog: 500M products × ~10 KB metadata = **~5 TB** (small!) + images
+  ≈ 500M × 5 × 200 KB ≈ **~500 TB** in object storage + CDN.
+- Orders: 10M/day × ~5 KB = 50 GB/day ≈ **~18 TB/year** — modest, but it
+  must be kept forever and be perfectly accurate. Value density, not
+  volume.
+
+## 4. API design
+
+```http title="API design"
+GET  /search?q=headphones&filters=...&cursor=...   -> products[]
+GET  /products/{productId}        -> details, price, in_stock, delivery_estimate
+
+GET  /cart                        -> items[]
+PUT  /cart/items/{productId}      body: { quantity }     // idempotent upsert
+
+POST /checkout
+  body: { cart_version, address_id, payment_method_id,
+          idempotency_key }                    // THE critical field
+  -> { order_id, status: "confirmed" }
+
+GET  /orders/{orderId}            -> items, status, tracking
+```
+
+The `idempotency_key` (a unique client-generated token per checkout
+attempt): if the user's network drops after they tap "Buy" and the app
+retries, the server recognizes the key and returns the **same** order
+instead of charging twice. Every money-touching API needs this.
+
+## 5. Data model
+
+```text title="Data model"
+products              // catalog service
+  product_id, title, description, brand, category, attributes{}, image_refs[]
+
+prices                // changes far more often than product text — own table/service
+  product_id, price, currency, valid_from
+
+inventory             // per product PER WAREHOUSE
+  product_id, warehouse_id, available_count, reserved_count
+
+carts                 // highly available KV store, key = customer
+  customer_id -> { items: [{product_id, qty, added_at}], updated_at, version }
+
+orders
+  order_id, customer_id, items[{product_id, qty, unit_price}],
+  state: placed|paid|packed|shipped|delivered|cancelled,
+  address, payment_ref, idempotency_key UNIQUE, created_at
+
+payments
+  payment_id, order_id, amount, state: pending|captured|failed|refunded
+
+outbox                // for reliable event publishing (see deep dive 3)
+  event_id, order_id, event_type, payload, published: bool
+```
+
+Note `available_count` vs `reserved_count`: checkout *reserves* first,
+converts to a real deduction when payment lands — so a failed payment
+releases stock automatically.
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    U[Customers] --> CDN[(CDN\nimages, static)]
+    U --> LB[Load Balancer] --> FE[Page-composer layer]
+    FE --> SRCH[Search svc] --> SIDX[(Search index)]
+    FE --> CAT[Catalog svc] --> CC[(Cache)] --> CDB[(Catalog DB)]
+    FE --> CART[Cart svc] --> KV[(Replicated KV store\nalways writable)]
+    FE --> CO[Checkout svc]
+    CO --> INV[Inventory svc] --> IDB[(Inventory DB\nstrongly consistent)]
+    CO --> PAY[Payment svc] --> PG[External gateway]
+    CO --> ODB[(Orders DB)]
+    ODB --> OB[Outbox events] --> Q[Event bus]
+    Q --> WH[Warehouse and shipping] 
+    Q --> MAIL[Emails and notifications]
+```
+
+**Browse flow:** page composer calls search/catalog services; nearly
+everything comes from caches and the CDN; product pages are assembled
+from independently cached fragments (title, price, stock badge, delivery
+estimate) so one slow service degrades one fragment, not the page.
+
+**Checkout flow (the correctness gauntlet):**
+
+1. Client posts checkout with an idempotency key.
+2. Checkout service re-prices the cart (prices may have changed) and asks
+   Inventory to **reserve** each item — a conditional decrement.
+3. Reservation OK → charge via Payment service.
+4. Payment OK → order written as `paid`, reservation converted to a real
+   deduction, and an `order_placed` event goes to the event bus via the
+   **outbox** — fanning out to warehouse, shipping, email.
+5. Any step fails → earlier steps are **compensated** (reservation
+   released, payment refunded if captured). This choreography is called a
+   **saga** — deep dive 3.
+
+## 7. Deep dives
+
+### Deep dive 1: The cart that never says no
+
+Amazon's Dynamo paper (2007 — one of the most influential systems papers
+ever, and the ancestor of DynamoDB and Cassandra) was written because of
+this exact requirement: **add-to-cart must succeed even during failures,
+network partitions included.**
+
+- The cart lives in a **replicated key-value store** that accepts writes
+  on *any* replica (leaderless replication). If replicas can't talk to
+  each other, both still accept writes.
+- The cost: two replicas may briefly hold **conflicting versions** of your
+  cart (you added socks on your phone in a tunnel; added a book on your
+  laptop). On read, the store returns both versions and the application
+  **merges** them.
+- The famous merge rule: **union the items** — never drop an addition. A
+  deleted item occasionally resurrecting is annoying; a vanished item is a
+  lost sale and lost trust. Choose your anomaly deliberately.
+
+```mermaid
+flowchart LR
+    P[Phone: adds socks] --> R1[(Replica 1)]
+    L[Laptop: adds book] --> R2[(Replica 2)]
+    R1 -. partition heals .-> M[Merge on read:\nsocks AND book]
+    R2 -.-> M
+    M --> C[One cart, nothing lost]
+```
+
+### Deep dive 2: Inventory — never sell the last unit twice
+
+Flash sale: 5,000 people tap Buy on the last 100 units in one second.
+
+The core mechanism is a **conditional (atomic compare-and-set) decrement**:
+
+```sql
+UPDATE inventory
+SET    available_count = available_count - 1,
+       reserved_count  = reserved_count + 1
+WHERE  product_id = X AND warehouse_id = W
+AND    available_count >= 1;      -- fails cleanly when out of stock
+```
+
+- The database serializes concurrent attempts on the row; exactly 100
+  succeed, 4,900 get an honest "sold out." No lock held across a user
+  think-time, no oversell.
+- Reservations carry a **TTL** — an abandoned checkout auto-releases its
+  units after ~10 minutes.
+- Hot-item crush (all 5,000 updates hitting one row): mitigate by
+  splitting stock across warehouse rows (natural sharding), request
+  queues per hot SKU, or token-bucket admission ("only let ~150 buyers
+  into checkout for 100 units; wait-list the rest").
+- The product page's "In stock" badge is a *cached hint*, deliberately
+  eventually consistent; the checkout reservation is the truth. Two
+  consistency levels for the same fact — say this in interviews.
+
+### Deep dive 3: Checkout as a saga + the outbox pattern
+
+Checkout spans services (inventory, payment, orders) that can't share one
+database transaction. A **saga** is a sequence of local transactions where
+every step has a **compensating action** to undo it if a later step fails:
+
+```mermaid
+sequenceDiagram
+    participant CO as Checkout
+    participant INV as Inventory
+    participant PAY as Payment
+    participant ORD as Orders
+    CO->>INV: reserve items
+    INV-->>CO: reserved
+    CO->>PAY: charge card
+    PAY-->>CO: FAILED
+    CO->>INV: compensate: release reservation
+    CO-->>CO: order not created, user sees clean error
+```
+
+And the **outbox pattern** solves "write the order AND publish the event,
+atomically": you can't reliably write to a DB and a message bus in one
+step, so you write the order **and** the event into the *same database
+transaction* (the outbox table), and a relay process publishes outbox rows
+to the bus afterwards, marking them published. Consumers may see an event
+twice (relay retried) — so every consumer must be idempotent. Exactly-once
+*effect* via at-least-once delivery + dedupe: a phrase worth memorizing.
+
+### Deep dive 4: Search and the catalog
+
+- Product text lives in the catalog DB, but search runs on an **inverted
+  index** (Elasticsearch-style: a map from each word → the products
+  containing it), rebuilt/updated from catalog-change events.
+- Search results tolerate staleness (a price fixed 30 s ago may lag in
+  results — the product page corrects it). One-way data flow:
+  catalog → events → index.
+- Ranking blends text relevance with business signals (sales rank,
+  availability, ratings). Autocomplete is its own tiny low-latency
+  service fed by query logs.
+
+## 8. What breaks and how we handle it
+
+- **Payment gateway times out — did the charge happen?** The scariest
+  ambiguity in commerce. Never blind-retry a raw charge: query the
+  gateway with your idempotency key / reference; gateways support
+  idempotent charge APIs precisely for this. Unresolvable → void/refund
+  path + reconciliation job comparing our ledger to the gateway's daily
+  report.
+- **User double-taps Buy / app retries** → same idempotency key → same
+  single order returned. The unique constraint on `idempotency_key` is
+  the last line of defense.
+- **Inventory service down** → checkout fails closed (correctness over
+  availability), but browse and cart keep working — the funnel narrows
+  instead of the site dying.
+- **Cache stampede on a viral product** → request coalescing + short TTL
+  + serve-stale-while-refreshing. Page fragments degrade independently
+  (delivery estimate missing ≠ page down).
+- **Warehouse events lost** → the outbox relay retries until acked;
+  consumers dedupe by `event_id`. An unpicked `paid` order past an SLA
+  trips an alert — a **reconciliation sweep** (comparing orders vs
+  warehouse tasks) is the backstop for every async flow.
+- **Prime Day 10× spike** → pre-scaled fleets, aggressive caching,
+  feature shedding in priority order: recommendations off first, reviews
+  next… checkout last. Amazon-style ops treat "which features die first"
+  as a rehearsed, ordered list.
+
+## 9. Tradeoffs and alternatives
+
+- **Cart: available-but-mergeable vs strongly consistent.** Dynamo-style
+  carts accept weird merges to guarantee writability; a single SQL row
+  per cart is simpler and fine at small scale but becomes a
+  single-region availability liability. Amazon's public answer: for
+  carts, availability wins.
+- **Inventory: reserve-at-checkout vs deduct-at-order vs oversell-and-
+  apologize.** Reserving gives honest UX but holds stock hostage
+  (needs TTLs). Deducting only on payment risks "sold out at the last
+  screen." Some retailers knowingly oversell a tiny % and refund —
+  a *business* tradeoff, not just technical. Present all three.
+- **Microservices per domain** (catalog, cart, checkout each own their
+  store) buys team autonomy and blast-radius isolation at the price of
+  sagas, outboxes, and reconciliation jobs — all the machinery above
+  exists *because* the data is split. Monolith + one ACID DB erases that
+  machinery and is correct for 99% of shops smaller than Amazon.
+- **Search index freshness vs cost:** near-real-time indexing is
+  expensive; batch-hourly is cheap but stale. Commerce answer: prices
+  and stock near-real-time, text descriptions can lag.
+
+## 10. Final architecture summary
+
+One sentence: **serve the browse funnel from caches, CDN, and a search
+index where staleness is harmless; keep the cart in an always-writable
+replicated store that merges instead of failing; and run checkout as an
+idempotent saga over strongly consistent inventory and payments, with
+outbox events and reconciliation sweeps guaranteeing that every paid
+order eventually ships.**
+
+```mermaid
+flowchart TB
+    U[Shoppers] --> EDGE[CDN + LB]
+    EDGE --> BROWSE[Browse plane\nsearch, catalog, caches\neventually consistent]
+    EDGE --> TXN[Transaction plane\ncart, checkout, orders]
+    TXN --> KV[(Cart KV\nalways writable)]
+    TXN --> IDB[(Inventory\natomic decrements)]
+    TXN --> PG[Payment gateway\nidempotent charges]
+    TXN --> ODB[(Orders + outbox)]
+    ODB --> BUS[Event bus] --> FUL[Fulfillment, email, analytics]
+    BROWSE -.catalog events.-> SIDX[(Search index)]
+```
+
+## 11. Interview tips
+
+- **Split the system into two planes out loud:** the read-heavy browse
+  funnel (caching problem, staleness fine) and the write-critical
+  transaction path (correctness problem, staleness forbidden). This
+  framing alone signals seniority.
+- **Idempotency keys on checkout** are almost guaranteed to be probed:
+  "what if the user double-clicks Buy?" Have the answer ready — unique
+  key, same order returned.
+- **Oversell prevention** = atomic conditional decrement with a
+  `WHERE available >= qty` guard, plus reservation TTLs. Never answer
+  with "lock the row while the user thinks."
+- **Know the Dynamo cart story** — always-writable, merge-on-read, union
+  of items. Citing why the paper was written earns real credit.
+- **Saga + compensation + outbox** is the expected vocabulary for
+  cross-service checkout. Add "consumers must be idempotent because
+  delivery is at-least-once."
+- The classic trap: designing one giant ACID database for everything, or
+  the opposite — eventual consistency everywhere. The right answer mixes
+  consistency levels per data type, and you should say which and why.
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design Twitter/X — timelines, fanout, and the celebrity problem." href="/docs/module-14/07-twitter" />
+</Cards>

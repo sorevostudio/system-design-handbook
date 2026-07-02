@@ -1,0 +1,357 @@
+---
+title: "Error Budgets"
+description: Why 100% reliability is the wrong goal, and how a small allowance of failure lets teams ship fast and stay stable.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+An **error budget** is a planned, agreed-upon amount of failure a system is
+*allowed* to have — and as long as the budget isn't used up, the team is
+free to move fast and take risks.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Think about **school attendance rules**.
+
+Your school says: *"You must attend at least 95% of school days this
+term."* The term has 100 days. That means you're **allowed to miss 5
+days** — no questions asked, no punishment. Those 5 days are your
+**absence budget**.
+
+Notice what the school did NOT say. It did not say *"you must attend 100%
+of days."* Why not? Because 100% is unrealistic — kids get fevers, buses
+break down, grandparents have weddings. Demanding perfection would either
+be ignored or force sick kids to school. So the school picks a target
+that's **good enough to learn well, but forgiving enough to be human**.
+
+Now watch how a smart student uses the budget:
+
+- **Early in the term, budget full:** she's used 0 of 5 days. She can
+  confidently take a day off for her cousin's wedding. The budget exists
+  *to be spent* on things worth doing.
+- **Mid-term, 4 days used:** only 1 day left, and two months to go. She
+  gets careful. No optional outings. She sleeps early, avoids getting
+  sick. **The budget being nearly empty changes her behavior.**
+- **Budget fully spent:** now every additional absence is a real problem —
+  meetings with parents, risk of not being allowed to sit the exam. She
+  goes into full "no risks" mode until the term resets.
+
+The budget does two beautiful things at once. It **gives permission**
+(missing a day is fine, stop feeling guilty) and it **draws a hard line**
+(five is the limit, and everyone agreed on it in advance — so there's no
+argument later about whether missing days is "okay").
+
+An error budget does exactly this for software: an agreed allowance of
+failure, spent deliberately, that automatically changes the team's
+behavior as it runs low.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+Three abbreviations to learn, each explained immediately:
+
+| School piece | Software piece | What it really is |
+|---|---|---|
+| "How many days did you actually attend?" | **SLI — Service Level Indicator** | The *measured* number: what fraction of requests actually succeeded, or were fast enough. E.g., "this month, 99.95% of requests succeeded." An SLI is just a metric from Lesson 1, chosen to represent user happiness. |
+| "You must attend at least 95% of days" | **SLO — Service Level Objective** | The *target* you set for the SLI. E.g., "99.9% of requests should succeed each month." This is an internal promise the team makes to itself. |
+| The 5 days you're allowed to miss | **Error budget** | Simply **100% minus the SLO**. With a 99.9% SLO, the budget is 0.1% of requests — about **43 minutes of full downtime per month**. |
+| A signed contract with penalties | **SLA — Service Level Agreement** | A *legal* promise to paying customers, with refunds/penalties if broken. Usually looser than the internal SLO, so the team breaches its own target long before breaching the contract. |
+
+How the budget is "spent": every failed request, every minute of downtime,
+every too-slow response eats a slice of the month's budget. A dashboard
+(Lesson 2) shows the remaining budget like a fuel gauge.
+
+And the rule that gives it teeth — agreed by engineers *and* managers in
+advance:
+
+- **Budget healthy** → ship features, deploy often, run experiments,
+  take reasonable risks. Failure within budget is *fine, by definition*.
+- **Budget nearly spent or exhausted** → **feature freeze**. New launches
+  pause, and the team's time goes to reliability work — fixing the flaky
+  service, adding tests, improving rollbacks — until the budget recovers.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Two reasons — one mathematical, one human.
+
+**The math: 100% is the wrong target.** Perfection is impossibly expensive
+— each extra "9" (99% → 99.9% → 99.99%) costs roughly 10x more effort. And
+it's invisible: a user on a phone with flaky mobile internet can't tell
+the difference between your 99.99% and your 100%, because *their own
+connection* fails more often than that. Money spent chasing the last 0.01%
+is money not spent on features users actually wanted.
+
+**The human problem: the eternal war.** In many companies, developers are
+rewarded for shipping features (which causes change, which causes
+outages), while operations people are rewarded for stability (which makes
+them resist every change). Result: endless arguments — "you're too
+reckless!" vs "you're too slow!" — decided by whoever argues loudest.
+
+The error budget **replaces the argument with a number**. Nobody debates
+whether a deploy is "too risky" in the abstract. If the budget is healthy,
+ship it. If the budget is spent, nobody ships — and that rule was agreed
+in advance by both sides. It converts an emotional turf war into a shared
+fuel gauge.
+
+And it ties into this module's theme: your SLIs come from your metrics,
+your budget burn shows on a dashboard, and "budget burning too fast" is
+one of the best alerts you can have — it fires on total user pain, not on
+any single cause.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The same team, two modes — chosen automatically by the budget gauge, not
+by argument:
+
+<CompareDiagrams>
+<CompareCol label="Budget healthy — permission to move fast">
+
+```mermaid
+flowchart TB
+    M[(Metrics)] --> SLI[SLI: 99.96%\nsuccess this month]
+    SLI --> SLO{SLO 99.9% —\nbudget left?}
+    SLO -- yes, plenty --> GO[Ship features\nDeploy often\nRun experiments]
+    GO --> M
+```
+
+</CompareCol>
+<CompareCol label="Budget spent — automatic feature freeze">
+
+```mermaid
+flowchart TB
+    M[(Metrics)] --> SLI[SLI: 99.85%\nsuccess this month]
+    SLI --> SLO{SLO 99.9% —\nbudget left?}
+    SLO -- no, overspent --> STOP[Feature freeze:\nfix reliability,\nimprove rollbacks,\npay down debt]
+    STOP -- budget recovers\nnext month --> M
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Same team, same system, same SLO. The only thing that changed is the
+measured SLI — and with it, what the team is allowed to do this week.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's how a team actually lives with an error budget, over one month:
+
+1. **Set the SLO (once, in advance).** The team and its managers agree:
+   "99.9% of checkout requests succeed, measured monthly." That yields an
+   error budget of 0.1% — roughly 43 minutes of total downtime, or the
+   equivalent in scattered failed requests.
+2. **Measure the SLI continuously.** The metrics pipeline (Lesson 1)
+   counts successes vs failures; a dashboard (Lesson 2) shows "budget
+   remaining: 100%" on day one.
+3. **Week 1 — spend a little on purpose.** The team ships a risky new
+   payment flow. It has a bug for 20 minutes before rollback. That burns
+   about half the budget. Nobody is punished: **this is what the budget is
+   for.** The gauge now reads ~50%.
+4. **Week 2 — an alert on burn rate.** A slow memory leak starts failing
+   0.01% of requests continuously. No single incident, but a "budget
+   burning 3x faster than normal" alert fires. The team fixes it *before*
+   users complain loudly — this is the module's theme in action.
+5. **Week 3 — the line is near.** Budget remaining: 15%, with ten days
+   left. By the pre-agreed rule, the risky experiment planned for Friday
+   is postponed. No meeting, no argument — the gauge decided.
+6. **Week 4 — freeze and repair.** A vendor outage eats the rest of the
+   budget. The team enters feature freeze: the sprint switches to
+   reliability work — retries around the vendor, better health checks,
+   faster rollbacks.
+7. **Month resets.** New month, fresh budget — but now with a sturdier
+   system. Over quarters, if the team *never* uses its budget, that's a
+   signal too: they may be too cautious, and could afford to ship faster.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Google** invented and popularized the error budget as part of its **Site
+Reliability Engineering (SRE)** practice, described in detail in the
+public *Site Reliability Engineering* book that Google published for
+everyone to read.
+
+The publicly told core story: Google's SRE teams (who run production) and
+product teams (who ship features) had the classic stability-vs-speed
+tension. Google's answer was to set explicit SLOs for each service and
+treat 100% as an explicitly *wrong* target for almost everything.
+The gap between the SLO and 100% became the error budget, and the deal
+was public policy inside the company: while budget remains, product teams
+launch as fast as they like; when a service exhausts its budget, launches
+pause and effort shifts to reliability until the service is back within
+its SLO. The book also notes the flip side — a service that vastly
+*over-performs* its SLO is over-spending on reliability that users can't
+even perceive.
+
+*This is a simplified, educational summary based on Google's publicly
+published SRE book — not internal confidential detail.*
+
+The idea spread across the industry precisely because it solved a
+people-problem with a number: today SLOs and error budgets are standard
+vocabulary at companies of every size.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Setting the SLO at 100% (or 99.999% "to be safe").** That's not a
+  target, it's a fantasy — it makes every tiny failure a crisis and gives
+  the team zero room to ship. Pick a number users would actually notice.
+- **Choosing an SLI users don't feel.** "CPU below 80%" is not user
+  happiness. Measure what users experience: request success rate, and
+  response time at the slow end (e.g., the slowest 1% of requests), not
+  just the average.
+- **A budget with no consequences.** If the budget runs out and the team
+  ships anyway, it's decoration. The freeze rule must be agreed by
+  management *before* it's ever needed.
+- **Measuring only full outages.** A system that's "up" but failing 3% of
+  requests, or taking 15 seconds to respond, is spending budget too.
+  Slowness beyond your target counts as failure.
+- **Punishing budget spend.** If engineers get blamed whenever the budget
+  is touched, they'll stop deploying — and you've recreated the fear the
+  budget was meant to remove. Spending within budget is *success*, not
+  failure.
+- **One SLO for everything.** Checkout may deserve 99.95% while an
+  internal admin panel is fine at 99%. Reliability targets are per-service
+  business decisions, not one company-wide number.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** You don't need a formal SLO. Your "error budget" is
+informal: if the site breaks for an hour, you fix it, and your ten users
+forgive you. Writing SLO documents now would be over-engineering — just
+have the uptime check from Lesson 2.
+
+**10,000 users:** Downtime starts costing money and trust. You set your
+first real SLO on the one flow that matters most (say, 99.5% on checkout),
+put a budget gauge on the dashboard, and agree on a lightweight version of
+the freeze rule. One SLO, one service, one page of writing.
+
+**1,000,000 users:** New realities appear:
+
+- **Different flows, different stakes.** Checkout gets 99.95%; search gets
+  99.9%; the settings page gets 99%. Each owning team (Lesson 2's
+  ownership idea) runs its own budget.
+- **Dependency math bites.** If checkout *depends on* five internal
+  services, each at 99.9%, the chain multiplies out to roughly 99.5% —
+  worse than any single link. Teams must set tighter SLOs on shared
+  services that many others depend on, or add resilience (retries,
+  fallbacks — Module 11) between them.
+- **Paying customers demand SLAs.** Enterprise contracts now include legal
+  SLAs with refund clauses. The internal SLO is deliberately set stricter
+  than the SLA, so the team's own alarm fires long before lawyers get
+  involved.
+- **Burn-rate alerting matures.** With a big budget, "budget below 20%"
+  is too slow a signal. Teams alert on **burn rate**: "at the current
+  failure rate, this month's budget will be gone in 6 hours" — catching
+  both fast disasters and slow leaks.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Reliability vs velocity — now explicit.** The whole point: every extra
+  "9" you promise is features you won't ship. The SLO is where you choose,
+  on purpose, how to split the team's energy.
+- **Tighter SLO vs cost.** 99.99% instead of 99.9% means 10x less allowed
+  failure — typically demanding redundant infrastructure, more on-call
+  load, and slower releases. Only promise it where users truly need it.
+- **Simple SLIs vs complete ones.** "Success rate" is easy to measure but
+  misses slowness; adding latency targets is more honest but more
+  machinery. Start simple, add honesty as you grow.
+- **Monthly windows vs rolling windows.** A calendar-month budget is easy
+  to reason about but resets abruptly (a day-31 disaster "costs less"
+  than a day-1 one). Rolling 30-day windows are fairer but harder to
+  explain. Either works if applied consistently.
+- **Freeze rules vs judgment.** A hard automatic freeze is fair and
+  predictable but can block a genuinely critical fix; leaving it all to
+  judgment reopens the old war. Most teams pick a hard default rule with
+  a documented, senior-approved exception path.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"What is an error budget, and why would a team
+want one?"* — here's a clean, spoken answer:
+
+> "An error budget starts from accepting that 100% reliability is the
+> wrong target — it's impossibly expensive and users can't even perceive
+> it past a point. So you define an SLI, a measured indicator of user
+> experience like request success rate; you set an SLO, a target such as
+> 99.9% per month; and the gap — that 0.1%, about 43 minutes of downtime a
+> month — is your error budget. While budget remains, the team ships
+> features and takes deliberate risks, because failure within budget is
+> acceptable by definition. When the budget is exhausted, a pre-agreed
+> policy kicks in: feature launches freeze and effort shifts to
+> reliability until the service is back within SLO. The real value is
+> organizational — it replaces the endless fight between shipping fast and
+> staying stable with an objective number both sides agreed to in advance.
+> It also plugs into alerting: paging on budget burn rate catches total
+> user pain regardless of the cause. And it's distinct from an SLA, which
+> is the looser legal promise to customers — your internal SLO should
+> always trip first."
+
+Interviewers are listening for: the **SLI → SLO → budget** chain, the
+**consequence** (freeze policy), and the insight that this is a **tool
+for making tradeoffs explicit**, not just a metric.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Play SRE for an imaginary ride-booking app:
+
+1. Pick its **two most critical user flows** (e.g., "book a ride" and
+   "see driver location") and one clearly non-critical one.
+2. For each of the three, write an **SLI** (what exactly you'd measure)
+   and an **SLO** (the target and time window). Justify in one sentence
+   why the critical flows get tighter targets.
+3. For your strictest SLO, calculate the **monthly error budget in
+   minutes of full downtime** (hint: minutes in a month × the allowed
+   failure fraction).
+4. Write the **freeze rule** in two sentences: exactly what stops, and
+   who can approve an exception.
+5. Failure thinking: describe one situation where the budget would drain
+   **without any single visible outage**, and which alert from Lesson 2
+   would catch it.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"You're allowed to miss 5 days — spend them well."**
+
+100% attendance is a fantasy; 100% uptime is too. An error budget turns
+failure from a shame into an allowance: spend it on bold launches when
+it's full, and when it runs low, the whole team — by prior agreement —
+slows down and repairs the system. The number decides, so people don't
+have to fight.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the school attendance story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the two Mermaid diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Incident Response & Postmortems — what great teams do while things are on fire, and after."
+    href="/docs/module-12/lesson-4-incident-response-and-postmortems"
+  />
+</Cards>

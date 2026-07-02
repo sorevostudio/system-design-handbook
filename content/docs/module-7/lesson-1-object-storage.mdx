@@ -1,0 +1,357 @@
+---
+title: "Object Storage"
+description: A cloakroom with tokens, and why every big app stores its files in an S3-style object store instead of a normal hard disk.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+Object storage is a giant, nearly unbreakable cloakroom for files: you hand
+over a file, you get back a **key** (a token), and later anyone with that
+key can get the exact same file back — from anywhere, at any scale.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine a **cloakroom** at a huge wedding hall. You walk in with your bag,
+hand it to the attendant, and get a small **token** — say, token number
+`A-4712`.
+
+You don't know *where* your bag is kept. You don't know which shelf, which
+rack, which room. You don't need to. All you know is: **token in, bag out.**
+
+- Give the token → get the exact bag back.
+- Lose the token → nobody can find your bag, because the token *is* the
+  address.
+- The cloakroom can grow — they can add more rooms and more shelves behind
+  the counter — and your token still works exactly the same way.
+
+Now compare that to keeping bags in **your own cupboard at home**:
+
+- Your cupboard has a fixed size. When it's full, it's full.
+- You organize it in folders-inside-folders: "top shelf, left side, behind
+  the blankets." Finding things means remembering paths.
+- If your house has a problem — a leak, a fire — everything in the cupboard
+  is gone. There's only one copy.
+
+The cloakroom has one more trick your cupboard doesn't: behind the counter,
+the attendants secretly **keep copies of your bag in three different
+rooms**. If one room floods, they hand you the copy from another room, and
+you never even find out something went wrong.
+
+**Object storage is the cloakroom. A normal hard disk with folders is the
+cupboard. Big apps use the cloakroom.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+**Object storage** is a storage system where every file is stored as an
+**object** — the file's bytes, plus some **metadata** (information *about*
+the file: its size, type, upload date), plus a unique **key** (its name,
+like the cloakroom token).
+
+The most famous object store is **Amazon S3** (Simple Storage Service),
+which is why people say "S3-like storage." Others include Google Cloud
+Storage, Azure Blob Storage, and open-source ones like MinIO.
+
+Key vocabulary, each explained:
+
+| Term | What it means in plain words |
+|---|---|
+| **Object** | One stored file + its metadata. A photo, a video, a PDF, a backup — anything. |
+| **Key** | The object's unique name, like `users/42/profile.jpg`. It *looks* like a folder path, but it's really just one long name — the cloakroom token. |
+| **Bucket** | A big named container that holds objects — like one cloakroom counter with its own name. An app usually has a few buckets (e.g. `myapp-photos`, `myapp-backups`). |
+| **Durability** | The chance your file is *never lost*. S3 advertises "eleven nines" — 99.999999999% — because it keeps multiple copies across multiple buildings. |
+| **Blob** | "Binary large object" — just a fancy word for "a file's raw bytes." |
+
+How it differs from the storage you already know:
+
+- A **file system** (your laptop's disk) has real folders, lets you edit
+  the middle of a file, and lives on one machine.
+- A **database** stores small structured records (rows) and is great at
+  searching them — but terrible at holding millions of 5 MB photos.
+- An **object store** holds *whole files*. You can `PUT` (upload) an
+  object, `GET` (download) it, or `DELETE` it — but you generally **cannot
+  edit part of it**. To change a file, you upload a whole new version.
+
+That "whole files only, no editing" rule sounds like a limitation, but it's
+the secret that lets object stores grow to **trillions of objects**: since
+objects never change in place, they're easy to copy, cache, and spread
+across thousands of machines.
+
+You talk to an object store over plain **HTTP** — the same protocol your
+browser uses — through an **API** (a fixed, agreed way of asking for
+things). That means any server, phone, or browser anywhere in the world can
+upload or download, with the right permissions.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Before object storage, apps stored uploaded files on the **web server's own
+disk**. That breaks in painful, predictable ways:
+
+- **Disks fill up.** One server's disk might hold a few terabytes. Users
+  upload forever.
+- **Two servers can't see each other's files.** The moment you add a second
+  server behind a load balancer, a user might upload a photo to Server 1
+  and then request it from Server 2 — which doesn't have it. Instant "image
+  not found."
+- **One disk failure loses real user data.** A crashed database can be
+  restored from a backup; a crashed disk full of ten million un-backed-up
+  wedding photos is a company-ending event.
+- **Serving big files hogs the server.** A server busy streaming a 500 MB
+  video is a server not answering normal API requests.
+
+Object storage exists to take the entire "storing and serving files"
+problem **out of your servers** and hand it to a dedicated system that is:
+
+- **Effectively infinite** — you never provision disk sizes; you just keep
+  uploading and pay per gigabyte.
+- **Extremely durable** — multiple copies in multiple buildings,
+  automatically.
+- **Accessible from everywhere** — every server, and even users' devices
+  directly, can reach it over HTTP.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+<CompareDiagrams>
+<CompareCol label="The old way — files on the server's own disk">
+
+```mermaid
+flowchart TB
+    U[User] --> LB[Load Balancer]
+    LB --> S1[Server 1\nhas photo A on disk]
+    LB --> S2[Server 2\ndoes not have photo A]
+    S2 -.->|photo not found!| U
+```
+
+</CompareCol>
+<CompareCol label="The object storage way — one shared cloakroom">
+
+```mermaid
+flowchart TB
+    U[User] --> LB[Load Balancer]
+    LB --> S1[Server 1]
+    LB --> S2[Server 2]
+    S1 --> OS[Object Store\nbucket: myapp-photos]
+    S2 --> OS
+    OS --> C1[Copy 1\nbuilding A]
+    OS --> C2[Copy 2\nbuilding B]
+    OS --> C3[Copy 3\nbuilding C]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Notice: in the second picture, it no longer matters *which* server handles
+your request — every server talks to the same cloakroom, and the cloakroom
+quietly keeps copies in three buildings.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's what happens when your app saves a user's profile photo to an object
+store:
+
+1. **The user's phone sends the photo** to your backend (or, as we'll see
+   in Lesson 2, sometimes straight to the object store — but let's keep it
+   simple for now).
+2. **The backend picks a key** — a unique name like
+   `profiles/user-42/photo-2026-07-02.jpg`. Unique keys matter: if two
+   uploads use the same key, the second silently overwrites the first.
+3. **The backend calls `PUT` on the object store** over HTTP, sending the
+   bytes plus the key plus metadata (content type `image/jpeg`, size).
+4. **The object store writes multiple copies** across different machines
+   and buildings *before* answering. Only when enough copies are safely
+   written does it reply "success."
+5. **The backend saves the key in its database** — a small row like
+   `user 42 → profiles/user-42/photo-2026-07-02.jpg`. The database stores
+   the *token*, not the photo. (This is "metadata storage" — Lesson 4 goes
+   deep on it.)
+6. **Later, to show the photo,** the backend reads the key from the
+   database and either fetches the object or — much better — gives the
+   user a URL that points at the object store (or a CDN in front of it),
+   so the file never passes through your servers at all.
+
+**Failure case:** what if step 4 fails halfway — the network drops during
+upload? The object store treats uploads as **all-or-nothing**: either the
+whole object appears under that key, or nothing does. You never get half a
+photo. Your backend just retries the upload with the same key.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Dropbox** is a company whose *entire product* is storing users' files.
+For its first eight years, Dropbox publicly ran on **Amazon S3**: file
+contents lived in S3 objects, while Dropbox's own databases stored the
+metadata — which file belongs to whom, in which folder, with what name.
+
+Around 2016, Dropbox publicly announced "Magic Pocket," its own in-house
+object storage system, and migrated **hundreds of petabytes** of user files
+onto it — because at their extreme scale, building their own cloakroom
+became cheaper than renting Amazon's. The design idea stayed identical:
+files as immutable objects addressed by keys, with multiple copies for
+durability, and metadata kept in a separate database.
+
+*This is a simplified, educational summary based on Dropbox's own public
+engineering blog posts about S3 and Magic Pocket — not internal
+confidential detail.*
+
+The lesson for you: even the biggest file company in the world uses the
+same shape you'll use — **objects in a durable store, keys in a database.**
+Only the scale changes.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Storing uploaded files on the web server's disk** "just for now." The
+  moment you add a second server, files start randomly disappearing from
+  users' point of view.
+- **Storing files inside the database** (as blob columns). Databases choke
+  on millions of large binary rows: backups balloon, queries slow down,
+  replication lags. Store the file in the object store; store the *key* in
+  the database.
+- **Guessable or public keys for private files.** If private documents
+  live at `docs/1.pdf`, `docs/2.pdf`, anyone can enumerate them. Use long
+  random keys *and* proper access rules — an open ("public") bucket full
+  of private data is one of the most common real-world data leaks.
+- **Using the same key twice.** Uploading a new file to an existing key
+  silently overwrites the old object. Put something unique (user ID +
+  timestamp + random string) in every key.
+- **Treating the object store like a file system** — listing "folders"
+  with millions of objects on every request, or trying to rename/move
+  objects constantly. Objects aren't files in folders; a "move" is
+  actually copy-then-delete, and huge listings are slow.
+- **Never deleting anything.** Storage is cheap but not free. Forgetting
+  lifecycle rules (e.g. "delete temp uploads after 7 days") quietly turns
+  into a giant monthly bill.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** honestly, files on one server's disk *would* work. But a
+single object storage bucket costs almost nothing and takes an hour to set
+up, so most teams start with it anyway — it's one of the few "scale
+prepares" that's nearly free.
+
+**10,000 users:** you have a few million objects. Nothing about the object
+store itself struggles — that's the point — but *your* patterns start to
+matter: your backend shouldn't proxy every download (that burns your
+servers' bandwidth), so you start handing out direct links or putting a
+CDN in front (Lesson 4).
+
+**1,000,000 users:** billions of objects, terabytes uploaded per day. Now
+the details bite:
+
+- **Key naming matters for performance.** Object stores spread load based
+  on key prefixes; keys that all start identically can concentrate traffic
+  on one internal partition. Spreading prefixes (e.g. starting keys with a
+  hash) keeps throughput high.
+- **Cost becomes a project.** You move old, rarely-read objects to cheaper
+  "cold" storage classes automatically, and delete what you legally can.
+- **One region isn't enough.** You replicate buckets across geographic
+  regions so a regional outage doesn't take down every photo in the app,
+  and so users far away download from somewhere closer.
+
+The API you call — `PUT`, `GET`, `DELETE` by key — never changes from 100
+users to 1M users. That stability is exactly why object storage won.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Simplicity vs control.** The object store hides *where* files live —
+  wonderful, until you need behavior it doesn't offer (like editing bytes
+  in the middle of a file). Then you must redesign around whole-object
+  uploads.
+- **Durability vs latency.** Writing three copies in three buildings
+  before saying "done" makes writes a bit slower than writing once to a
+  local disk. You trade milliseconds for near-zero chance of loss — almost
+  always worth it for user files.
+- **Rented vs self-built.** Using S3 means paying forever and trusting one
+  provider; building your own (like Dropbox did) means huge engineering
+  cost that only makes sense at extreme scale. Nearly everyone should
+  rent.
+- **Immutable objects vs storage waste.** "Never edit, always re-upload"
+  makes the system simple and cache-friendly, but every small change to a
+  big file writes a whole new copy.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asks, *"Where would you store user-uploaded files, and
+why?"* — here's a clean, spoken answer:
+
+> "I'd store the file bytes in an object store like S3, and store only the
+> object key plus metadata in my database. Object storage gives me
+> practically unlimited capacity, very high durability because it
+> replicates each object across multiple facilities, and HTTP access from
+> anywhere — which matters once I have multiple app servers, since local
+> disks aren't shared between them. Objects are immutable and addressed by
+> unique keys, so writes are all-or-nothing and easy to cache. I'd keep
+> files out of both the database — large blobs wreck backups and
+> replication — and the app servers' disks, which don't scale and lose
+> data on failure. For serving, I'd hand clients direct or signed URLs,
+> usually through a CDN, so file traffic never flows through my
+> application servers."
+
+Interviewers are listening for: **files in object storage, keys/metadata
+in the database, and traffic kept off your app servers.**
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Take an app you use that handles files — WhatsApp (voice notes, photos),
+Google Drive, or your college portal that accepts PDF submissions. On
+paper, answer:
+
+1. When you upload a file, what would be a good **key** for it? Write one
+   out in full (e.g. `submissions/roll-1042/assignment-3/v1-8f3a.pdf`).
+   Does your key guarantee uniqueness? Could anyone *guess* it?
+2. What **metadata** should the app's database store alongside that key?
+   List at least five fields.
+3. Name **one failure** the object store protects against automatically,
+   and **one failure** it does *not* protect against (hint: what happens
+   if your code deletes the wrong key?).
+
+There's no single right answer — the goal is to start thinking in
+**keys + objects + metadata** instead of "folders on a disk."
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Token in, bag out — and the cloakroom never loses a bag."**
+
+Files go in the cloakroom (object store), tokens (keys) go in your
+database, and behind the counter there are always three copies in three
+rooms. If you remember only that, you know 80% of how every big app stores
+its media.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the cloakroom-with-tokens story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the two Mermaid diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Image Upload — how an Instagram-style photo actually gets from a phone into storage."
+    href="/docs/module-7/lesson-2-image-upload"
+  />
+</Cards>

@@ -1,0 +1,11 @@
+{
+  "title": "13. Design Patterns",
+  "pages": [
+    "lesson-1-monolith-vs-microservices",
+    "lesson-2-service-discovery-and-api-gateway",
+    "lesson-3-database-per-service-saga-and-outbox",
+    "lesson-4-cqrs-and-event-sourcing",
+    "lesson-5-fanout-leader-follower-and-consistent-hashing",
+    "lesson-6-rate-limiter-and-bloom-filter"
+  ]
+}

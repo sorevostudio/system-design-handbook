@@ -1,0 +1,327 @@
+---
+title: "Push Notifications"
+description: How a message reaches your phone even when the app is closed — the postal service run by Apple and Google.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+Push notifications let your server reach a user **even when your app is
+closed** — by handing the message to a delivery service run by Apple or
+Google, because only they are allowed to wake the phone up.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+In Lesson 1, you kept a phone call open with Meena to hear cricket scores
+instantly. That works great — **while you're holding the phone**.
+
+But what happens at night, when you hang up and go to sleep? If the score
+changes at 2 AM, the phone call trick is useless. The line is closed.
+
+Now imagine your apartment building has a strict **night watchman**. After
+dark, nobody is allowed to knock on doors directly — not Meena, not the
+pizza shop, nobody. The watchman's rules exist for good reasons: without
+him, a hundred shops would bang on your door all night and you'd never
+sleep.
+
+But the watchman offers a deal:
+
+- Any shop can **register** with him and get a **token** — a slip of paper
+  with a code that means "this shop is allowed to leave messages for flat
+  4B."
+- When Meena has news at 2 AM, she doesn't come to your door. She hands a
+  note to the **watchman**, along with the token for your flat.
+- The watchman decides **when and how** to deliver it. Urgent note? He
+  rings your doorbell. Minor note? He slips it under the door for the
+  morning. Too many notes from one shop? He starts ignoring that shop.
+- If you moved out, the token stops working, and he tells Meena "stop
+  sending — this token is dead."
+
+**You sleep peacefully, and important news still reaches you — but only
+through the watchman, on the watchman's terms.**
+
+That watchman is Apple (for iPhones) and Google (for Androids). Your app's
+server can never knock on a sleeping phone directly. It must go through
+them.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+When your app is closed, its WebSocket is gone and its code isn't even
+running. The **operating system** (iOS or Android) is the only software
+awake — and it keeps exactly **one** always-on connection to its maker's
+push service. Every notification for every app on your phone arrives
+through that single shared pipe.
+
+| Watchman story | Real piece | What it really is |
+|---|---|---|
+| The night watchman | **Push service** — APNs or FCM | Apple Push Notification service and Firebase Cloud Messaging: the only systems allowed to wake a phone. Google's FCM also covers web browsers via Web Push. |
+| The token slip for flat 4B | **Device token** | A long unique string the push service issues for *your app on this one device*. Your server must store it to send anything. |
+| Meena handing the note over | **Your backend calling the push API** | Your server sends the message + the device token to APNs/FCM over HTTPS, and its job is done — delivery is now the push service's problem. |
+| Ring the bell vs slip under the door | **Priority levels** | High-priority pushes wake the device immediately (a chat message). Low-priority ones wait for a battery-friendly moment (a "weekly summary"). |
+| "This token is dead" | **Token invalidation** | When a user uninstalls the app or changes phones, the push service reports the token invalid. Your server must delete it and stop sending. |
+
+Two more decoded terms:
+
+- **Payload** — the actual content you send: title, body text, and a small
+  bag of data (limited to a few kilobytes). It's a note, not a package.
+- **Opt-in / permission** — on iOS (and on the web) the user must
+  explicitly allow notifications. No permission, no delivery, ever.
+
+**Key contrast with Lesson 1:** WebSockets/SSE are for users *inside* the
+app right now. Push notifications are for users *outside* the app. Real
+apps need both, and choosing which channel to use per message is a genuine
+design decision.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why can't every app just keep its own connection open in the background?
+Because early smartphones tried roughly that, and it was a disaster:
+
+- **Battery.** Every open connection needs regular heartbeats over the
+  radio. Thirty apps each keeping their own line alive would drain a phone
+  by lunchtime. One shared OS-level connection costs almost nothing.
+- **Security and spam.** If any server on the internet could wake any
+  phone, phones would be unusable. A single gatekeeper enforces tokens,
+  permissions, and rate limits.
+- **Reliability.** Phones hop between Wi-Fi, 4G, and no signal. The OS
+  vendor is in the best position to manage one robust reconnecting pipe.
+
+So Apple (2009) and Google centralized it: the OS holds one connection,
+and every app's "wake the user" traffic funnels through it.
+
+For product teams, push matters because it's the **only channel that
+reaches inactive users** — it re-opens the app. That's also why it's
+abused, and why the watchman (and the user's settings) can silence you.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The full journey of one chat message to a sleeping phone:
+
+```mermaid
+sequenceDiagram
+    participant A as Sender phone
+    participant B as Your backend
+    participant P as Push service\nAPNs or FCM
+    participant D as Receiver phone OS
+    participant App as Your app on phone
+    A->>B: Send message to user 42
+    B->>B: User 42 offline?\nLook up device token
+    B->>P: HTTPS: payload + token
+    P-->>B: Accepted
+    P->>D: Deliver over the one\nalways-on OS pipe
+    D->>D: Check app permission\nand settings
+    D->>App: Show banner, play sound
+    App->>B: User tapped: open chat,\nfetch full conversation
+```
+
+Notice: your backend never touches the phone. It touches the **push
+service**, and "accepted" only means the watchman took the note — not that
+the user saw it.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Step by step, from install to delivered notification:
+
+1. **Registration.** The first time your app runs (and the user grants
+   permission), the app asks the OS for a push token. The OS gets one from
+   APNs/FCM and hands it to your app.
+2. **Token upload.** Your app sends that token to **your backend**, which
+   stores it against the user's account — typically one token per device,
+   because one user may own a phone and a tablet.
+3. **An event happens.** User 42 gets a chat message. Your backend checks:
+   is user 42 connected on a WebSocket right now? If yes, deliver in-app
+   and maybe skip the push. If no — push path.
+4. **Your backend calls the push API** with the token, the payload, and a
+   priority. For sensitive apps, the payload may be just "you have a new
+   message" with no content, so the message text never sits on a third
+   party's servers.
+5. **The push service delivers** down its always-on pipe when the device
+   is reachable. If the phone is off or in a tunnel, the service holds the
+   message and retries for a limited time — old undelivered pushes
+   eventually expire.
+6. **The OS decides presentation** — banner, sound, badge, or silence —
+   based on the user's settings, focus mode, and permission.
+7. **Failure cases you must handle:** the push service responds "invalid
+   token" → delete it from your database. The user disabled notifications
+   → push silently goes nowhere, so critical flows (like security alerts)
+   need a backup channel such as SMS or email. And **delivery is never
+   guaranteed** — push is best-effort, so the app must always sync the
+   truth from your server when it opens.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**WhatsApp** is a clean public example of the two-channel split from this
+lesson. While the app is open, messages flow over WhatsApp's own persistent
+connection (Lesson 1 territory — WhatsApp has publicly discussed running
+enormous numbers of concurrent connections per server on Erlang). But when
+your phone locks and iOS eventually suspends the app, that connection is
+gone — so the "new message" banner you see on a locked iPhone arrives via
+Apple's APNs, and on Android via Google's FCM. Because WhatsApp messages
+are end-to-end encrypted, the interesting design detail (publicly
+documented in their security materials) is that the push often acts as a
+**wake-up tap**: the app wakes, connects to WhatsApp's servers, downloads
+and decrypts the real message, and only then shows it.
+
+*This is a simplified, educational summary based on WhatsApp's public
+engineering talks and security documentation — not internal confidential
+detail.*
+
+The pattern to steal: **push wakes the app; your own server remains the
+source of truth.**
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Treating push as reliable delivery.** Pushes get dropped, expired, and
+  silenced. If your app's correctness depends on a push arriving, your
+  design is broken — always re-sync from the server on app open.
+- **Never cleaning up dead tokens.** Users change phones constantly.
+  Sending to millions of invalid tokens wastes money and can get your
+  sender reputation throttled by the push service.
+- **Notification spam.** Every unnecessary push trains users to ignore
+  you — or revoke permission entirely, closing the channel forever. One
+  bad growth-hack campaign can cost you the channel.
+- **Pushing when the user is already in the app.** Getting a banner for
+  the chat you are currently reading feels broken. Check the user's live
+  connection state first (this is exactly what Lesson 3's presence system
+  is for).
+- **Putting sensitive content in payloads.** Payloads pass through and can
+  be stored by a third party, and appear on lock screens. Send a reference,
+  fetch the content securely.
+- **No fan-out plan.** "Notify all 5 million followers" is not one loop on
+  one machine — it's a background-job problem with batching, rate limits,
+  and retries.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** your backend calls FCM/APNs directly in the
+request path, one HTTPS call per notification. Totally fine.
+
+**10,000 users:** sending inline starts adding latency to user requests,
+and one celebrity-style event ("admin posts announcement to everyone")
+means 10,000 API calls. You move push sending into a **background job
+queue**: the event drops a job, workers send in batches, retries happen
+outside the user's request.
+
+**1,000,000 users:** push becomes a real subsystem of its own:
+
+- **Fan-out.** One popular event can mean a million sends. You need many
+  workers, batched API calls, and respect for the push services' rate
+  limits — otherwise you get throttled exactly when it matters most.
+- **Token hygiene at scale.** Feedback about invalid tokens must flow back
+  into your database continuously, or your send volume slowly fills with
+  garbage.
+- **Preferences and quiet hours.** Per-user settings ("mute this group,"
+  time zones, digests) must be checked for every send — that's a fast
+  lookup problem, usually cached.
+- **Deduplication.** With retries and multiple workers, it's easy to send
+  the same push twice. Idempotency keys (a unique ID per logical
+  notification, checked before sending) prevent double banners.
+- **Measurement.** At this size you track delivery rates, open rates, and
+  opt-out rates per notification type — because the biggest scaling risk
+  isn't technical, it's **users turning notifications off**.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Reach vs control.** Push reaches users with the app closed — no other
+  channel does — but you surrender delivery timing, presentation, and even
+  *whether* it's delivered to Apple/Google and the user's settings.
+- **Speed vs privacy.** Full message text in the payload shows instantly
+  on the lock screen; a content-free "wake-up" push protects privacy but
+  costs an extra fetch and shows the message slightly later.
+- **Engagement vs annoyance.** Each additional push raises short-term
+  opens and long-term opt-outs. The cheapest channel to use is also the
+  easiest to burn.
+- **Best-effort vs guaranteed.** Accepting that push is best-effort keeps
+  the design simple; anything that truly must arrive needs a second
+  channel and server-side state as the source of truth.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How do push notifications work, and how would
+you design the sending side?"* — here's a clean, spoken answer:
+
+> "When an app is closed, its own connections are gone, so you can't push
+> to it directly — only the OS vendor's push service can wake the device.
+> Each phone keeps a single persistent connection to APNs on iOS or FCM on
+> Android. The flow is: the app registers and gets a device token, uploads
+> it to my backend, and when an event happens for an offline user, my
+> backend sends the payload plus token to the push service, which delivers
+> it when the device is reachable. On the sending side I'd make it
+> asynchronous: events go onto a queue, workers fan out to the push APIs in
+> batches with idempotency keys so retries don't double-send, and invalid
+> token feedback flows back to prune my token store. Two rules I'd bake in:
+> push is best-effort, so the app always syncs real state from the server
+> on open; and I'd check the user's live presence first so we don't push
+> to someone who's actively in the app."
+
+Interviewers are listening for: do you know **why the OS gatekeeper
+exists**, and do you treat push as a **best-effort wake-up**, not a
+reliable message bus?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the notification decisions for a simple food delivery app. For each
+event, write down: (a) push, in-app message, or both? (b) high or low
+priority? (c) what should the payload contain?
+
+1. "Your order has been picked up by the rider."
+2. "Your order is 1 minute away."
+3. "Rate your meal from yesterday."
+4. "Your payment failed — order not placed."
+
+Then the failure question: the user's phone was off for 6 hours and all
+four pushes expired undelivered. When they open the app, **how does the
+app still show the correct current state?** Two or three sentences.
+
+The goal is to feel the difference between "push as urgent wake-up" and
+"the server as the source of truth."
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"You never knock on the phone. You hand a note to the watchman."**
+
+Your server can't wake a sleeping phone — only Apple's or Google's push
+service can. You hand over a token and a note, the watchman delivers on
+his terms, and your own server stays the source of truth for what actually
+happened.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the night watchman story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the delivery-journey diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Presence — how apps know who is online, offline, or 'last seen at 11:42 PM'."
+    href="/docs/module-9/lesson-3-presence-online-offline"
+  />
+</Cards>

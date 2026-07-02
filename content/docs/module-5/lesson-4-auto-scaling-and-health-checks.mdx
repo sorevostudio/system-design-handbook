@@ -1,0 +1,364 @@
+---
+title: "Auto-Scaling and Health Checks"
+description: The station master who opens counters when queues grow and sends sick clerks home — automatically, at 3 AM, without you.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Health checks** constantly ask every server "are you okay?", and
+**auto-scaling** adds or removes servers based on demand — together they
+make a fleet that heals and resizes itself with no human awake.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+The railway station one last time. The queue manager from Lesson 2 spreads
+passengers across counters. But two problems still need a human:
+
+**Problem 1: How many counters should be open?**
+
+On a sleepy Tuesday afternoon, 2 counters are plenty — keeping 10 clerks
+on duty wastes salaries. On festival morning, even 10 aren't enough.
+So the station appoints a **station master** with one simple rule:
+
+> "If the average queue is longer than 5 people, open another counter.
+> If counters are sitting idle, close one and send the clerk home.
+> Never go below 2 counters, never above 15."
+
+Now watch what happens on festival morning: queues touch 8 people →
+counter 11 opens → still long → counter 12 opens → queues settle around
+4 → stable. By evening the crowd thins, counters quietly close, and by
+midnight only 2 remain. **Nobody had to decide anything. The rule
+decided.**
+
+**Problem 2: How do you know a clerk has stopped working?**
+
+A clerk can look present but be useless — asleep at the desk, drawer
+jammed, gone for chai without telling anyone. Passengers sent to that
+counter just stand there, stuck.
+
+So the station master also does **rounds**: every minute, he walks past
+each counter and asks, "Everything okay?" A clerk who fails to answer
+**three times in a row** is marked off duty — the queue manager stops
+sending passengers there — and a replacement clerk is called in. When the
+original clerk answers rounds properly again, passengers flow back.
+
+The rounds are **health checks**. The open-and-close-counters rule is
+**auto-scaling**. And notice how they need each other: auto-scaling
+without health checks might "open" a counter with a sleeping clerk and
+count it as help.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+The jargon, in plain words:
+
+- **Health check** — a tiny request (like visiting `/health` on a server)
+  sent every few seconds by the load balancer or the platform. A quick
+  "OK" reply means the server is fine. A few missed or failed replies in
+  a row mean the server is marked unhealthy.
+  - **Liveness check** — "is the process alive at all?" Fails → restart
+    the server.
+  - **Readiness check** — "is it ready to serve traffic *right now*?"
+    A server that just booted and is still warming up is alive but not
+    ready. Fails → don't send traffic yet, but don't kill it either.
+- **Auto-scaling** — the platform (like an AWS Auto Scaling Group or
+  Kubernetes' horizontal pod autoscaler) automatically changing the
+  **number of servers** based on measured demand. The pieces:
+  - **Metric** — the number being watched: CPU usage, requests per
+    second, queue length.
+  - **Threshold rule** — e.g. "keep average CPU near 60%. Above it, add
+    servers; well below it, remove some."
+  - **Min / max limits** — never fewer than 2 (so you survive one
+    failure), never more than, say, 100 (so a bug can't bankrupt you).
+  - **Cooldown** — a waiting period after each change so the system
+    doesn't add and remove servers in a panic loop.
+  - **Scheduled / predictive scaling** — scaling *ahead of* known events:
+    "add 40 servers at 9:30 AM Friday, before the on-sale," instead of
+    reacting after queues already formed.
+
+In the **ticket on-sale**, this is the endgame of the whole module:
+Thursday night, engineers set a schedule — scale to 50 servers at 9:30 AM.
+At 10:00, traffic exceeds even that; CPU crosses the threshold and the
+autoscaler adds 15 more. At 10:07 a server starts failing health checks;
+it's pulled from rotation, killed, and replaced — no human involved. By
+Saturday morning the fleet has quietly shrunk back to 4.
+
+None of this works unless Lessons 1–3 are in place: horizontal design,
+a load balancer to feed new servers, and statelessness so a freshly
+booted or freshly killed server costs nothing.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Both mechanisms replace a human who cannot possibly be fast enough:
+
+**Health checks exist because servers fail silently and constantly.**
+At 50 servers, *something* is always going wrong — a full disk, a memory
+leak, a hung process. Without automated checks, the first "monitoring
+system" to notice is your users, tweeting screenshots of errors. A load
+balancer with health checks turns "outage + angry users + 2 AM phone
+call" into "server replaced; nobody noticed."
+
+**Auto-scaling exists because traffic is never flat and humans are never
+fast enough.** Consider your honest options for Friday's on-sale:
+
+- **Run 65 servers all month, always.** Survives the spike — and wastes
+  enormous money on the 29 days when 4 servers would do. (Before cloud
+  computing, this was the only option: companies bought hardware for
+  their peak day and watched it idle the rest of the year.)
+- **Run 4 servers and have engineers add more when things get slow.**
+  By the time a human sees the alert, logs in, and boots servers, the
+  on-sale has already crashed. Spikes are measured in seconds; humans in
+  minutes.
+- **Auto-scaling:** pay for 4 on normal days, 65 during the spike,
+  automatically. Elastic cost, no heroics, and it works while everyone
+  sleeps.
+
+There's also a subtle third reason: auto-scaling plus health checks make
+the fleet **self-healing**. Unhealthy server terminated → the group is
+below its desired count → a replacement boots automatically. Failure
+recovery stops being an emergency and becomes a routine, invisible event.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    Fans[Fans\n50,000 requests per sec] --> LB[Load Balancer]
+    LB --> S1[Server 1: healthy]
+    LB --> S2[Server 2: healthy]
+    LB -.->|no traffic| S3[Server 3\nfailed 3 checks]
+    LB -. ping /health\nevery 5 sec .-> S1
+    LB -. ping .-> S2
+    LB -. ping .-> S3
+    AS[Autoscaler\nrule: keep CPU near 60%] -->|watches metrics| S1
+    AS -->|kills unhealthy| S3
+    AS -->|boots replacement| S4[Server 4: starting\nnot ready yet]
+    S4 -->|passes readiness check| LB
+```
+
+The loop to remember: **check health → remove the sick → watch load →
+resize the fleet → repeat forever.**
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Friday, minute by minute, with zero humans in the loop:
+
+1. **9:30 AM — scheduled scale-up.** The autoscaler's calendar rule fires:
+   desired servers 4 → 50. Forty-six machines boot, start the app, and
+   begin answering readiness checks.
+2. **9:33 AM — servers join gradually.** Each new server gets traffic
+   *only after* passing its readiness check. (A server that gets traffic
+   while still booting would serve errors — this is why readiness exists.)
+3. **10:00 AM — the spike lands.** 50,000 requests/second. Average CPU
+   climbs past the 60% target and stays there.
+4. **10:01 AM — reactive scale-up.** The autoscaler adds 10 servers, then
+   enters a cooldown so it can observe the effect before acting again.
+   CPU is still high after cooldown → 5 more. Fleet: 65. CPU settles.
+5. **10:07 AM — a server sickens.** Server 23 develops a memory leak and
+   starts answering health checks slowly, then not at all. After 3
+   consecutive failures (about 15 seconds), the load balancer stops
+   routing to it. Because the service is stateless, the fans it was
+   serving simply continue on other servers.
+6. **10:08 AM — self-healing.** The autoscaler terminates server 23 and
+   boots a replacement, which joins after passing readiness. Desired
+   count maintained.
+7. **1:00 PM — tickets sold out.** Traffic collapses. CPU drops far below
+   target. The autoscaler removes servers **gradually** — draining each
+   one (letting in-flight requests finish, taking no new ones) before
+   shutdown. Scale-down is deliberately slower than scale-up: adding too
+   many servers wastes a little money; removing too many crashes the site.
+8. **Saturday, 3 AM — fleet is back to 4.** Total human actions since
+   Thursday: zero.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Netflix** has published extensively about auto-scaling. Their traffic
+follows a strong daily wave — evenings are far busier than early
+mornings — so they've described automatically growing and shrinking their
+cloud fleets every single day, at times by thousands of instances. They
+even built and publicly described **Scryer**, a *predictive* autoscaler
+that learned the daily pattern and scaled up **ahead of** the evening
+rush, because purely reactive scaling responded a few minutes too late
+for their liking. Combined with their public Chaos Monkey practice —
+deliberately killing random instances to prove health checks and
+replacement work — their fleet is designed to treat both traffic waves
+and server deaths as routine.
+
+*This is a simplified, educational summary based on Netflix's public
+engineering blog posts and open-source tools — not internal confidential
+detail.*
+
+The takeaway maps straight to tickets: **for known spikes, scale on
+schedule and prediction; keep reactive scaling as the safety net; and
+kill servers on purpose in testing so you trust the healing.**
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **A health check that checks too little.** `/health` returns "OK" if
+  the process is up — but the server can't reach the database, so every
+  *real* request fails. The balancer keeps sending traffic to a server
+  that answers pings and nothing else.
+- **A health check that checks too much.** `/health` queries the database
+  itself. The database has one slow moment → *all* servers fail checks
+  simultaneously → the balancer removes *everything* → total outage
+  caused by the safety system. Keep checks focused on *this server's*
+  ability to work.
+- **Relying on reactive scaling for a known spike.** Servers take 1–3
+  minutes to boot and warm up. A 10:00:00 on-sale will crash at 10:00:30
+  if scaling only *starts* at 10:00:10. Known events get scheduled
+  pre-scaling; reactive handles the unknown.
+- **No cooldown → flapping.** Add servers, CPU dips, remove servers, CPU
+  spikes, add again… the fleet oscillates forever. Cooldowns and gentle
+  scale-down policies exist precisely for this.
+- **Min count of 1.** The one server fails → zero capacity while its
+  replacement boots. Minimum 2, always, spread across locations.
+- **No max count.** A bug causes each request to spin the CPU at 100% →
+  the autoscaler "helps" by booting 500 servers → the outage is survived
+  but the bill is unforgettable. Set a max and an alert on hitting it.
+- **Scaling on the wrong metric.** CPU is a fine default, but a ticket
+  app can choke on database connections while CPU sits at 30%. Scale on
+  the metric that actually correlates with user pain — often requests
+  per second per server, or queue length.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** No autoscaler. But add a `/health` endpoint anyway — it's
+ten lines of code, and your future load balancer, uptime monitor, and
+container platform will all use it. Health checks are never premature.
+
+**10,000 users:** Two or three servers behind a load balancer with health
+checks — self-healing already matters more than auto-scaling here,
+because surviving one server's death is the first real win. A simple
+CPU-based scaling rule (min 2, max 6) handles evening peaks and saves
+money at night.
+
+**1,000,000 users, on-sale spikes:** The full machinery: scheduled
+scaling before announced on-sales, predictive scaling for daily rhythm,
+reactive scaling as the safety net, and a max limit with billing alerts.
+Health checks get layers — the balancer checks servers, the platform
+restarts failed containers, and a monitoring system (Module 12) watches
+the *whole* system. And one hard truth appears: the app tier now resizes
+itself in seconds, but the **database doesn't auto-scale the same way** —
+so protecting it (caching from Module 4, queues, connection limits)
+becomes the next battle. Auto-scaling solves the app tier; it *relocates*
+the bottleneck.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Elastic cost vs runaway cost.** Pay only for what you use — until a
+  bug or a traffic attack makes "what you use" enormous. Max limits and
+  billing alarms are part of the design, not an afterthought.
+- **React fast vs react calmly.** Aggressive thresholds respond quickly
+  but flap; conservative ones are stable but slow. The standard stance:
+  **scale up fast, scale down slow.**
+- **Reactive vs scheduled vs predictive.** Reactive needs no forecast but
+  always lags by boot time. Scheduled is perfect for announced on-sales
+  but useless for surprises. Predictive handles rhythms but trusts the
+  past. Real systems layer all three.
+- **Sensitive vs lenient health checks.** Fail after 2 quick misses:
+  removes bad servers in seconds, but one network hiccup can eject
+  healthy ones. Fail after 5 slow misses: stable, but users eat errors
+  for half a minute. Tune to how costly each mistake is for *your* app.
+- **Automation vs understanding.** A self-healing fleet quietly hides
+  problems — servers dying every hour get silently replaced and nobody
+  investigates the leak. Automation must *log and alert* on what it
+  fixed, or you're accumulating invisible debt.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asks, *"How would you handle a huge traffic spike, like
+a ticket on-sale, using auto-scaling — and where do health checks fit
+in?"*:
+
+> "I'd design the app tier to scale horizontally — stateless services
+> behind a load balancer — and then let an auto-scaling group manage the
+> instance count. For a *known* spike like an on-sale, I'd rely on
+> scheduled scaling: pre-warm the fleet, say 4 to 50 instances, thirty
+> minutes before, because reactive scaling alone lags by instance boot
+> time and the spike would win. Reactive scaling on a metric like CPU or
+> requests-per-instance stays on as the safety net, with a min of 2, a
+> sensible max to cap cost, and cooldowns — scaling up fast but down slow
+> to avoid flapping. Health checks are what make it safe: the load
+> balancer only routes to instances passing readiness checks, so booting
+> servers don't receive traffic early, and any instance that fails
+> liveness gets pulled from rotation, terminated, and automatically
+> replaced — which makes the fleet self-healing. The classic pitfall I'd
+> avoid is a health check that depends on the database — a shared-
+> dependency blip can then fail every instance at once and the safety
+> mechanism takes the whole site down."
+
+Interviewers are listening for: **pre-scaling for known events** (not
+just "turn on auto-scaling"), min/max/cooldown vocabulary, the
+**readiness vs liveness** distinction, and awareness that health checks
+themselves can cause outages when designed badly.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Write the actual policy for the ticket app, on paper:
+
+1. Draft the auto-scaling rule as one sentence each: the metric, the
+   target, the min, the max, and the cooldown. Then add the scheduled
+   rule for Friday's 10 AM on-sale (when does pre-scaling start, to how
+   many servers?).
+2. Design `/health` for a ticket server: list 3 things it **should**
+   verify and 1 thing it deliberately **should not** (and why that one is
+   dangerous).
+3. Trace this failure: at 10:04, a deploy bug makes all new servers crash
+   30 seconds after boot. What does your system do, minute by minute?
+   Does auto-scaling help, hurt, or both?
+4. Your max is 70 servers and you hit it at 10:02 with CPU still at 95%.
+   List two things the system should do *other than* adding server #71.
+   (Hint: Lesson 2's waiting room.)
+
+Goal: feel that auto-scaling is a *policy you author*, not a checkbox —
+and that its edge cases are where real engineering lives.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"The station master does rounds every minute and never keeps an empty
+counter open."**
+
+Health checks are the rounds — sick clerks get sent home before
+passengers pile up. Auto-scaling is the counter rule — open more when
+queues grow, close them when the crowd goes home. Set the rules well, and
+the station runs itself on festival morning while you sleep.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the station master story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the self-healing loop diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 6 — the next stop on the roadmap."
+    href="/docs/module-6"
+  />
+</Cards>

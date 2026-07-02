@@ -1,0 +1,333 @@
+---
+title: "Image Upload"
+description: A passport photo studio, presigned URLs, and how an Instagram-style photo really travels from a phone into storage.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A good image upload system lets the phone send the photo **directly to the
+object store** (with a one-time permission slip), then quietly makes
+several resized copies — so every screen gets the right size, fast.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Think of a **passport photo studio** in your neighborhood.
+
+You walk in with your face — one original. The studio takes **one**
+photograph. But you don't walk out with one photo. You walk out with a
+sheet: passport size, visa size, stamp size, and one big framed print for
+your grandmother.
+
+Why? Because different places need different sizes. The passport office
+won't accept the framed print. Grandma won't be happy with a stamp-size
+photo on her wall. **One original, many copies, each sized for where it
+will be used.**
+
+Now imagine the studio also has a rule about *how photos get in*. In a
+badly-run studio, you'd hand your photo to the receptionist, who walks it
+to the back room, who hands it to the printer. Every photo passes through
+the busy receptionist — on a wedding season day, the queue at the front
+desk is out the door, even though the back room is half empty.
+
+A smart studio does it differently: the receptionist just hands you a
+**slip with a counter number** — "go to counter 7, they're expecting you,
+this slip is valid for the next 10 minutes." You walk straight to counter 7
+and hand over your photo yourself. The receptionist stays free to greet
+the next customer in two seconds.
+
+**Image upload systems work exactly like the smart studio: the app's
+backend hands out short-lived permission slips, the phone delivers the
+photo straight to storage, and the studio's back room makes all the sizes.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+Let's name the real pieces, each explained:
+
+| Studio piece | Software piece | What it means |
+|---|---|---|
+| The permission slip for counter 7 | **Presigned URL** | A special URL your backend creates that lets *one specific upload* go directly into the object store, valid for a few minutes only. "Presigned" = the backend already signed the permission, so the store trusts it. |
+| Handing your photo to counter 7 yourself | **Direct-to-storage upload** | The phone sends the image bytes straight to the object store (Lesson 1's cloakroom), skipping your backend servers entirely. |
+| The back room making all the sizes | **Image processing / resizing** | A background worker that takes the original and generates a **thumbnail** (tiny preview image), a medium size for feeds, and a large size for full-screen view. |
+| The studio's register of orders | **Metadata database** | A database row: who uploaded, when, the object keys of every size, width/height, and the photo's status (`uploading`, `processing`, `ready`). |
+
+Two more jargon words you'll hear:
+
+- **Client-side validation vs server-side validation.** The phone app
+  ("client") can check "is this really a JPEG? is it under 20 MB?" before
+  uploading — but a malicious user can bypass the app. So the backend must
+  **also** verify the file after upload. Client checks are for user
+  convenience; server checks are for safety.
+- **Asynchronous processing.** "Asynchronous" means "not while the user
+  waits." Resizing happens *after* the upload finishes, in the background,
+  usually via a queue (Module 6). The user sees "posted!" immediately even
+  though the thumbnail is still being made.
+
+Why so many sizes? A feed on a phone shows maybe a 300-pixel-wide image.
+Sending the original 4,000-pixel, 8 MB photo to render a tiny feed tile
+wastes the user's data plan and makes the feed crawl. Serving a 40 KB
+pre-made thumbnail instead is **200x less data** for the same visual
+result.
+
+## 4. Why this exists
+
+<a id="why" />
+
+The naive design — "phone sends photo to my backend, backend saves it" —
+fails in three separate ways as soon as real traffic arrives:
+
+- **Your backend becomes the receptionist with the queue.** Every 8 MB
+  photo flows *through* your API servers, tying up their memory, CPU, and
+  network. A server that can answer 5,000 small JSON requests per second
+  might handle only a few dozen simultaneous photo uploads.
+- **Uploads are slow and flaky on mobile networks.** A photo upload from a
+  train can take 30 seconds and drop halfway. If it flows through your
+  backend, your backend holds an open, half-dead connection that whole
+  time.
+- **Resizing on the request path kills latency.** Generating four sizes of
+  an image takes real CPU time (often 1–3 seconds). Doing it while the
+  user waits means every post takes seconds; doing it inline on API
+  servers means image spikes slow down *everything else* those servers do.
+
+The presigned-URL + background-processing pattern exists to fix all three:
+uploads bypass your servers, dropped uploads only hurt that one upload, and
+heavy image work moves to dedicated workers that can scale independently.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    P[Phone with photo] -->|1 ask permission| API[Backend API]
+    API -->|2 presigned URL\nvalid 10 min| P
+    P -->|3 upload bytes directly| OS[Object Store\noriginals bucket]
+    OS -->|4 upload finished event| Q[Queue]
+    Q --> W[Image Worker]
+    W -->|5 read original| OS
+    W -->|6 write thumb, medium, large| OS2[Object Store\nsized images bucket]
+    W -->|7 mark photo ready| DB[(Metadata DB\nkeys, sizes, status)]
+    API --> DB
+```
+
+The key thing to *see* in this diagram: the heavy arrow — the actual image
+bytes — goes from the phone **straight to the object store** (step 3). Your
+backend only handles tiny messages: "may I upload?" and "it's ready."
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+An Instagram-style photo post, start to finish:
+
+1. **The app asks permission:** it calls your API — "I want to upload a
+   JPEG, about 6 MB." The backend checks the user is logged in and within
+   limits, creates a unique key like `originals/user-42/9f3ka72.jpg`,
+   writes a metadata row with status `uploading`, and returns a
+   **presigned URL** for that key.
+2. **The phone uploads directly** to the object store using that URL. If
+   the network drops, the app simply retries — your backend isn't
+   involved and doesn't even notice.
+3. **The object store confirms** the upload and emits an event ("new
+   object at key X"), which lands on a **queue**.
+4. **An image worker picks up the job**, downloads the original, and
+   **validates it for real**: is it actually an image (not a renamed
+   `.exe`)? Within size limits? It also strips **EXIF data** — hidden
+   info cameras embed in photos, including GPS location, which you must
+   remove for privacy.
+5. **The worker generates the sizes** — say 150px thumbnail, 640px feed,
+   1080px full — compresses them into an efficient format like WebP, and
+   uploads each to the sized-images bucket under predictable keys.
+6. **The worker updates the metadata row** to status `ready`, recording
+   all the keys and dimensions.
+7. **Feeds now show the photo** — the API returns CDN URLs (Lesson 4) for
+   the *right size per screen*, never the original.
+
+**Failure cases:**
+
+- *Upload dies at step 2:* the metadata row stays `uploading`. A cleanup
+  job later deletes stale rows and half-finished uploads. The user just
+  taps retry.
+- *Worker crashes at step 5:* the queue re-delivers the job to another
+  worker (this is why processing must be **idempotent** — safe to run
+  twice, producing the same result).
+- *User posts before processing finishes:* show the post with a blurred
+  tiny placeholder, swap in the real image when status flips to `ready`.
+  Users perceive it as instant.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Instagram** has publicly described (in engineering talks and blog posts
+over the years) that photos are stored in object storage — originally
+Amazon S3 in the early days — while PostgreSQL databases hold the metadata:
+which user posted which photo, when, and where the image files live. Each
+uploaded photo is processed into multiple sizes so that feeds, profile
+grids, and full-screen views each load an appropriately sized file, and the
+images themselves are served to users through CDNs rather than from
+Instagram's application servers.
+
+*This is a simplified, educational summary based on Instagram's own public
+engineering blog posts and talks about their early infrastructure — not
+internal confidential detail.*
+
+Notice the shape is exactly this lesson's diagram: **object store for
+bytes, database for metadata, multiple sizes per photo, CDN for
+delivery.** A billion-user app and your weekend project can share the same
+blueprint.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Routing image bytes through your API servers.** The single most common
+  mistake. It works in the demo and melts in production. Use presigned
+  URLs.
+- **Trusting the file extension.** A file named `cat.jpg` can contain
+  anything, including malware. Workers must verify actual file content
+  (the "magic bytes" at the start of the file identify the real format).
+- **Forgetting to strip EXIF/GPS data.** Uploading users' home
+  coordinates inside every photo is a serious privacy leak that has
+  embarrassed real products.
+- **Resizing while the user waits.** Synchronous processing means slow
+  posts and API servers pinned at 100% CPU during a spike. Always queue
+  it.
+- **Storing only the original.** Serving 8 MB originals into a feed makes
+  the app feel broken on mobile data. Pre-generate sizes.
+- **Presigned URLs that live too long or aren't scoped.** A URL valid for
+  a week, for any key, is a stolen master key. Scope each URL to one
+  specific key, one content type, a max size, and a few minutes of
+  validity.
+- **No cleanup of abandoned uploads.** Half of mobile uploads on bad
+  networks never finish. Without a cleanup job, orphaned originals pile
+  up and so does the bill.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** a dozen uploads a day. Even the naive
+"through-the-backend" design works. But wiring presigned URLs from day one
+costs maybe a day of work and removes the future rewrite entirely.
+
+**10,000 users:** thousands of uploads daily, spiky around evenings and
+events. Your queue and a couple of image workers absorb the spikes —
+uploads land in the object store instantly, and if processing lags five
+minutes on a heavy night, only thumbnails are briefly delayed, not posting
+itself. This separation — accepting work fast, processing at your own
+pace — is the whole reason queues exist.
+
+**1,000,000 users:** millions of uploads a day, and new problems appear:
+
+- **Worker fleets must autoscale.** A festival evening might bring 20x the
+  image jobs. Because workers just read from a queue, you can add fifty
+  more machines for three hours and remove them after.
+- **Sizes multiply.** New devices and formats (WebP, AVIF, different
+  screen densities) mean each photo may become 6–10 files. Some companies
+  flip the model: store fewer pre-made sizes and **resize on demand at
+  the edge**, caching results — trading CPU per first view for far less
+  storage.
+- **Deduplication matters.** The same meme gets uploaded a million times.
+  Hashing file contents and storing identical bytes once saves petabytes.
+- **Moderation joins the pipeline.** At this scale you must scan images
+  (automatically, then humans for edge cases) before they're widely
+  visible — one more asynchronous step in the same worker pipeline.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Direct upload vs control.** Presigned URLs take your servers out of
+  the upload path — but also out of the inspection path. You gain scale,
+  and you must move validation *after* the upload (in workers) instead of
+  during it.
+- **Pre-generate sizes vs resize on demand.** Pre-generating gives fast,
+  predictable serving but multiplies storage and locks in your size list.
+  On-demand resizing saves storage and adapts to new devices, but costs
+  CPU on first view and adds a service to operate.
+- **Instant posting vs fully-checked posting.** Showing the post
+  immediately (with processing still running) feels great but means a
+  policy-violating image might be visible for a few seconds. Holding every
+  post until all checks finish is safer but feels sluggish.
+- **Aggressive compression vs image quality.** Smaller files load faster
+  and cost less, but photographers notice over-compression. Most apps pick
+  different quality levels per context (feed vs full-screen).
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asks, *"Design the photo upload flow for an
+Instagram-like app"* — here's a clean, spoken answer:
+
+> "I'd keep image bytes off my API servers entirely. The client asks my
+> backend for an upload slot; the backend authenticates the user, creates
+> a metadata record in `uploading` state, and returns a short-lived
+> presigned URL scoped to one object key with a size and content-type
+> limit. The client uploads directly to object storage and retries on
+> flaky networks without involving my servers. A storage event then
+> enqueues a processing job: a worker validates the real file content,
+> strips EXIF and GPS data, generates a few standard sizes in an
+> efficient format like WebP, writes them back to storage, and flips the
+> metadata to `ready`. Serving always goes through a CDN using the
+> pre-sized variants, never the original. Failure handling falls out
+> naturally: abandoned uploads get cleaned up by a background job, and
+> processing is idempotent so the queue can safely retry crashed
+> workers."
+
+Interviewers are listening for: **presigned direct upload, asynchronous
+processing via a queue, server-side validation, multiple sizes, and CDN
+serving** — plus at least one failure case handled.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design (on paper) the image upload flow for a **food delivery app** where
+restaurants upload dish photos:
+
+1. Write the exact sequence of steps from "restaurant owner taps upload"
+   to "photo visible in the menu," marking each step as *synchronous*
+   (user waits) or *asynchronous* (background).
+2. List the image **sizes** you'd generate and where each is used (menu
+   list, dish detail page, order confirmation).
+3. Name **two validations** the worker must do that the app on the phone
+   cannot be trusted to do.
+4. Describe what the customer sees if they open the menu **before**
+   processing of a new photo finishes.
+
+There's no single correct answer — the goal is to practice separating the
+fast path (accept the upload) from the slow path (process it).
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Hand out slips, not queues — and one photo always becomes many sizes."**
+
+The receptionist (your backend) hands out permission slips (presigned
+URLs) and stays free; the photo goes straight to counter 7 (object
+storage); the back room (workers) makes passport, visa, and framed sizes.
+If your upload design matches the smart studio, it scales.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the passport photo studio story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the upload-flow Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Video Upload and Processing — why video is a different beast, and how YouTube tames it."
+    href="/docs/module-7/lesson-3-video-upload-and-processing"
+  />
+</Cards>

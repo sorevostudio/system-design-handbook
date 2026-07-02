@@ -1,0 +1,307 @@
+---
+title: "Browser Cache & CDN Cache"
+description: Your bookshelf, the neighbourhood library, and how Netflix thumbnails load instantly worldwide.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Browser cache** keeps copies of files on the **user's own device**, and a
+**CDN** keeps copies in **buildings near the user's city** — so most
+requests are answered before they ever reach your servers.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine every book in the world is stored in **one giant national library**
+in Delhi. You live in Bengaluru and you love one particular storybook.
+
+If you had to travel to Delhi *every single time* you wanted to read it,
+you'd spend two days travelling for ten minutes of reading. Nobody would
+read anything.
+
+So the world invented two tricks:
+
+**Trick 1 — your own bookshelf at home.** The first time you get the book,
+you keep a copy on your shelf. The next time you want it, you reach out
+your arm. Zero travel. But your shelf is tiny, it only helps *you*, and if
+the author releases a new edition, your copy is old until you replace it.
+
+**Trick 2 — a neighbourhood library branch.** The city builds small library
+branches in every neighbourhood. Each branch keeps copies of the **most
+popular books** in that area. When you ask for a book:
+
+- If the branch has it — you get it in 10 minutes. 
+- If the branch doesn't have it — the branch orders it from Delhi *once*,
+  gives it to you, and **keeps a copy** so the next neighbour who asks
+  gets it in 10 minutes.
+
+The national library in Delhi stays calm and quiet, because millions of
+readers are served by their shelves and branches. Delhi only hears about a
+book when a branch needs it for the first time.
+
+**Your bookshelf is the browser cache. The neighbourhood branch is the
+CDN. The national library is your origin server.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Library piece | Software piece | What it does |
+|---|---|---|
+| Your bookshelf at home | **Browser cache** | Storage inside the user's own browser/phone that keeps copies of files it already downloaded — images, logos, CSS, JavaScript |
+| Neighbourhood library branch | **CDN edge server** | A server in a data center near the user's city that keeps copies of popular files for everyone in that region |
+| The national library in Delhi | **Origin server** | Your actual server — the one true home of the files, usually far away from most users |
+| The branch ordering from Delhi once | **CDN cache miss → origin fetch** | On the first request for a file, the CDN fetches it from the origin, serves it, and keeps a copy |
+
+Jargon, explained immediately:
+
+- **CDN (Content Delivery Network)** — a company-run network of hundreds
+  of server locations spread around the world (called **edge servers**
+  because they sit at the "edge" of the internet, close to users).
+  Cloudflare, Akamai, and CloudFront are famous CDNs. You don't build a
+  CDN; you rent one.
+- **Origin server** — your own backend, where the original files live. The
+  CDN's job is to make sure almost nobody needs to talk to it directly.
+- **Static files** — files that are the same for every user (images,
+  videos, fonts, logos, CSS). These are perfect for browser and CDN
+  caching because a copy is as good as the original for everyone.
+- **Cache-Control header** — a small instruction your server attaches to
+  every file it sends, telling browsers and CDNs *"you may keep a copy of
+  this for X seconds."* This is literally how you switch these caches on.
+
+So the full picture: these two caches sit **before** your system.
+Lesson 1's cache (and Lesson 3's Redis) protect your *database*. Browser
+and CDN caches protect your *entire backend* — the best request is one
+that never arrives.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Two hard facts of physics and money:
+
+- **Distance = delay.** Data travels through cables at a fixed speed. A
+  round trip from Bengaluru to a server in the US takes ~200–300
+  milliseconds *before your server does any work at all*. No code
+  optimization fixes geography. The only cure is moving the data **closer
+  to the user** — which is exactly what a CDN does.
+- **Repeat downloads are pure waste.** Your app's logo hasn't changed in
+  two years. Making every user re-download it on every visit wastes the
+  user's data plan, your bandwidth bill, and everyone's time. The browser
+  cache means each device downloads each file **once**.
+
+Without these two layers, every image on every page load would travel the
+full distance from your origin server, and your servers would spend most
+of their capacity re-sending files that never change.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart LR
+    U[User in Bengaluru] -->|1. check own device| B[Browser Cache\nbookshelf at home]
+    B -->|miss| E[CDN Edge Server\nBengaluru branch]
+    E -->|miss, first time only| O[Origin Server\nnational library]
+    O -->|file + copy kept at edge| E
+    E -->|file + copy kept in browser| B
+    B -->|instant on next visit| U
+```
+
+Three shelves, in order of distance: **device → city → origin.** Each
+layer only bothers the next one when it doesn't have the file. Most
+requests die happily at the first or second shelf.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's what happens when you open Netflix and the homepage shows 40 show
+thumbnails:
+
+1. **The browser checks its own cache first.** Thumbnails you saw
+   yesterday are still on your device. Those render instantly — no network
+   request at all, they'd even appear with your Wi-Fi off.
+2. **For thumbnails you've never seen**, the browser asks the network.
+   The request is routed to the **nearest CDN edge server** — for you in
+   Bengaluru, an edge location in or near Bengaluru, not a server in the
+   US.
+3. **CDN hit:** thousands of other Indian users already viewed these
+   popular shows today, so the edge already has the images. It responds in
+   ~20–30 milliseconds.
+4. **CDN miss:** for a brand-new or unpopular thumbnail, the edge fetches
+   it from the origin *once*, keeps a copy, and serves it. The next
+   million users in your region hit the copy.
+5. **The response carries a Cache-Control header** like "keep for 24
+   hours," so your browser stores the image and step 1 works tomorrow.
+6. **Your backend never heard about any of this.** Forty images loaded,
+   zero requests hit your application servers.
+
+**Failure case:** what if an edge server or a whole CDN region goes down?
+CDNs route around it: your request is sent to the next-nearest edge —
+slightly slower, still working. And if a stale file gets cached (say, an
+old logo after a rebrand), it stays wrong *at every edge worldwide* until
+it expires or you purge it — a preview of Lesson 4's invalidation problem.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Netflix** built its own CDN, publicly called **Open Connect**. Netflix
+places its own caching servers inside internet providers' facilities
+around the world, pre-loaded with copies of the shows, movies, and
+thumbnail images popular in each region — often filled during quiet
+overnight hours. Netflix has publicly stated that the vast majority of its
+video traffic is served from these nearby Open Connect boxes, not from
+distant central data centers. That's why a Netflix thumbnail — or the
+video itself — starts almost instantly whether you're in Mumbai, Manila,
+or Madrid: the copy was already sitting in your city before you pressed
+play.
+
+*This is a simplified, educational summary based on Netflix's own public
+Open Connect documentation and engineering blog posts — not internal
+confidential detail.*
+
+The same idea at a smaller scale: almost every website you use serves its
+images and scripts through a rented CDN like Cloudflare or CloudFront.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Caching private data on shared infrastructure.** Telling the CDN to
+  cache "my account page" means the next user in your city might be served
+  *your* account page. Static, public files go on CDNs; personal data does
+  not (or needs very careful per-user rules).
+- **No cache headers at all.** If your server never sends Cache-Control
+  headers, browsers and CDNs guess or don't cache — you silently lose the
+  entire benefit.
+- **Cache time too long on files that change.** Caching `app.js` for a
+  year, then shipping a bug fix — users keep running the old buggy file
+  for months. The standard fix is **fingerprinting**: put a version hash in
+  the filename (`app.9f3ab2.js`), so a changed file has a *new name* and
+  old cached copies simply stop being requested.
+- **Assuming the CDN caches everything automatically.** CDNs cache what
+  your headers *allow* them to cache. Misconfigure it and you're paying
+  for a CDN that forwards every request to your origin.
+- **Testing only from your own city.** The whole point is geography. Your
+  site feeling fast from your desk says nothing about users on another
+  continent hitting a cold edge.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Browser caching is already worth it — it's nearly free
+(just set correct headers). A CDN is optional; if all your users are in
+one city near your server, it adds little.
+
+**10,000 users:** Users are now spread across regions, and images/static
+files dominate your bandwidth bill. You put a CDN in front of all static
+files. Your origin's traffic drops massively, pages get faster everywhere,
+and your bandwidth cost usually goes *down* (CDN bandwidth is cheap).
+
+**1,000,000 users worldwide:** The CDN is now non-negotiable — physics
+demands it. New problems appear: pushing updated files to hundreds of
+edges (purging), deciding what to **pre-warm** (load into edges before
+users ask, like Netflix filling boxes overnight), and caching more than
+images — many systems now cache whole API responses and pages at the edge.
+Your origin becomes a quiet "national library" that mostly just fills
+branches.
+
+Notice the theme again: scale didn't change *what* a cache is — it added
+**more copies, at more layers, closer to users**, plus coordination.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Speed vs freshness (again).** Longer cache times = faster loads and
+  cheaper bills, but slower propagation of changes. A thumbnail cached for
+  a week loads instantly — and takes up to a week to update everywhere.
+- **Control vs distance.** The browser cache is on hardware you *don't
+  control* — you can't reach into a user's phone and delete a file; you
+  can only wait for expiry or change filenames. The CDN is semi-controlled
+  (you can purge, but it costs time/money). Your origin is fully
+  controlled but far away. More control, more distance.
+- **Cost vs performance.** CDNs cost money per gigabyte served. For most
+  apps this is *cheaper* than serving from origin, but for tiny apps with
+  local users it can be an unnecessary bill.
+- **Simplicity vs layers.** Every extra cache layer is one more place a
+  stale copy can hide when you're debugging "why is the user seeing the
+  old version?"
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How would you make static content fast for
+users around the world?"* — here's a clean, spoken answer:
+
+> "I'd cache at two layers before traffic ever reaches my servers. First,
+> browser caching: set Cache-Control headers so each user's device keeps
+> copies of images, CSS, and JavaScript — repeat visits then load those
+> files with zero network requests. I'd use fingerprinted filenames so
+> deploying a new version naturally busts the old cache. Second, a CDN: a
+> network of edge servers near users that cache popular static files, so
+> a user in India gets files from an edge in India instead of an origin
+> in the US — that removes the geographic latency that no amount of server
+> optimization can fix, and it means the origin only serves each file once
+> per region instead of once per user. The tradeoff is freshness and
+> control: cached copies can be stale, and I can't delete files off users'
+> devices, so I keep long cache times only on immutable, fingerprinted
+> files and shorter times on anything that changes."
+
+Interviewers are listening for: do you know the **two distinct layers**
+(device vs edge), and do you mention **fingerprinting/versioning** as the
+answer to "how do you update a cached file?"
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Do this real experiment (takes 5 minutes):
+
+1. Open any big website, then open your browser's DevTools → **Network**
+   tab, and reload the page. Look at the "Size" column — entries saying
+   **"disk cache"** or **"memory cache"** are browser-cache hits. Count
+   how many requests never touched the network.
+2. Click any image request and look at its **response headers**. Find
+   `cache-control` — how long is the site telling your browser to keep
+   this file?
+3. Look for a header like `x-cache: HIT` or a `cf-cache-status` /
+   `x-served-by` header — that's the CDN telling you an edge server
+   answered, not the origin.
+4. Write one sentence: for a food delivery app, why is the restaurant's
+   **photo** perfect for CDN caching but the restaurant's **"open now"
+   status** dangerous to cache for long?
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Bookshelf, branch library, national library — never travel farther
+than you must."**
+
+The browser cache is the shelf in the user's home. The CDN is the branch
+in the user's city. Your origin is the faraway national library — and in a
+well-designed system, it's the quietest building of the three.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the library story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the three-shelf diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Redis & database query cache — copies that live near your servers."
+    href="/docs/module-4/lesson-3-redis-and-database-query-cache"
+  />
+</Cards>

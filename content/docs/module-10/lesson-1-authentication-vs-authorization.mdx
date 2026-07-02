@@ -1,0 +1,300 @@
+---
+title: "Authentication vs Authorization"
+description: A school ID card, a permission slip, and the two questions every system must ask before it trusts you.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Authentication** answers "who are you?" and **authorization** answers
+"what are you allowed to do?" — every secure system must ask both
+questions, in that order, on every request.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine your school on a normal morning.
+
+At the front gate, a guard checks your **school ID card**. The card has
+your photo and your name. The guard looks at the card, looks at your face,
+and decides: *yes, this really is Priya from Class 7B*. That check is
+**authentication** — proving you are who you say you are.
+
+But here's the thing: the ID card only gets you **through the gate**. It
+does not let you do everything inside the school.
+
+- Want to enter the science lab after hours? You need a **permission slip**
+  signed by the science teacher.
+- Want to go on the field trip? You need a **different permission slip**
+  signed by your parents.
+- Want to enter the staff room? No slip exists for students. Even the head
+  girl with a perfect ID card cannot walk in.
+
+Those slips are **authorization** — checking what a known person is
+*allowed* to do.
+
+Now notice two failure cases:
+
+- If the gate guard is careless (bad authentication), a stranger with a
+  fake ID walks in — and now every permission slip in the world doesn't
+  matter, because the school doesn't even know who is inside.
+- If the school checks IDs perfectly but never checks slips (bad
+  authorization), then any student can wander into the exam paper storage
+  room. Everyone inside is *known*, but nobody's *limits* are enforced.
+
+**A safe school needs both: know who is inside, and control what each
+person can do. Apps are exactly the same.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| School piece | App piece | What it does |
+|---|---|---|
+| ID card check at the gate | **Authentication** | Verifying identity — usually a password, an OTP (one-time password sent to your phone), a fingerprint, or a login token |
+| Permission slips | **Authorization** | Checking what this verified user may do — read, write, delete, admin |
+| The list of who signed which slip | **Roles and permissions** | Data stored by the app: "Priya = student", "Mr. Rao = teacher, can edit grades" |
+| The guard at each special room | **Authorization checks in code** | A check that runs before every sensitive action, not just at login |
+
+Two jargon words you'll meet everywhere:
+
+- **AuthN** — short for authe**n**tication ("who are you?").
+- **AuthZ** — short for authori**z**ation ("what can you do?").
+
+A common way apps organize authorization is **RBAC — Role-Based Access
+Control**. Instead of giving every user a personal list of permissions, you
+give each user a **role** (like `student`, `teacher`, `admin`), and each
+role carries a fixed set of permissions. It's like the school saying "all
+teachers may enter the staff room" instead of writing 40 separate slips.
+
+The order always matters: **authenticate first, then authorize.** You
+cannot check what "Priya" is allowed to do until you're sure this person
+really is Priya.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Because "logged in" and "allowed" are completely different questions, and
+mixing them up causes real disasters:
+
+- If your app only authenticates, then **any logged-in user can do
+  anything** — a normal customer could open another customer's orders, or
+  call the admin-only "delete user" endpoint, just by guessing the URL.
+- If your app checks the login only once (at the gate) and never again,
+  attackers look for the unguarded rooms — API endpoints that forgot to
+  check permissions.
+- Real-world bug names you'll hear: **broken access control** (the app
+  forgot an authorization check) and **IDOR — Insecure Direct Object
+  Reference** (changing `order/123` to `order/124` in the URL and seeing
+  someone else's order because nobody checked whose order it was). Broken
+  access control is consistently ranked the **number one web security
+  risk** in the OWASP Top 10, a widely used public list of the most common
+  security problems.
+
+System designers separate the two questions so each can be built, tested,
+and scaled on its own: one login system for the whole company, and
+per-feature permission checks everywhere else.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+Same user, two different doors — watch where each check happens:
+
+```mermaid
+flowchart TB
+    U[User: Priya] --> G{Gate check:\nAuthentication\nwho are you?}
+    G -- wrong password --> R1[Rejected:\n401 Unauthorized]
+    G -- identity proven --> A{Room check:\nAuthorization\nwhat may you do?}
+    A -- view own orders --> OK[Allowed:\n200 OK]
+    A -- open admin panel --> R2[Rejected:\n403 Forbidden]
+```
+
+Two different rejections, two different meanings:
+
+- **401 Unauthorized** — confusingly named, but it really means "we don't
+  know who you are; please log in." An authentication failure.
+- **403 Forbidden** — "we know exactly who you are, and the answer is
+  still no." An authorization failure.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's what happens when Priya taps "Cancel my order" in a shopping app:
+
+1. **The app sends the request** along with proof of who she is — a
+   session cookie or a token she received when she logged in (more on
+   these in Lesson 2).
+2. **The backend authenticates the request.** It checks the cookie/token:
+   is it real, unexpired, and does it map to a known user? If not, reply
+   `401` and stop.
+3. **The backend now knows: this is user #4521, Priya.** Identity is
+   settled. Every later step trusts this.
+4. **The backend authorizes the action.** Two checks: does Priya's role
+   allow cancelling orders at all, and — critically — **is this her own
+   order?** Order #999 belongs to user #4521? Good. Belongs to someone
+   else? Reply `403` and stop.
+5. **Only now does business logic run** — the order is marked cancelled,
+   a refund starts.
+6. **Failure case:** if step 4 forgot the "is this her own order?" check,
+   Priya could cancel *anyone's* order by changing the order number. The
+   login was perfect; the permission check was missing. This is the single
+   most common security bug in real apps.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**GitHub** is a clean public example of the two layers working together.
+Logging in with your username, password, and two-factor code is
+authentication — GitHub now knows who you are. But what you can *do* is
+controlled separately per repository: public repos let anyone read, while
+each private repo grants specific people **read**, **write**, or **admin**
+permission, and organizations manage this with roles and teams. Two
+users, both perfectly logged in, see completely different things — one can
+merge code into a repo, the other gets a 404, as if the repo doesn't even
+exist (GitHub deliberately hides private repos rather than confirming they
+exist).
+
+*This is a simplified, educational summary based on GitHub's own public
+documentation about repository roles and permissions — not internal
+confidential detail.*
+
+That last trick — returning "not found" instead of "forbidden" — shows how
+seriously authorization is taken: sometimes even *admitting a thing
+exists* is more than an unauthorized user should learn.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Checking auth only at the gate.** Verifying login on the home page but
+  forgetting the check on individual API endpoints. Attackers don't use
+  your buttons; they call your endpoints directly.
+- **Confusing 401 and 403.** Returning "please log in" when you mean "you
+  may not do this" makes debugging and monitoring much harder.
+- **Authorizing by hiding buttons.** Removing the "Delete" button from the
+  screen for non-admins, but leaving the delete endpoint unprotected.
+  Hiding the door is not locking the door.
+- **Forgetting ownership checks.** Checking "is this user allowed to view
+  orders?" but not "is this *their* order?" — the classic IDOR bug.
+- **Making everyone admin "temporarily."** Giving broad roles to unblock
+  someone quickly and never narrowing them again. Permissions should
+  follow **least privilege** — the smallest access that gets the job done.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One app, one users table with a `role` column
+(`user`/`admin`), an `if` statement before sensitive actions. Totally
+fine. Simplicity wins.
+
+**10,000 users:** Roles multiply — support staff, moderators, sellers,
+buyers. Scattered `if role === 'admin'` checks all over the code start to
+disagree with each other. You centralize authorization into one place — a
+middleware or a permission service — so every endpoint asks the same
+brain the same question.
+
+**1,000,000 users:** You likely have many services (orders, payments,
+chat), and every one of them needs to authenticate and authorize every
+request. Checking a central database on every request becomes a
+bottleneck, so identity gets carried in **signed tokens** (Lesson 2) that
+services can verify locally. Authorization rules become data, not code —
+a policy system that security teams can update without redeploying every
+service. And you add **audit logs**: a permanent record of *who did what,
+when*, because at this scale, "trust" must be provable after the fact.
+
+The two questions never change. Only the machinery answering them grows.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Fine-grained control vs complexity.** Per-user, per-object permissions
+  are precise but hard to reason about; simple roles are easy to
+  understand but blunt. Most systems start with roles and add fine-grained
+  checks only where money or privacy is at stake.
+- **Centralized checks vs speed.** One central permission service is
+  consistent but adds a network call to every request; local checks are
+  fast but risk drifting out of sync.
+- **Security vs convenience.** Stricter authentication (2FA on every
+  login, short sessions) blocks attackers *and* annoys real users. Every
+  security screen you add loses some percentage of legitimate users.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"What's the difference between authentication
+and authorization?"* — here's a clean, spoken answer:
+
+> "Authentication verifies identity — proving the user is who they claim
+> to be, typically with a password, OTP, or token. Authorization decides
+> what that verified identity is allowed to do — enforced through roles
+> and permission checks. They're sequential: you authenticate once,
+> establish identity, then authorize every single action against that
+> identity. In HTTP terms, a 401 means authentication failed — we don't
+> know who you are — while a 403 means authorization failed — we know
+> exactly who you are, and the answer is no. The most common real-world
+> vulnerability is broken authorization, not broken login: an app that
+> checks that you're logged in but forgets to check that the resource
+> you're touching is actually yours. So in any design, I'd centralize
+> authorization checks server-side on every endpoint, follow least
+> privilege, and never rely on the UI hiding buttons."
+
+Interviewers are listening for: the **order** (authN before authZ), the
+**401 vs 403** distinction, and awareness that **missing authorization
+checks** — not weak passwords — cause most breaches.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Pick an app you use that has at least two kinds of users (e.g., a food
+delivery app: customer + restaurant owner, or your college portal:
+student + teacher). Write down:
+
+1. Three things the app does to **authenticate** you (password? OTP?
+   fingerprint? "remember me"?).
+2. Three actions one type of user can do that the other **cannot** — each
+   of these is an authorization rule.
+3. One action where the app must check **ownership**, not just role
+   (e.g., "you can only edit *your own* profile").
+4. Imagine one authorization check was accidentally deleted from the code.
+   What's the worst thing a normal logged-in user could now do?
+
+If question 4 made you slightly nervous — good. That's the exact feeling
+that keeps security engineers employed.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"The ID card gets you through the gate. The permission slip gets you
+into the room."**
+
+Authentication = ID card = *who you are*. Authorization = permission slip
+= *what you may do*. Check the card once, check the slip at **every**
+door — because the most dangerous person in any system is a real,
+logged-in user standing in front of an unguarded room.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the school gate and permission slip story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Sessions vs JWT — how an app remembers you after login."
+    href="/docs/module-10/lesson-2-sessions-vs-jwt"
+  />
+</Cards>

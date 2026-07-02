@@ -1,0 +1,99 @@
+---
+title: "Module 6: Queues and Async Systems"
+description: Kafka, RabbitMQ, SQS, pub/sub, producers and consumers, retries, dead-letter queues, and ordering guarantees.
+---
+
+Some work should happen **now** (checking your password). Some work should
+happen **soon** (sending your welcome email). This module is about the
+machinery that handles the "soon" — queues, events, and everything that
+keeps async work fast, safe, and un-losable.
+
+## What you'll learn
+
+- **Message queues** — doing work later instead of making the user wait,
+  and the mandatory comparison: queue vs direct API call
+- **Producers, consumers, pub/sub, and event-driven architecture** — one
+  event, many independent reactions
+- **Kafka vs RabbitMQ vs SQS vs Google Pub/Sub** — the major tools, and
+  when to pick which
+- **Retry** logic and the **dead-letter queue** for messages that keep
+  failing
+- **Ordering** guarantees and **at-least-once vs exactly-once** delivery —
+  plus idempotency, the trick that makes duplicates harmless
+- Running examples throughout: sending OTPs, emails, payment confirmations,
+  and food order status updates
+
+## Lessons
+
+<Cards>
+  <Card
+    title="Lesson 1: What is a Message Queue?"
+    description="The post office drop box vs the phone call — and why apps do slow work later."
+    href="/docs/module-6/lesson-1-what-is-a-message-queue"
+  />
+  <Card
+    title="Lesson 2: Producers, Consumers, Pub/Sub, and Event-Driven Architecture"
+    description="One notice on the school board, many readers — systems that react to events."
+    href="/docs/module-6/lesson-2-producers-consumers-and-events"
+  />
+  <Card
+    title="Lesson 3: Kafka vs RabbitMQ vs SQS vs Pub/Sub"
+    description="A register that never forgets, a smart sorting office, and a rented drop box."
+    href="/docs/module-6/lesson-3-kafka-rabbitmq-sqs-pubsub"
+  />
+  <Card
+    title="Lesson 4: Retries and Dead-Letter Queues"
+    description="Second chances for failed messages, and the 'see me after class' tray."
+    href="/docs/module-6/lesson-4-retries-and-dead-letter-queues"
+  />
+  <Card
+    title="Lesson 5: Ordering, At-Least-Once vs Exactly-Once Delivery"
+    description="Numbered lunch tokens, the letter that arrives twice, and idempotency."
+    href="/docs/module-6/lesson-5-ordering-and-delivery-guarantees"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="Why should the welcome email go through a message queue instead of being sent during the signup request itself?"
+  options={[
+    "Queues make the email itself deliver faster to the user's inbox",
+    "The user should not wait on slow work — signup finishes instantly, and the email is sent later, retried safely if it fails",
+    "Email providers only accept messages that come from a queue",
+    "Sending email directly from an API server is a security risk"
+  ]}
+  answer={1}
+  explanation="Checking a password must happen now; the welcome email should happen soon. The post office drop box lets the signup respond immediately, and a failed email gets retried without the user ever noticing."
+/>
+
+<Quiz
+  question="A message has failed processing 5 times in a row. What should happen to it?"
+  options={[
+    "Keep retrying it forever — dropping a message is never acceptable",
+    "Delete it silently so it stops clogging the queue",
+    "Move it to a dead-letter queue that is monitored, so a human can investigate and replay it",
+    "Push it to the back of the same queue and hope it works later"
+  ]}
+  answer={2}
+  explanation="Retrying forever lets one poison message burn worker time endlessly, and deleting loses data. The 'see me after class' tray — a monitored DLQ with a replay plan — keeps it safe without blocking everyone behind it."
+/>
+
+<Quiz
+  question="Interview question: your queue promises at-least-once delivery, and the consumer's job is 'add 500 to the wallet balance.' What must you change?"
+  options={[
+    "Switch to a queue that promises exactly-once delivery and keep the consumer as is",
+    "Make the consumer idempotent — track processed message IDs or write absolute values, so a duplicate delivery changes nothing",
+    "Slow the consumer down so duplicates have time to expire before processing",
+    "Turn off retries, since retries are what create the duplicates"
+  ]}
+  answer={1}
+  explanation="Exactly-once is nearly impossible to truly promise, especially once external services are involved. Real systems accept duplicates and make them harmless — 'increment balance' duplicates disastrously, so the consumer must dedupe."
+/>
+
+<Cards>
+  <Card title="← Back to Module 5" description="Load Balancing and Scaling." href="/docs/module-5" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

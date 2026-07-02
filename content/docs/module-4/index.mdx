@@ -1,0 +1,91 @@
+---
+title: "Module 4: Caching"
+description: Browser cache, CDN cache, Redis, cache invalidation, TTL, and write-through vs write-back vs cache-aside.
+---
+
+Caching is the art of keeping **copies of frequently used data close by**,
+so systems don't repeat slow, expensive work. It's usually the single
+cheapest performance win in all of System Design — and the source of one
+of its famously hard problems (invalidation).
+
+This module walks the full journey: what a cache is, the caches near the
+**user** (browser, CDN), the caches near your **servers** (Redis, database
+query cache), how to keep every copy **honest** (invalidation, TTL), and
+the three standard **patterns** for wiring a cache and a database
+together. Along the way: Netflix thumbnails, YouTube video metadata, and
+food delivery restaurant menus.
+
+## Lessons
+
+<Cards>
+  <Card
+    title="Lesson 1: What is a Cache?"
+    description="Snacks in your school bag vs walking to the shop — cache hits, misses, and the mandatory cache vs database comparison."
+    href="/docs/module-4/lesson-1-what-is-a-cache"
+  />
+  <Card
+    title="Lesson 2: Browser Cache & CDN Cache"
+    description="Your bookshelf, the neighbourhood library branch, and how Netflix thumbnails load instantly worldwide."
+    href="/docs/module-4/lesson-2-browser-and-cdn-cache"
+  />
+  <Card
+    title="Lesson 3: Redis & Database Query Cache"
+    description="The teacher's answer key on the desk — caching dynamic data next to your servers, and why DB query caches help less than you'd hope."
+    href="/docs/module-4/lesson-3-redis-and-database-query-cache"
+  />
+  <Card
+    title="Lesson 4: Cache Invalidation & TTL"
+    description="The sticky note with your friend's old phone number — bounding staleness with expiry dates and delete-on-write."
+    href="/docs/module-4/lesson-4-cache-invalidation-and-ttl"
+  />
+  <Card
+    title="Lesson 5: Caching Patterns"
+    description="Cache-aside vs write-through vs write-back — three students, two notebooks, and which habit fits which data."
+    href="/docs/module-4/lesson-5-caching-patterns"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="A teammate says: 'We delete the cached key on every write, so we don't need TTLs.' What is the danger?"
+  options={[
+    "Nothing — invalidation on write is the complete solution to staleness",
+    "Deleting keys on write makes reads slower, so TTLs would only add overhead",
+    "One day a write path will forget to invalidate, and that key will stay stale forever with no expiry to save you",
+    "TTLs and invalidation cannot be used together on the same key"
+  ]}
+  answer={2}
+  explanation="Invalidation is the driving skill, TTL is the seatbelt. A missed invalidation with no TTL means a permanently wrong answer — the expiry bounds how long any mistake can live."
+/>
+
+<Quiz
+  question="To speed up writes, an engineer proposes write-back caching for customer orders: save to the cache now, flush to the database later. Why is this the wrong pattern here?"
+  options={[
+    "Write-back makes reads slower because the cache is busy flushing",
+    "If the cache crashes before the flush, confirmed orders vanish — write-back trades durability for speed, which money data cannot afford",
+    "Write-back doubles the cost of every write by writing to two places",
+    "The database will reject the delayed writes as duplicates"
+  ]}
+  answer={1}
+  explanation="Write-back's whole trick is confirming success before the permanent copy exists. For view counts that is fine; for orders, a crash that eats confirmed data is unacceptable — those writes must reach the database first."
+/>
+
+<Quiz
+  question="Interview question: you update a product's price in the database. What should happen to the copy sitting in Redis?"
+  options={[
+    "Update the cached value in place, so the next reader gets the new price instantly",
+    "Do nothing — the TTL will replace it soon enough for something as sensitive as price",
+    "Clear the entire cache, so no stale data can survive anywhere",
+    "Delete just that key after the database write commits, and let the next read rebuild it"
+  ]}
+  answer={3}
+  explanation="Delete-on-write after the DB commit is the safe habit: updating in place lets two concurrent writers race and leave the older price behind, waiting on TTL serves wrong prices for minutes, and flushing everything stampedes your database."
+/>
+
+<Cards>
+  <Card title="← Back to Module 3" description="Databases." href="/docs/module-3" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

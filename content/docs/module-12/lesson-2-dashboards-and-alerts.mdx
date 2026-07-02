@@ -1,0 +1,324 @@
+---
+title: "Dashboards & Alerts"
+description: A screen for looking at your system's health, and an alarm that wakes a human only when it truly matters.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A **dashboard** is a screen that shows a system's health at a glance, and
+an **alert** is an automatic alarm that calls a human when a number crosses
+a dangerous line — so problems are noticed by machines before they're
+noticed by users.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Think about a **hospital ward** with 30 patients and 2 nurses on night
+duty.
+
+The nurses cannot stand beside every bed all night, staring at every
+patient. So each bed has a **monitor screen** showing the important
+numbers: heartbeat, oxygen, temperature. A nurse walking past can glance
+at a screen and know in two seconds whether this patient is fine. **That
+screen is a dashboard** — it doesn't fix anything, it just makes the
+patient's condition visible at a glance.
+
+But nurses can't stare at 30 screens all night either. So the monitors
+have **alarms**: if a heartbeat goes above or below a set line, the
+machine **beeps loudly and calls the nurse**. The nurse can safely do
+other work, because the machine is watching, and it will interrupt her
+only when a real threshold is crossed. **That beep is an alert.**
+
+Now, the part every hospital learns the hard way. If the alarm is set too
+sensitively — beeping every time a patient rolls over — the nurses hear
+beeps all night for nothing. Within a week, they start **ignoring the
+beeps**. And then one night, a real emergency beep gets ignored too. This
+is called **alarm fatigue**, and it kills the whole system: an alarm that
+cries wolf is worse than no alarm.
+
+So a good ward has:
+
+- **Dashboards** for glancing: all the numbers, visible, calm.
+- **Alerts** for interrupting: few, loud, and only for things that
+  genuinely need a human *right now*.
+- And a strict rule: **every beep must be worth waking up for.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Hospital piece | Software piece | What it really is |
+|---|---|---|
+| The bedside monitor screen | **Dashboard** | A web page of live graphs built from your metrics (Lesson 1): request rate, error rate, response time, server health. Tools like Grafana render these. |
+| The heartbeat line on the screen | **The four golden signals** | The four numbers most worth graphing for any service: **latency** (how slow), **traffic** (how much), **errors** (how many failing), **saturation** (how full the machine is). |
+| The alarm threshold set on the monitor | **Alert rule** | A condition checked automatically, like: "if error rate stays above 2% for 5 minutes, fire an alert." |
+| The beep that calls the nurse | **Page** | The actual notification — a phone call, SMS, or app ping sent to the **on-call engineer** (the person carrying the "pager" this week). Tools like PagerDuty route these. |
+| Nurses ignoring constant false beeps | **Alert fatigue** | Engineers getting so many noisy, unimportant alerts that they start ignoring all of them — including the real one. |
+
+Two more terms, explained immediately:
+
+- **On-call rotation**: teams take turns (usually a week at a time) being
+  the person who gets woken up. The alert system always knows who is
+  currently "carrying the pager."
+- **Symptom-based vs cause-based alerts**: a *symptom* alert fires on what
+  users feel ("checkout error rate is 5%"). A *cause* alert fires on an
+  internal detail ("disk 7 on server 12 is 80% full"). Good teams page
+  humans on **symptoms**, because a bad internal number that isn't hurting
+  users can usually wait until morning.
+
+The relationship to Lesson 1: logs, metrics, and traces are the **raw
+data**. Dashboards and alerts are what make that data **useful without a
+human staring at it 24/7**.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Because raw data doesn't wake anyone up. After Lesson 1, your system emits
+millions of log lines and metric points per hour. Nobody can watch that.
+Two problems follow:
+
+- **Humans can't monitor continuously.** Even a dedicated person staring
+  at graphs gets tired, blinks, goes to lunch, sleeps. Machines check
+  thresholds every few seconds, forever, for free.
+- **Finding out from users is too late.** If your first signal of an
+  outage is a flood of support tickets or an angry post going viral,
+  you've already lost trust — and you're starting the investigation from
+  zero. A good alert fires **minutes before** most users even notice.
+
+This is the heart of this module's theme: the difference between a team
+that says *"we detected it at 9:14 PM and fixed it by 9:40 PM"* and a team
+that says *"a customer emailed us this morning"* is almost entirely
+dashboards and alerts.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The same metrics feed two very different consumers — a screen for humans
+who are *looking*, and a rule engine for humans who are *sleeping*:
+
+```mermaid
+flowchart TB
+    S1[Service 1] --> M[(Metrics Store:\nnumbers over time)]
+    S2[Service 2] --> M
+    S3[Service 3] --> M
+    M --> D[Dashboard:\ngraphs a human glances at]
+    M --> R[Alert Rules:\nchecked every few seconds]
+    R -- error rate above 2%\nfor 5 minutes --> P[Pager:\ncalls the on-call engineer]
+    P --> E[Engineer wakes up,\nopens the dashboard]
+    E --> D
+```
+
+Notice the loop at the bottom: the alert **wakes** the engineer, and the
+dashboard is the **first thing they open**. Alerts and dashboards are a
+team — the alarm says "something is wrong," the screen says "here's what."
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's what happens on a well-run team, minute by minute, when a deploy at
+2:03 AM quietly breaks checkout:
+
+1. **2:03 AM — the bad deploy goes out.** Nobody is watching graphs. That's
+   fine; nobody is supposed to be.
+2. **2:04 AM — metrics move.** The checkout error rate climbs from 0.1% to
+   6%. The metrics store records it, as always.
+3. **2:09 AM — the alert rule trips.** The rule says "error rate above 2%
+   for 5 minutes" — the 5-minute wait exists so a brief 10-second blip
+   doesn't wake anyone. Six percent for five straight minutes is real.
+4. **2:09 AM — the on-call engineer's phone rings.** The alert message
+   includes what fired, since when, and a link straight to the checkout
+   dashboard. A good alert carries context, not just noise.
+5. **2:11 AM — the engineer opens the dashboard.** The error-rate graph
+   shows a sharp cliff at 2:04, right after a deploy marker on the graph.
+   Correlation in ten seconds: it's the deploy.
+6. **2:15 AM — rollback.** The engineer reverts the deploy and **watches
+   the same dashboard** until the error line falls back to 0.1%.
+7. **2:20 AM — the alert auto-resolves.** The condition is no longer true.
+   Total user-facing damage: about 15 minutes, at 2 AM, likely noticed by
+   few. No user ever filed a ticket.
+
+Failure case worth knowing: if step 3's threshold had been "error rate
+above 0.2%" — too sensitive — this engineer would have been woken up
+twenty times that month for nothing, and by tonight might have silenced
+their phone. Alert fatigue turns a 15-minute outage into an all-night one.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Etsy**, the handmade-goods marketplace, became famous in the engineering
+world around 2011 for its "measure anything, measure everything" culture,
+described openly on its engineering blog. Etsy built and open-sourced a
+small tool called **StatsD** that made recording a metric as easy as one
+line of code — so engineers measured everything: deploys, sign-ups,
+errors, even minor feature usage — and put the graphs on dashboards
+visible to the whole company.
+
+A key public practice: Etsy drew **deploy markers** on its graphs, vertical
+lines showing exactly when each code deploy happened. Since Etsy deployed
+many times a day, any metric that went bad right after a marker made the
+culprit obvious within minutes — exactly the step-6 moment from the flow
+above, built into the culture.
+
+*This is a simplified, educational summary based on Etsy's own public
+engineering blog posts and its open-source StatsD project — not internal
+confidential detail.*
+
+The lesson: dashboards aren't a luxury add-on for big companies. Etsy
+treated cheap, universal measurement as the thing that made fast, frequent
+deploys *safe*.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Alerting on everything.** Paging a human for every CPU wiggle causes
+  alert fatigue, and then real alerts get ignored. If it doesn't need a
+  human *now*, it should be a dashboard line or a next-morning ticket, not
+  a page.
+- **Paging on causes instead of symptoms.** "Disk 80% full" at 3 AM when
+  users are completely unaffected is a morning ticket. "Checkout failing
+  for users" is a page. Wake humans for user pain.
+- **Dashboards with 60 graphs.** A wall of charts nobody understands is
+  decoration. A good top-level dashboard shows the four golden signals per
+  service and fits on one screen.
+- **No context in the alert.** An alert that just says "ALERT: threshold
+  crossed" forces a sleepy engineer to go hunting. Include what fired,
+  since when, a dashboard link, and ideally a link to a **runbook** — a
+  short written guide for handling this exact alert.
+- **Thresholds set once and never revisited.** Traffic grows; a threshold
+  that was sensible at 10,000 users is noise or silence at 1,000,000.
+  Review alert rules regularly and delete the ones nobody acts on.
+- **No alert on the alerting system.** If the metrics pipeline itself dies,
+  all graphs go flat and all alerts go silent — which looks exactly like
+  "everything is fine." Monitor the monitor (a heartbeat check from an
+  outside system).
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** You don't need any of this formally. Your cloud provider's
+built-in CPU graph plus an uptime checker that emails you if the site is
+down (a simple external ping every minute) covers it. One person *is* the
+on-call rotation.
+
+**10,000 users:** Downtime now costs real money and reputation. You build
+your first real dashboard — the four golden signals for your main service
+— and write 3 to 5 alert rules on symptoms (site down, error rate high,
+latency high). Two or three people share a simple on-call schedule.
+
+**1,000,000 users:** Fifty services, and new problems appear:
+
+- **Alert storms.** One database failure makes 30 services all fire alerts
+  at once, and the on-call engineer drowns. You need **grouping and
+  deduplication** — related alerts collapse into one incident — and
+  **severity levels** (page-now vs ticket-for-morning).
+- **Ownership.** One team can't be on call for everything. Each service
+  gets an owning team, its own dashboard, and its own rotation.
+- **Static thresholds stop fitting.** Traffic at 2 AM is a tenth of 8 PM,
+  so one fixed number is either noisy at night or blind at peak. Teams
+  move to comparisons ("errors vs the same hour last week") or
+  percentage-based rules ("more than 2% of requests failing"), which scale
+  with traffic.
+- **The dashboard hierarchy.** Executives glance at one global health
+  screen; each team drills into its own; nobody stares at raw machine
+  graphs unless an alert sent them there.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Sensitivity vs noise.** Trigger fast and you catch problems early but
+  page people for blips; add waiting periods and you sleep better but lose
+  minutes of a real outage. The 5-minutes-sustained rule is a deliberate
+  compromise, not a law.
+- **Symptom alerts vs early warning.** Paging only on user pain keeps
+  alerts meaningful, but sometimes a cause-based warning ("disk will be
+  full in 4 hours") lets you fix a thing *before* users feel it. Most
+  teams page on symptoms and ticket on causes.
+- **Human cost vs machine cost.** On-call is a real burden on people's
+  sleep and family life. Every alert rule you add is a claim on a human
+  being at 3 AM — teams that respect that write fewer, better alerts.
+- **One dashboard for all vs one per team.** A single shared dashboard
+  keeps everyone on the same page but becomes cluttered; per-team
+  dashboards stay focused but can hide the big picture. Most companies end
+  up with both, layered.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How would you set up monitoring and alerting
+for a service?"* — here's a clean, spoken answer:
+
+> "I'd start from the metrics pipeline and build two things on top of it:
+> dashboards for humans who are looking, and alerts for humans who aren't.
+> The main dashboard shows the four golden signals — latency, traffic,
+> errors, and saturation — per service, with deploy markers so regressions
+> are visually obvious. For alerting, I'd page on symptoms users actually
+> feel, like sustained error rate or latency breaches, with a hold period
+> so momentary blips don't wake anyone, and route cause-level issues like
+> disk usage to tickets instead of pages. Every page should carry context:
+> what fired, since when, a dashboard link, and a runbook link. The two
+> failure modes I'd guard against are alert fatigue — too many noisy
+> alerts training people to ignore them — and silent failure of the
+> monitoring system itself, so I'd have an external heartbeat check
+> watching the monitor. As the system scales, I'd add severity levels,
+> alert grouping so one root cause doesn't page thirty times, and
+> per-team ownership with on-call rotations."
+
+Interviewers are listening for: **symptoms over causes**, awareness of
+**alert fatigue**, and the idea that an alert is a **claim on a human's
+sleep** and must earn it.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the night-shift safety net for an imaginary food delivery app:
+
+1. Sketch (on paper) its main dashboard: pick **6 graphs maximum**. For
+   each, write what question a glance at it answers.
+2. Write **3 alert rules** in plain English, each with: the condition, how
+   long it must persist, and whether it's a *page now* or a *morning
+   ticket*. At least one must be symptom-based.
+3. Write the **text of one alert message** as the on-call engineer's phone
+   would show it. Include everything they need at 3 AM.
+4. Failure drill: describe one way your alerting could stay **silent
+   during a real outage**, and what you'd add to catch that.
+
+There's no single right answer — the goal is to feel the tension between
+"catch everything" and "let humans sleep."
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"A dashboard is for looking. An alert is for waking someone up."**
+
+And the hospital rule that governs both: **every beep must be worth waking
+up for** — because the alarm that cries wolf trains everyone to sleep
+through the real fire.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the hospital ward story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Error Budgets — how teams decide how much failure is actually okay."
+    href="/docs/module-12/lesson-3-error-budgets"
+  />
+</Cards>

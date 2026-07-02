@@ -1,0 +1,11 @@
+{
+  "title": "2. APIs & Backend",
+  "pages": [
+    "lesson-1-rest-apis",
+    "lesson-2-request-anatomy",
+    "lesson-3-graphql-basics",
+    "lesson-4-websocket-basics",
+    "lesson-5-authentication-tokens",
+    "lesson-6-idempotency-and-api-versioning"
+  ]
+}

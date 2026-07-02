@@ -1,0 +1,9 @@
+{
+  "title": "7. File & Media Storage",
+  "pages": [
+    "lesson-1-object-storage",
+    "lesson-2-image-upload",
+    "lesson-3-video-upload-and-processing",
+    "lesson-4-cdn-delivery-and-metadata"
+  ]
+}

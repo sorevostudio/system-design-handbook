@@ -1,0 +1,651 @@
+---
+title: "Design an Event Platform"
+description: "Event creation, RSVPs with waitlists, discovery feeds, and reminders that arrive on time."
+---
+
+An event platform lets people create events, lets everyone else find them,
+and makes sure the right people show up at the right time.
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+We are building something like **Meetup, Eventbrite, or Facebook Events**.
+Organizers create events — a title, a time, a place, a capacity (the
+maximum number of people allowed), and a public/private flag. Users
+discover events by searching (by location, date, category) and through a
+personalized feed ("events you may like," "events your friends are going
+to"). Users **RSVP** (say "yes, I'm coming"), and when an event is full,
+new people join a **waitlist** (a line of people waiting for someone to
+drop out). The platform sends reminders ("your event starts in 24 hours"),
+and when an organizer changes or cancels an event, every attendee gets
+told. No payments — that's a different, harder problem (see the ticket
+booking case study).
+
+**Class 2 version:** Think of the **school notice board**. A teacher pins
+up a party invitation: "Class picnic, Saturday 10 AM, 20 kids only." Kids
+who want to come sign their name below it. When the sheet has 20 names,
+it's full — new names go on a second sheet called the **waiting list**. If
+Anu's mom says she can't come and Anu strikes her name off, the first kid
+on the waiting list gets moved up to the main sheet and someone runs to
+tell them "you're in!" The day before the picnic, the class monitor walks
+around and reminds every signed-up kid: "picnic tomorrow, don't forget."
+And if the teacher changes the picnic to Sunday, the monitor has to tell
+*everyone* on the list — fast, and without missing anybody.
+
+Our whole system is that notice board, that signing sheet, that waiting
+list, and that class monitor — built for millions of kids and thousands of
+picnics at once.
+
+## 2. Requirements
+
+A quick clarification exchange, the way it would go in an interview:
+
+**You:** What can an organizer do — create, edit, and cancel events?
+
+**Interviewer:** Yes. Title, description, time, location, category,
+capacity, and a public or private flag. Edits and cancellations must reach
+everyone who RSVP'd.
+
+**You:** How do users find events?
+
+**Interviewer:** Three ways: search by location + date + category, a
+personalized feed of "events you may like," and events from organizers or
+friends they follow.
+
+**You:** RSVP with a hard capacity limit? And a waitlist when full?
+
+**Interviewer:** Yes. Never let more people in than the capacity. When
+someone cancels, promote the first waitlisted person automatically.
+
+**You:** Are payments in scope — paid tickets, refunds?
+
+**Interviewer:** No. Free events only. Keep payments out of scope.
+
+**You:** How big is the biggest event we must handle?
+
+**Interviewer:** Say 50,000 attendees for a big public event. Most events
+are under 100 people.
+
+**You:** Reminders — what timing, and do timezones matter?
+
+**Interviewer:** "Starts in 24 hours" and "starts in 1 hour," never
+duplicated, and yes — an event in Mumbai must remind people at Mumbai
+time, not server time.
+
+**You:** Read/write ratio? I'd guess people view event pages far more than
+they RSVP.
+
+**Interviewer:** Correct — assume 100 views for every RSVP. Event pages
+are very read-heavy.
+
+Summary of what we agreed:
+
+- **Functional:**
+  - Create / edit / cancel events (title, time, place, category, capacity, public or private).
+  - RSVP with capacity enforcement; waitlist with automatic promotion.
+  - Discovery: geo + date + category search, personalized feed, friend/follow signals.
+  - Reminders at T-24h and T-1h, timezone-correct, never duplicated.
+  - Update/cancellation fanout (telling everyone who RSVP'd) to all attendees.
+- **Non-functional:**
+  - Read-heavy: event pages must be fast and cheap to serve (cache them).
+  - RSVP must be **strongly consistent** — never oversell a spot.
+  - Discovery/search can be **eventually consistent** — a few seconds of lag is fine.
+  - Reminders must be reliable and on time, even if a machine dies.
+
+## 3. Scale estimation
+
+Round numbers, worked step by step.
+
+**Users and events:**
+
+- 50 million registered users, 10 million monthly active.
+- 100,000 new events created per day — about 100,000 / 86,400 ≈ **1 event
+  per second**. Tiny write load. Creation is not the hard part.
+
+**RSVPs:**
+
+- Average 30 RSVPs per event → 100,000 × 30 = **3 million RSVPs/day**.
+- 3,000,000 / 86,400 ≈ **35 RSVPs per second** average, maybe 350/s at
+  peak (a popular event opens). Still small — a single well-indexed
+  database handles this. The difficulty is *correctness* (capacity races),
+  not volume.
+
+**Event page views (the read-heavy side):**
+
+- 100 views per RSVP → 3M × 100 = **300 million page views/day**.
+- 300,000,000 / 86,400 ≈ **3,500 reads per second**, peaks of 30,000+/s
+  when one event goes viral. This is why we cache event pages.
+
+**Reminders:**
+
+- Events happening today ≈ 100,000, average 30 attendees → up to
+  **3 million reminders per slot** (T-24h and T-1h) → ~6 million
+  notifications/day just for reminders. These cluster around round hours
+  (most events start at 6:00 or 7:00 PM), so peaks are spiky — a queue
+  smooths them.
+
+**Storage:**
+
+- Event document ≈ 2 KB → 100,000/day × 365 ≈ 36.5M events/year × 2 KB ≈
+  **73 GB/year**. Small.
+- RSVP row ≈ 200 bytes → 3M/day × 365 ≈ 1.1B rows/year × 200 B ≈
+  **220 GB/year**. Also comfortably small.
+
+<Callout type="info">
+Notice the shape: writes are tiny, reads are big, and the hard problems
+are **correctness** (capacity), **timing** (reminders), and **fanout**
+(updates) — not raw scale. Say this out loud in an interview; it shows you
+sized the problem before designing.
+</Callout>
+
+## 4. API design
+
+Six core endpoints:
+
+```http title="API design"
+POST /events
+  body: { title, description, starts_at, timezone, location: {lat, lng, address},
+          category, capacity, visibility: "public" | "private" }
+  returns: { event_id }
+
+GET /events/search?lat=..&lng=..&radius_km=10&date=2026-07-04&category=tech&cursor=..
+  returns: { events: [...], next_cursor }
+
+GET /events/{event_id}
+  returns: full event page — details, going_count, my_rsvp_status
+
+POST /events/{event_id}/rsvp
+  headers: Idempotency-Key: <uuid>          // safe to retry
+  returns: { status: "GOING" | "WAITLISTED", waitlist_position? }
+
+DELETE /events/{event_id}/rsvp
+  returns: { status: "CANCELLED" }          // may trigger a waitlist promotion
+
+GET /feed?cursor=..
+  returns: { items: [...], next_cursor }    // events you may like + friends going
+```
+
+Notes:
+
+- **Idempotent RSVP** (idempotent = safe to repeat): the client sends an
+  `Idempotency-Key`; if the request is retried after a network blip, the
+  server returns the same result instead of creating a duplicate RSVP. The
+  unique constraint on `(user_id, event_id)` (Section 5) is the backstop.
+- **Cursor pagination** everywhere (a cursor is a bookmark saying "continue
+  after this item") — stable results even while new events are being added,
+  unlike page numbers which shift.
+- Search and feed are **read** endpoints and can be served from the search
+  index and cache; only RSVP touches the source-of-truth database on the
+  hot path.
+
+## 5. Data model
+
+```text title="Data model"
+users
+  user_id (PK), name, email, home_location, timezone, created_at
+
+events
+  event_id (PK), organizer_id (FK -> users)
+  title, description, category
+  starts_at (UTC), timezone (e.g. "Asia/Kolkata")
+  location_lat, location_lng, geohash, address
+  capacity, visibility ("public"/"private")
+  status ("ACTIVE"/"CANCELLED"), version (increments on every edit)
+  going_count           -- cached counter, not the source of truth
+
+rsvps
+  rsvp_id (PK)
+  event_id (FK), user_id (FK)
+  status ("GOING"/"WAITLIST"/"CANCELLED")
+  waitlist_position (nullable)
+  created_at, updated_at
+  UNIQUE (user_id, event_id)      -- one RSVP per person per event, enforced by the DB
+
+follows
+  follower_id, followee_id (an organizer or a friend)
+  PRIMARY KEY (follower_id, followee_id)
+
+reminder_log
+  dedupe_key (PK)  -- "{event_id}:{user_id}:{T-24h|T-1h}"
+  sent_at
+```
+
+Design notes:
+
+- **`UNIQUE (user_id, event_id)`** is the single most important line. Even
+  if application code has a bug or a retry slips through, the database
+  refuses a second RSVP row. Constraints are the last line of defense.
+- **`going_count` is a computed/cached counter.** The truth is
+  `COUNT(*) FROM rsvps WHERE event_id=? AND status='GOING'`. We keep the
+  counter on the event row (updated in the same transaction as the RSVP)
+  so the event page never runs a count query — but if it ever drifts, we
+  can recompute it from the rsvps table.
+- **`starts_at` in UTC + a separate `timezone` column.** Store the instant
+  in UTC (one universal clock) for scheduling math; keep the timezone so
+  we can *display* "6 PM IST" and reason about local wall-clock time.
+- **`version` on the event** lets attendees' clients detect stale cached
+  pages, and lets the update-fanout say "this notification is about
+  version 4; ignore if you already saw version 5."
+- **`geohash`** (a short string encoding a lat/lng box — nearby places
+  share a prefix) supports "near me" queries even without a search engine.
+  More in the deep dive.
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    C[Clients\nweb + mobile] --> API[API Gateway]
+    API --> ES[Event Service]
+    API --> RS[RSVP Service]
+    API --> DS[Discovery Service]
+    ES --> DB[(Postgres\nevents + rsvps)]
+    RS --> DB
+    ES --> Q[Message Queue]
+    RS --> Q
+    DS --> SIDX[Search Index\nElasticsearch geo]
+    DS --> CACHE[Redis Cache\nevent pages + feeds]
+    Q --> IDX[Indexer\nupdates search index]
+    IDX --> SIDX
+    Q --> NS[Notification Service]
+    SCHED[Reminder Scheduler] --> DB
+    SCHED --> Q
+    NS --> PUSH[Push / Email\nproviders]
+```
+
+**Walkthrough 1 — organizer creates an event:**
+
+1. `POST /events` hits the Event Service. It validates input and writes
+   one row to Postgres (the source of truth). Done — the organizer gets
+   `201 Created` immediately.
+2. The Event Service drops an `event.created` message on the queue.
+3. The Indexer consumes it and writes the event into Elasticsearch with
+   its geo point, date, and category. A few seconds later the event is
+   searchable. This lag is fine — nobody is refreshing search waiting for
+   an event created 2 seconds ago.
+4. If the organizer has followers, a small fanout job pushes the event
+   into followers' feed caches (deep dive C).
+
+**Walkthrough 2 — a user RSVPs:**
+
+1. `POST /events/42/rsvp` hits the RSVP Service.
+2. In **one database transaction**: check capacity, insert the rsvp row
+   (unique constraint protects against duplicates), bump `going_count`.
+   If full → insert with status `WAITLIST` and the next position instead.
+3. The service returns `GOING` or `WAITLISTED` to the user right away.
+4. It also emits `rsvp.created` to the queue — consumers update the cached
+   event page's count, refresh the search index's popularity signal, and
+   (optionally) tell friends' feeds "Priya is going to X."
+
+The pattern to notice: **the write path is small and transactional; all
+the fan-out work (search, cache, feeds, notifications) happens
+asynchronously behind the queue.** The user never waits for it.
+
+## 7. Deep dives
+
+### 7a. RSVP capacity + waitlist without overselling
+
+The race: an event has **1 spot left** and two people tap "RSVP" in the
+same millisecond. If both requests read "29 of 30 going," both think
+there's room, both insert — 31 people for 30 chairs.
+
+The fix is an **atomic conditional update** (atomic = happens as one
+indivisible step; nobody can squeeze in between the check and the write).
+In SQL:
+
+```sql
+BEGIN;
+-- claim a spot ONLY IF one is free — check and update in one statement
+UPDATE events
+SET    going_count = going_count + 1
+WHERE  event_id = 42
+AND    going_count < capacity
+AND    status = 'ACTIVE';
+
+-- rowcount = 1  -> we got the spot: INSERT rsvp with status 'GOING'
+-- rowcount = 0  -> full: INSERT rsvp with status 'WAITLIST',
+--                  waitlist_position = next number
+COMMIT;
+```
+
+The database serializes concurrent updates to the same row, so exactly one
+of the two racers sees `rowcount = 1`. The other lands on the waitlist. No
+lock juggling in application code — the row update *is* the lock.
+
+**Auto-promotion when someone cancels:**
+
+```mermaid
+sequenceDiagram
+    participant U as User A
+    participant RS as RSVP Service
+    participant DB as Postgres
+    participant Q as Queue
+    participant NS as Notifier
+    U->>RS: DELETE /events/42/rsvp
+    RS->>DB: tx: mark A CANCELLED, going_count - 1
+    DB-->>RS: ok
+    RS-->>U: 200 cancelled
+    RS->>Q: emit spot.freed event 42
+    Q->>RS: worker picks it up
+    RS->>DB: tx: pick first WAITLIST row, flip to GOING, going_count + 1
+    DB-->>RS: promoted user B
+    RS->>Q: emit rsvp.promoted for B
+    Q->>NS: notify B you are in
+```
+
+Two details interviewers love:
+
+- **Promotion is its own transaction, triggered by an event — not stuffed
+  into the cancel request.** The canceller shouldn't wait while we promote
+  and notify a stranger. And if the promotion worker crashes, the queue
+  redelivers `spot.freed` and it retries.
+- **Pick the waitlist head atomically too**, e.g.
+  `SELECT ... WHERE status='WAITLIST' ORDER BY waitlist_position LIMIT 1
+  FOR UPDATE SKIP LOCKED` — so two promotion workers never grab the same
+  person. (`FOR UPDATE SKIP LOCKED` means "lock this row for me; if
+  someone else already locked it, skip to the next one.")
+
+Optional politeness: give the promoted person a **claim window** ("you have
+24h to confirm"), like Meetup does for popular groups — but auto-confirm is
+simpler and fine for a first design.
+
+### 7b. Reminders at scale, on time, exactly once-ish
+
+Two honest ways to build "remind everyone 24h and 1h before their event."
+
+<CompareDiagrams>
+<CompareCol label="Option A — sweep: a cron scans an indexed due column">
+
+```mermaid
+flowchart TB
+    CRON[Scheduler\nruns every minute] --> DB[(events table\nindex on starts_at)]
+    DB --> DUE[Events starting in\n24h or 1h window]
+    DUE --> Q[Queue\none job per attendee]
+    Q --> NS[Notification Service]
+    NS --> LOG[(reminder_log\ndedupe key)]
+```
+
+</CompareCol>
+<CompareCol label="Option B — pre-scheduled: one delayed message per RSVP">
+
+```mermaid
+flowchart TB
+    RSVP[User RSVPs] --> MSG[Create 2 delayed msgs\nT-24h and T-1h]
+    MSG --> DQ[Delay Queue\nmillions of timers]
+    DQ --> NS[Notification Service]
+    EDIT[Event time edited] --> FIX[Find and cancel\nold timers - messy]
+    FIX --> DQ
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+| | A: minute-sweep | B: per-RSVP delayed message |
+|---|---|---|
+| State to manage | none — derived from `starts_at` each sweep | millions of pending timers |
+| Event time changes | automatically correct next sweep | must find + cancel + reschedule every timer |
+| Precision | ±1 minute (sweep interval) | to the second |
+| Failure recovery | rerun the sweep, dedupe log skips sent ones | depends on queue durability |
+| Complexity | one cron + one indexed query | queue features, cancellation bookkeeping |
+
+**Pick A for this problem.** Reminders tolerate ±1 minute, events get
+rescheduled all the time (which makes B's cancellation bookkeeping a
+constant source of bugs), and A's whole state lives in the events table we
+already have. The sweep query is cheap because `starts_at` is indexed:
+
+```sql
+SELECT event_id FROM events
+WHERE status = 'ACTIVE'
+AND starts_at BETWEEN now() + interval '24 hours'
+                  AND now() + interval '24 hours 1 minute';
+```
+
+**Timezone traps.** Store `starts_at` in UTC and the math above just
+works — "24 hours before 6 PM IST" is simply "24 hours before that UTC
+instant." The traps are elsewhere: (1) render the reminder *text* in the
+event's timezone ("starts tomorrow at 6:00 PM IST"), never the server's;
+(2) daylight-saving shifts can move a stored local time — recompute UTC
+from local time + timezone on every edit, don't trust old UTC values;
+(3) never do scheduling math on local wall-clock strings.
+
+**Dedupe so nobody gets two reminders.** The sweep may rerun over the same
+window (crash + restart, or an overlapping window on purpose — see Section
+8). Before sending, insert `"{event_id}:{user_id}:T-24h"` into
+`reminder_log` with the dedupe key as primary key. Insert succeeds → send.
+Insert conflicts → already sent, skip. This turns "at-least-once" delivery
+into "effectively once."
+
+### 7c. Discovery: feeds and "events near me"
+
+**The feed.** When an organizer with followers posts an event, do we
+**push** it into each follower's feed at write time (fanout-on-write), or
+**pull** it by querying "events from people I follow" when the user opens
+the app (fanout-on-read)?
+
+| | Fanout-on-write (push) | Fanout-on-read (pull) |
+|---|---|---|
+| Write cost | 1 write per follower | 1 write total |
+| Read cost | read your prebuilt list — instant | query follows + events per open |
+| Best when | huge read volume, celebrity-scale followers | modest scale, small follow lists |
+| Staleness | feed ready before you open the app | always fresh |
+
+At our scale — 1 event/second created, organizers with hundreds (not
+millions) of followers — **pull is fine and much simpler**: on feed open,
+fetch the user's follow list, query recent/upcoming events from those
+organizers plus "friends going" signals, rank, cache the assembled feed in
+Redis for a few minutes. Only if a few organizers grow huge do we go
+hybrid (push for normal accounts, pull for whales) — the same evolution
+Twitter's public engineering talks describe for timelines. Say the
+tradeoff, pick pull, mention the hybrid escape hatch.
+
+**"Events near me."** Two workable tools:
+
+1. **Geohash prefix in the main DB.** A geohash encodes a lat/lng into a
+   string like `tdr1w`; nearby points share prefixes. Index it, and "near
+   me" becomes `WHERE geohash LIKE 'tdr1%'` over the user's cell plus its
+   8 neighbors (edges of a cell matter — your neighbor may sit in the
+   adjacent box). Cheap, no new infrastructure.
+2. **Elasticsearch geo queries.** ES supports true radius filters
+   (`geo_distance`) *combined* with full-text search, date ranges,
+   category filters, and relevance ranking — which is what a real search
+   box needs ("tech meetups near Koramangala this weekend").
+
+Since discovery also needs text + date + category + ranking, **ES earns
+its place here** — the geo part comes free with it. If the product were
+*only* "nearby events," geohash-in-Postgres (or PostGIS) would win on
+simplicity. The index is fed asynchronously from the queue, so it lags the
+database by seconds — acceptable for search, and Section 8 covers the one
+place it isn't.
+
+### 7d. Update and cancellation fanout
+
+An organizer cancels a 50,000-attendee event. Everyone must know — but if
+the API handler loops over 50,000 push notifications inline, the request
+times out, and a burst of 50k sends can trip the notification provider's
+rate limits (providers like APNs/FCM and email services throttle you).
+
+```mermaid
+flowchart LR
+    ORG[Organizer\ncancels event] --> ES[Event Service]
+    ES --> DB[(mark CANCELLED\nbump version)]
+    ES --> Q[Queue\none fanout task]
+    Q --> W[Fanout Worker]
+    W --> DB2[(read attendees\nin pages of 1000)]
+    W --> B[Batches of 1000\nto notify queue]
+    B --> NS[Notification Service\nrate-limited sender]
+    NS --> P[Push + Email]
+```
+
+The recipe:
+
+1. The API call does the small, critical thing synchronously: set
+   `status = 'CANCELLED'`, bump `version`, invalidate the cached event
+   page. Return 200. The organizer waits milliseconds, not minutes.
+2. Emit **one** `event.cancelled` message. A fanout worker pages through
+   the attendee list (cursor over `rsvps`, 1,000 at a time) and enqueues
+   notification batches. 50k attendees = 50 batch messages, not 50k
+   inline sends.
+3. The Notification Service drains batches at whatever rate the providers
+   allow, retries failures, and dedupes on `"{event_id}:{user_id}:cancelled:v4"`
+   so a retried batch doesn't double-notify.
+4. Belt and braces: the event page itself now says CANCELLED (cache was
+   invalidated), so even a user whose push got lost sees the truth when
+   they open the app. Notifications are a courtesy; the database is the
+   truth.
+
+Edits work the same way with the `version` number in the message — if a
+worker processes "changed to Sunday, v4" *after* "changed back to
+Saturday, v5" already went out, the version tells consumers which is newer.
+
+## 8. What breaks and how we handle it
+
+**The reminder scheduler is down for an hour.** When it restarts, sweep a
+*catch-up window*: "everything due between my last successful run and
+now." Two rules make this safe: the `reminder_log` dedupe key means
+re-sweeping already-covered minutes sends nothing twice, and a **"too
+late, skip" rule** — if a T-1h reminder is now due for an event that
+already started, don't send it. "Reminder: your event started 40 minutes
+ago" is worse than silence.
+
+**Double reminder sends.** Any at-least-once system (queues redeliver,
+sweeps overlap) will occasionally attempt the same send twice. The
+send-log dedupe key (`event:user:slot` as a primary key — insert first,
+send only if the insert succeeded) is the one mechanism that stops every
+variant of this. Never rely on "it probably won't rerun."
+
+**RSVP race at the last spot.** Already solved structurally in 7a: the
+conditional `UPDATE ... WHERE going_count < capacity` admits exactly one
+winner, and `UNIQUE (user_id, event_id)` blocks duplicate rows from
+retries. The failure mode to *avoid* is checking capacity in application
+code with a separate read — that's the version with the bug.
+
+**Search index lags the database.** A user finds an event in search, taps
+RSVP — but the event was cancelled 3 seconds ago and the index hasn't
+caught up. Rule: **search is for finding; the database is for deciding.**
+The RSVP transaction re-checks `status = 'ACTIVE'` against Postgres, so a
+stale search result can never produce an RSVP to a dead event. The user
+just sees "this event was cancelled" — mildly annoying, never incorrect.
+
+**A viral event page.** One event gets shared everywhere: 30,000 reads/s
+on a single page. Serve it from Redis (cache the rendered event data with
+a short TTL, refresh on writes) and put the static parts behind a CDN —
+the images and description of an event change rarely. The one live-ish
+number, `going_count`, can be seconds stale on a hot page; nobody decides
+anything based on "1,204 going" vs "1,207 going." Capacity is still
+enforced at RSVP time against the database, so a stale count never
+oversells.
+
+<Callout type="warn">
+Spot the theme: caches and indexes are allowed to lie a little; the
+transactional database is never allowed to. Every failure above is handled
+by knowing which reads may be stale and which decision points must go back
+to the source of truth.
+</Callout>
+
+## 9. Tradeoffs and alternatives
+
+- **SQL vs NoSQL for RSVPs.** We chose a relational DB because
+  **constraints are gold**: `UNIQUE (user_id, event_id)`, transactions for
+  claim-a-spot, and foreign keys give correctness the database enforces
+  even when code is buggy. A NoSQL store can do it (conditional writes in
+  DynamoDB, for example) but you hand-build what SQL gives free. At 35
+  writes/second there is no scale argument for giving that up.
+- **Push vs pull feeds.** Pull (fanout-on-read) wins at our modest scale:
+  zero fanout storage, always fresh, one Redis-cached query per feed open.
+  Push wins when reads dwarf writes and follow counts explode. The mature
+  answer is "pull now, hybrid if an organizer goes celebrity-scale."
+- **Elasticsearch vs geohash-in-DB for "near me."** ES costs an extra
+  system to run, feed, and keep consistent — but we need text search,
+  filters, and ranking anyway, so geo rides along free. If discovery were
+  only a map of nearby events, a geohash column (or PostGIS) in the
+  database we already run would be the honest, simpler answer.
+- **Pre-scheduled reminder jobs vs a sweep.** Per-RSVP delayed messages
+  are precise to the second but turn every event-time edit into a
+  find-and-cancel scavenger hunt across millions of timers. The
+  minute-sweep is stateless, self-healing after downtime, and ±1 minute is
+  well inside what "reminder" means. Sweep wins here; delayed messages win
+  when timing must be exact and schedules never change.
+- **Strong vs eventual consistency for counters.** `going_count` on the
+  cached page is eventually consistent (seconds stale) and that's fine —
+  it's decoration. The *capacity check* is strongly consistent because it
+  gates a real decision. Splitting one number into "display copy, may lag"
+  and "decision copy, transactional" is the trick — paying for strong
+  consistency everywhere would make the read-heavy side needlessly slow.
+
+## 10. Final architecture summary
+
+- **Postgres is the source of truth** for events and RSVPs. The
+  `UNIQUE (user_id, event_id)` constraint and an atomic conditional
+  update (`going_count < capacity` in the `UPDATE` itself) make
+  overselling impossible.
+- **Waitlist promotion is asynchronous**: cancel emits `spot.freed`, a
+  worker atomically promotes the waitlist head and notifies them.
+- **Elasticsearch handles discovery** — geo + text + date + category —
+  fed from a queue, eventually consistent, and every RSVP re-validates
+  against Postgres so stale search can't cause a wrong decision.
+- **Feeds are pull-based** (query follows + recent events, cache in
+  Redis) because organizer follow counts are modest; hybrid push is the
+  documented escape hatch.
+- **Reminders use a minute-sweep** over the indexed `starts_at` column
+  (UTC), with a `reminder_log` dedupe key for effectively-once delivery,
+  a catch-up window after downtime, and a too-late-skip rule.
+- **Update/cancel fanout goes through the queue** in batches, rate-limited
+  at the notification provider, versioned so late messages can't overwrite
+  newer news.
+- **Event pages are read-heavy → Redis + CDN**, with slightly-stale
+  counters accepted on the display path only.
+
+```mermaid
+flowchart TB
+    C[Clients] --> API[API Gateway]
+    API --> ES[Event Service]
+    API --> RS[RSVP Service]
+    API --> DS[Discovery Service]
+    ES --> PG[(Postgres\ntruth: events + rsvps)]
+    RS --> PG
+    DS --> SIDX[Elasticsearch\ngeo + text search]
+    DS --> R[Redis\npages + feeds]
+    ES --> Q[Queue]
+    RS --> Q
+    Q --> IDX[Indexer] --> SIDX
+    Q --> FW[Fanout Worker] --> NQ[Notify Queue]
+    SCHED[Reminder Sweep\nevery minute] --> PG
+    SCHED --> NQ
+    NQ --> NS[Notification Service] --> PROV[Push + Email]
+    NS --> RL[(reminder_log\ndedupe)]
+```
+
+## 11. Interview tips
+
+1. **Waitlist promotion is the favorite probe.** Walk it as two separate
+   transactions — cancel decrements and emits an event; a worker
+   atomically claims the waitlist head (`FOR UPDATE SKIP LOCKED` is the
+   magic phrase) and promotes. If you promote inline inside the cancel
+   request, expect the follow-up: "what if the notify call hangs?"
+2. **Reminder timing and timezones.** Say "store UTC, display local, and
+   recompute UTC on every edit because of daylight saving" — then give the
+   sweep-vs-delayed-messages tradeoff *before* being asked. The
+   catch-up-window + too-late-skip pair after scheduler downtime is a
+   strong senior signal.
+3. **Why relational for RSVPs?** The crisp answer: "the unique constraint
+   and the conditional update give me correctness the database enforces —
+   at 35 writes a second I'd be trading free correctness for scale I don't
+   need." Interviewers are checking you size the problem before picking
+   exotic storage.
+4. **Feed approach at modest scale.** Don't reflexively recite
+   fanout-on-write from big-tech blog posts. Showing that pull is right
+   *at this scale*, with hybrid as the growth path, demonstrates judgment
+   rather than memorization.
+5. **The capacity race.** Be ready to write the one-statement conditional
+   update on the whiteboard. The wrong answer reads the count, checks it
+   in code, then writes — and the interviewer will happily race two
+   requests through the gap you left.
+
+One closing line that ties it together: "the platform is easy everywhere
+it's allowed to be a little stale, and careful in the three places it
+isn't — the capacity check, the reminder log, and the cancellation flag."
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next: Module 15 →" description="The Interview Framework — how to run any design interview end to end." href="/docs/module-15" />
+</Cards>

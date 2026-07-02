@@ -1,0 +1,322 @@
+---
+title: "Fanout, Leader-Follower & Consistent Hashing"
+description: A school notice board, one head-scorer with copies, and a clock-shaped locker corridor — three patterns for spreading work and data.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Fanout** is how one event reaches many receivers, **leader-follower**
+is how one writer keeps many copies of data in sync, and **consistent
+hashing** is how data gets assigned to servers so that adding or removing
+a server barely moves anything.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Three quick school stories — one per pattern.
+
+**Fanout: the notice board.** The principal announces a holiday. Option
+one: every student walks to the principal's office and asks "any news?" —
+2,000 students crowding one door (this is *pull*). Option two: the moment
+the principal decides, office helpers copy the notice onto the board of
+**every classroom** — each student just glances at their own class board
+(this is *push*). Push means extra copying work up front, but reading is
+instant. Pull means no copying, but everyone queues at one door. Big
+schools mix both: copy notices to most classrooms, but for the one
+teacher who announces something every five minutes, don't copy — let
+students check that teacher's board directly.
+
+**Leader-follower: the head scorer and the copies.** In the school's
+records room, only **one clerk** — the leader — may write in the master
+attendance register. Why one? Because if three clerks wrote at once,
+they'd contradict each other. But *hundreds* of people want to read
+attendance. So every hour, helpers copy the leader's register into
+duplicate registers — the **followers** — kept in each department.
+Everyone reads a nearby copy; only the leader writes. If a copy is a few
+minutes behind, that's usually fine. If the leader falls sick, one copy
+clerk is *promoted* to be the new leader — after checking whose copy is
+most up to date.
+
+**Consistent hashing: the clock corridor.** The school stores every
+student's bag in lockers along a **circular corridor**, like a clock
+face. The rule: your name points to a spot on the clock (say, "Priya" →
+2 o'clock), and your bag goes into the **next locker clockwise** from
+your spot. Simple. Now the magic: when locker 3 is removed for repairs,
+whose bags move? **Only the bags that were in locker 3** — they slide to
+the next locker clockwise. Everyone else's bag stays exactly where it
+was. Compare that with the naive rule "locker number = name divided by
+number of lockers, take the remainder": remove one locker and the math
+changes for *everyone* — the whole school reshuffles bags all afternoon.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+**Fanout** is the pattern behind feeds and notifications. When one user
+posts, the system must show it to all their followers:
+
+- **Fanout-on-write (push):** at post time, insert the post into every
+  follower's pre-built feed list (often in a cache like Redis). Reading a
+  feed becomes a single fast lookup. Cost: one post by a user with 1M
+  followers = 1M writes.
+- **Fanout-on-read (pull):** store the post once; when a follower opens
+  their feed, fetch recent posts from everyone they follow and merge.
+  Cheap writes, expensive reads.
+- **Hybrid:** push for normal users, pull for celebrity accounts — the
+  standard real-world answer.
+
+**Leader-follower** (also called primary-replica, and historically
+master-slave) is the standard database **replication** setup (Module 3):
+one node — the leader — accepts all writes and streams every change to
+follower nodes, which apply them and serve reads. Benefits: reads scale
+by adding followers, and a follower can be promoted if the leader dies
+(**failover**). The catch is **replication lag**: a follower can be
+milliseconds-to-seconds behind, so a user might write to the leader and
+not see their change when reading from a stale follower.
+
+**Consistent hashing** answers: "given N cache/database servers, which
+server holds key K?" A **hash function** (a formula turning any name into
+a number) places both servers and keys on a circle (the *hash ring*, 0 to
+a huge max, wrapping around). Each key belongs to the first server
+clockwise from it. Add or remove a server, and only the keys in that
+server's arc move — roughly **1/N of the data instead of nearly all of
+it**. Real implementations place each physical server at many points on
+the ring (**virtual nodes**) so load spreads evenly and a removed
+server's keys scatter across all remaining servers instead of dumping
+onto one neighbor.
+
+## 4. Why this exists
+
+<a id="why" />
+
+- **Fanout exists** because "one event, many receivers" is everywhere —
+  feeds, notifications, chat groups, pub/sub queues — and the naive
+  approach always dies at one extreme: pure pull collapses when a user
+  follows 2,000 accounts (2,000 lookups per refresh), pure push collapses
+  when an account has 100M followers (100M writes per post). The pattern
+  is really the *decision* of when to copy.
+- **Leader-follower exists** because two problems must be solved at once:
+  reads outgrow one machine (solution: copies), but copies that all accept
+  writes will conflict ("both clerks wrote different marks for Priya").
+  Funneling writes through one leader gives a single, ordered truth,
+  while followers multiply read capacity and provide standby machines
+  for failover.
+- **Consistent hashing exists** because of a brutal arithmetic fact: with
+  the naive `hash(key) % N` rule (the remainder rule), changing N from 4
+  to 5 remaps about 80% of all keys. For a cache cluster, that means a
+  sudden avalanche of cache misses hammering the database (Module 4) —
+  adding a server *causes* an outage. Consistent hashing makes cluster
+  resizing a non-event.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The consistent-hashing ring — servers and keys on one clock:
+
+```mermaid
+flowchart TB
+    subgraph Ring[Hash ring, clockwise]
+      A[Server A\nat 12 o'clock] --> B[Server B\nat 4 o'clock]
+      B --> C[Server C\nat 8 o'clock]
+      C --> A
+    end
+    K1[key priya\nhashes to 2 o'clock] -. next clockwise .-> B
+    K2[key rahul\nhashes to 6 o'clock] -. next clockwise .-> C
+    K3[key meena\nhashes to 9 o'clock] -. next clockwise .-> A
+```
+
+If Server B is removed, only *priya* moves (to C, the next clockwise).
+*rahul* and *meena* don't move at all. That locality of damage is the
+whole point.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Follow one celebrity-free post through a hybrid social feed — all three
+patterns fire in one flow:
+
+1. **A user with 300 followers posts a photo.** The post is written once
+   to the posts database — to the **leader** node, because all writes go
+   to the leader.
+2. **The leader streams the change** to its followers; within
+   milliseconds, the read replicas also have the post.
+3. **Fanout-on-write begins:** a background worker fetches the 300
+   follower IDs and inserts the post ID into each follower's cached feed
+   list — 300 small writes.
+4. **Which cache server holds each feed list?** Consistent hashing
+   decides: hash each follower's ID onto the ring, walk clockwise, insert
+   there. No central table of "who lives where" is needed — any worker
+   can compute it.
+5. **A follower opens the app.** Their feed is one cache read (their
+   pre-built list) plus a *pull* step: the app also fetches latest posts
+   from the two celebrity accounts they follow (who are excluded from
+   push), and merges. Fast for the reader, affordable for the system.
+6. **Failure drills:** if a cache server dies, only its arc of the ring
+   misses (those feeds are rebuilt on demand); if the database leader
+   dies, a follower is promoted within seconds and writes resume; if the
+   fanout worker lags, posts appear in feeds a minute late — degraded, not
+   down.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Twitter (now X)** described its timeline fanout publicly for years: a
+tweet from a normal account was pushed into the cached home-timeline
+lists of each follower (fanout-on-write), while accounts with tens of
+millions of followers were handled differently — their tweets were merged
+in at read time — because pushing one celebrity tweet into 100M+ lists
+was too expensive. **Amazon's Dynamo paper (2007)** made consistent
+hashing famous, describing how Amazon's shopping-cart storage spread keys
+across nodes with virtual nodes on a hash ring; the same design shaped
+Cassandra and countless cache clusters. And leader-follower replication
+is the documented default in MySQL and PostgreSQL — the backbone of read
+scaling nearly everywhere.
+
+*This is a simplified, educational summary based on public conference
+talks, papers, and documentation — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Pure fanout-on-write with no celebrity plan.** Works beautifully in
+  testing (everyone has 12 followers), then one viral account joins and a
+  single post triggers 5M writes, flattening the workers.
+- **Reading your own write from a lagging follower.** User saves a
+  change, page reloads from a replica that hasn't caught up, change
+  "disappears." Fix: read your own recent writes from the leader, or pin
+  the user to a caught-up replica briefly.
+- **Promoting a stale follower during failover.** If the most-behind copy
+  becomes leader, the writes it never received are simply *gone*.
+  Failover must pick the most up-to-date follower — and guard against
+  **split brain**, where the old leader comes back and two leaders accept
+  writes simultaneously.
+- **Using `hash % N` for a cache cluster.** The day you scale from 8 to
+  10 servers, ~80% of keys remap, the cache goes cold, and the database
+  takes the full load. This is a self-inflicted outage.
+- **Consistent hashing without virtual nodes.** With one point per
+  server, arcs are wildly uneven — one unlucky server owns half the ring —
+  and a dead server dumps its entire load on a single neighbor.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** None of this. One database, feeds computed by a simple
+query at read time ("posts from people I follow, newest first"). Correct
+and plenty fast.
+
+**10,000 users:** The feed query gets heavy, so you add a cache and start
+pushing new posts into cached feed lists — your first fanout-on-write.
+The database gets one follower replica: reads move there, and you meet
+replication lag for the first time. Two cache servers appear, and if
+you're wise you put them on a hash ring *now*, while moving keys is
+cheap.
+
+**1,000,000 users:** All three patterns at full scale. Fanout is a
+dedicated pipeline: queues of fanout jobs, workers by the hundred, and a
+celebrity threshold (push below ~50k followers, pull above). The
+database is a leader with many followers across regions, automated
+failover, and lag monitoring — plus sharding (Module 3), where consistent
+hashing often decides which shard owns which user. The cache is dozens of
+nodes on a ring with virtual nodes; nodes are added during festivals and
+removed at night, and thanks to the ring, nobody notices either way.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Fanout: write cost vs read cost.** Push makes reads instant and
+  writes expensive; pull makes writes free and reads expensive. There is
+  no free option — only choosing *who pays*, which is why hybrids win.
+- **Leader-follower: read scale vs write ceiling and lag.** Followers
+  multiply reads cheaply, but every write still lands on one leader — the
+  write ceiling remains (sharding is the escape) — and followers are
+  always slightly stale.
+- **One leader vs no leader.** A single leader gives clean ordering and
+  no write conflicts, but failover pauses writes for seconds. Leaderless
+  designs (like Dynamo-style databases) stay writable through failures
+  but must resolve conflicting writes later.
+- **Consistent hashing: stability vs perfect balance.** The ring
+  minimizes data movement but doesn't naturally balance load — virtual
+  nodes fix distribution at the cost of bookkeeping, and a single
+  ultra-hot key is still one server's problem no matter the ring.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How would you deliver a post to millions of
+followers, and how do you place data across servers?"* — here's a clean,
+spoken answer:
+
+> "For delivery, that's a fanout decision. Fanout-on-write pushes the
+> post into each follower's precomputed feed at post time, making reads a
+> single cache lookup but costing one write per follower. Fanout-on-read
+> stores the post once and merges at read time, which is cheap to write
+> but expensive to read. I'd run a hybrid: push for typical users, pull
+> for high-follower accounts past a threshold, merging both at read
+> time. The feed caches and databases underneath use two more patterns.
+> Leader-follower replication sends all writes through one leader that
+> streams changes to read replicas — that scales reads and gives me
+> failover, with the caveats of replication lag and read-your-own-writes
+> handling. And to decide which cache node owns which key, I'd use
+> consistent hashing: nodes and keys hash onto a ring, each key belongs
+> to the next node clockwise, so adding or removing a node only remaps
+> about 1/N of keys instead of nearly all of them like modulo hashing
+> would — with virtual nodes to keep the load evenly spread."
+
+Interviewers are listening for: the hybrid fanout answer with a celebrity
+threshold, replication lag awareness, and the "1/N moves, not
+everything" property of the ring.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the feed for a small social app on paper:
+
+1. Users average 200 followers, but one account has 2 million. Choose
+   push, pull, or hybrid — and state your celebrity threshold.
+2. Your database is one leader + two followers. A user edits their bio
+   and instantly reloads their profile. Trace how the old bio could
+   appear, and give one fix.
+3. Draw a ring (a circle!) with 3 cache servers at 12, 4, and 8 o'clock.
+   Place 5 users on it by choosing rough positions. Now remove the
+   4 o'clock server: list exactly which users move and where.
+4. Redo #3 with the remainder rule (`user number % 3` becoming `% 2`).
+   Count how many users move. Feel the difference.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Copy the notice, crown one clerk, seat everyone around a clock."**
+
+Fanout: decide who pays — the writer copying to every board, or the
+readers queuing at one door. Leader-follower: one hand writes, many
+copies serve readers, one copy gets crowned if the writer falls. And
+consistent hashing: when a locker vanishes from the clock corridor, only
+its own bags slide clockwise — the school does not reshuffle.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the three school stories." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the hash ring diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Rate Limiter & Bloom Filter — two small building blocks every big system carries."
+    href="/docs/module-13/lesson-6-rate-limiter-and-bloom-filter"
+  />
+</Cards>

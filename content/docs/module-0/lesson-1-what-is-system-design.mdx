@@ -1,0 +1,353 @@
+---
+title: "What is System Design?"
+description: One tea shop, one tea chain, and the whole idea of System Design in one story.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+System Design is the art of deciding **how the different parts of an app
+talk to each other** so that it keeps working even when a lot of people use
+it at the same time.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine a small **tea shop** on a street corner. One person — let's call him
+Raju — does everything. He takes your order, makes the tea, takes your
+money, and washes the cup.
+
+If 5 customers come in an hour, Raju handles it easily. Everyone gets tea
+in 2 minutes.
+
+Now imagine 500 customers show up in the same hour, all at once, because a
+cricket match just got over. What happens to Raju?
+
+- He can't take orders fast enough. People start shouting.
+- The stove can only boil one kettle at a time. Tea takes forever.
+- He runs out of milk and sugar because he only stocked enough for a normal
+  day.
+- Some customers get tired of waiting and leave without paying.
+- Raju gets stressed, makes mistakes, gives the wrong tea to the wrong
+  person.
+
+**This is exactly what happens to an app when too many people use it at
+once, and nobody planned for it.**
+
+Now imagine instead of one tea shop, there is a **tea chain** — like a
+company that runs hundreds of tea shops across India, with:
+
+- A central kitchen that prepares tea pre-mix and sends it to every shop
+- Many shops in many cities, so no single shop gets all the customers
+- A supply truck system that restocks milk and sugar before shops run out
+- A manager who watches which shops are busy and sends extra staff there
+- A recipe book so every shop makes tea exactly the same way
+
+The tea chain can serve millions of cups of tea every day, in hundreds of
+cities, without falling apart — because it was **designed** to handle scale.
+Raju's shop was never designed for scale. It just grew by accident.
+
+**System Design is the job of turning "Raju's shop" into "the tea chain"
+before the crowd shows up — not after everything breaks.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+Every app you use — Instagram, Swiggy, WhatsApp — has parts that map
+directly to the tea shop:
+
+| Tea shop piece | App piece | What it does |
+|---|---|---|
+| The counter where you order | **Frontend** | What the user sees and taps on — the app screen or website |
+| Raju taking the order and deciding what to do | **Backend** | The program that receives your request and decides what happens |
+| The stove and kettle | **Server** | The computer that actually runs the backend program |
+| The stock room (milk, sugar, tea leaves) | **Database** | Where all the information is permanently stored |
+| The recipe card Raju follows to talk to the stock room | **API** | A fixed, agreed-upon way for one part of the system to ask another part for something |
+
+So when you open Instagram and see your feed, here's what really happens,
+in tea-shop language:
+
+1. You (the customer) walk up to the counter and ask for "my usual" — this
+   is your **frontend** app sending a request.
+2. The request goes to Raju — the **backend** — who understands what "my
+   usual" means and knows what to do next.
+3. Raju is standing at his stove — the **server** — the physical (or
+   cloud) machine actually doing the work.
+4. Raju checks the stock room — the **database** — to see what ingredients
+   (your photos, your friends' posts) are available.
+5. Raju follows his recipe card — the **API** — a fixed set of steps for
+   "how to make masala chai," so it always works the same way no matter who
+   orders it.
+6. Raju hands you your tea — the backend sends a **response** back to your
+   screen.
+
+A **small app** is Raju's shop: one server, one database, a handful of
+users, no traffic spikes to worry about. You can build one in an afternoon.
+
+A **large app** is the tea chain: many servers, databases split across
+locations, traffic that spikes 100x during festivals or cricket finals, and
+a team of engineers whose whole job is making sure it never falls over.
+
+**System Design is about learning to think like the tea chain's planner —
+even when you're still building something the size of Raju's shop —
+so you know what to add later without starting over.**
+
+## 4. Why this exists
+
+<a id="why" />
+
+Every beginner programmer can build something that *works*. Very few
+beginners can build something that *keeps working* when:
+
+- 10 users becomes 10 million users
+- One country becomes fifty countries
+- One data type (text) becomes five data types (text, photos, video, live
+  location, payments)
+- The app must stay up 24/7, even while engineers are actively fixing bugs
+  and deploying new code
+
+System Design exists because "make it work for one person on my laptop" and
+"make it work for a million people at once, forever, without losing their
+data" are **completely different engineering problems** — even though the
+app might look identical on the screen.
+
+This is also exactly why System Design interviews exist. Writing correct
+code (the algorithm/data-structure interview) proves you can solve a
+puzzle. System Design interviews prove you can build something that
+survives contact with the real world — real traffic, real failures, real
+growth.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+Compare them side by side — same building blocks, very different amount of
+coordination:
+
+<CompareDiagrams>
+<CompareCol label="Raju's shop — small app (one of everything)">
+
+```mermaid
+flowchart LR
+    User[Customer] --> Counter[Frontend: the counter]
+    Counter --> Raju[Backend: Raju]
+    Raju --> Stove[Server: the stove]
+    Raju --> Stock[Database: the stock room]
+```
+
+</CompareCol>
+<CompareCol label="The tea chain — large app (designed for scale)">
+
+```mermaid
+flowchart TB
+    U1[Customer in Mumbai] --> LB[Load Balancer:\nsends you to the nearest shop]
+    U2[Customer in Delhi] --> LB
+    U3[Customer in Bengaluru] --> LB
+    LB --> S1[Shop 1 / Server 1]
+    LB --> S2[Shop 2 / Server 2]
+    LB --> S3[Shop 3 / Server 3]
+    S1 --> DB[(Central Database:\nrecipes, stock levels, orders)]
+    S2 --> DB
+    S3 --> DB
+    Truck[Supply Truck:\nrestocks before shops run out] --> S1
+    Truck --> S2
+    Truck --> S3
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Notice: the tea chain didn't remove any of Raju's original pieces
+(frontend, backend, server, database). It just **added more of them, and
+added coordination on top** — a load balancer to send customers to the
+right shop, and a supply system to keep every shop stocked.
+
+That's the whole secret of System Design: **you rarely invent new pieces,
+you learn how to add more of the same pieces and coordinate them well.**
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's what happens, step by step, when 500 people open a food delivery
+app at the exact same moment (say, at 9 PM on a Friday):
+
+1. **All 500 requests arrive close together** at the app's "front door" —
+   in real systems this is usually a load balancer, not a single server.
+2. **The load balancer spreads the requests** across many backend servers
+   instead of sending all 500 to one machine — like a manager sending
+   customers to different tea shop branches.
+3. **Each backend server processes its share** of requests — checking
+   what restaurants are open, what's on the menu, where the user is.
+4. **Servers ask the database for data** — restaurant list, menu items,
+   prices. If every single request hit the database directly, the database
+   itself would become the new bottleneck (this is why Module 4, Caching,
+   exists).
+5. **Responses flow back** through the same path to each of the 500 users'
+   screens, ideally within a second or two.
+6. **If one server crashes** under load, the load balancer notices (via a
+   health check) and stops sending it traffic, routing everyone to the
+   servers still working — the app stays up for users even though one
+   machine died.
+
+Raju's shop cannot do step 2, step 4 (caching), or step 6 at all — there is
+only one of him. That is the entire difference between a system that is
+*designed* and one that just *exists*.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Instagram, in 2010**, publicly documented that it started as a very small
+system: a handful of Django (Python) application servers and a single
+PostgreSQL database, built by a tiny team. It worked because there were
+only a small number of users.
+
+As Instagram grew to millions of users within months, the engineering team
+had to rapidly evolve that same basic shape — more app servers behind load
+balancers, splitting (sharding) the database across many machines, and
+adding caching — without ever changing what the product did for the user.
+The user-facing app looked almost the same. The System Design underneath
+changed enormously.
+
+*This is a simplified, educational summary based on Instagram's own public
+engineering blog posts about their early infrastructure — not internal
+confidential detail.*
+
+This is the tea-shop-to-tea-chain journey happening in real life: same
+product, same "recipe," but the underlying design had to grow up fast to
+survive success.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+Beginners (and even experienced developers building their first large
+system) tend to make the same mistakes:
+
+- **Assuming today's traffic is forever.** Building only for the 10 users
+  you have today, with no plan for what changes at 10,000.
+- **Treating "it works on my laptop" as "it works in production."** One
+  developer's laptop never has 500 people hitting it at once.
+- **Adding servers without adding coordination.** Just copying Raju five
+  times without a manager (load balancer) means five confused Rajus, not a
+  tea chain.
+- **Ignoring the database until it's the bottleneck.** The app layer is
+  usually easy to scale (add more servers); the database is usually the
+  hard part, and beginners forget to plan for it early.
+- **Over-engineering too early.** Building a "tea chain" system (complex
+  microservices, multiple databases, message queues) for an app with 20
+  users. This wastes time and money and adds complexity nobody needs yet.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Raju's shop is fine. One server, one database, one region.
+No load balancer needed. Total simplicity is a *feature*, not a weakness,
+at this size.
+
+**10,000 users:** The single server starts slowing down during busy hours.
+You add a second server and a simple load balancer. The database is still
+fine, but you start adding a cache for the things everyone asks for
+(popular restaurant menus, trending posts).
+
+**1,000,000 users:** One database can no longer hold or serve all the
+data fast enough. You split data across multiple databases (sharding —
+Module 3). You need servers in multiple geographic regions so a user in
+Mumbai isn't waiting on a server in the US. You need monitoring
+(Module 12) so you know about problems before users complain. You need a
+plan for what happens when a server, or an entire data center, fails
+(Module 11).
+
+The product — "order tea, get tea" — never changed. The System Design
+underneath had to change at every stage of growth. **This is the whole
+game.**
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Simplicity vs scalability.** Raju's shop is simple to run and cheap.
+  The tea chain is powerful but expensive and complex to manage. You want
+  the simplest design that meets *today's* real needs — not the fanciest
+  one.
+- **Speed of building vs cost of running.** A single-server app is fast to
+  build and nearly free to run for a hobby project — but slow (or
+  impossible) to run reliably at large scale.
+- **Consistency vs cost, everywhere.** As you'll see throughout this
+  course, almost every System Design decision is a tradeoff, not a "right
+  answer." The engineer's job is to pick the tradeoff that fits the actual
+  problem.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"What do you mean by System Design, and why does
+it matter?"* — here's a clean, spoken answer:
+
+> "System Design is about deciding how the parts of an application — the
+> client, the backend, the servers, the database, and the network between
+> them — are structured so the system meets its requirements not just for
+> correctness, but for scale, reliability, and cost. A small app with one
+> server and one database can satisfy a handful of users just fine, but as
+> traffic grows, you hit real bottlenecks: a single server can't handle the
+> request volume, a single database can't handle the read/write load, and a
+> single point of failure means one crash takes the whole app down. System
+> Design is the discipline of anticipating those bottlenecks and choosing
+> the right tradeoffs — like load balancing, caching, replication, and
+> sharding — before they become emergencies."
+
+Interviewers are listening for: do you understand that **requirements
+change with scale**, and can you reason about **tradeoffs** rather than
+reciting buzzwords?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Pick any app you use daily (WhatsApp, Instagram, Swiggy, or your college's
+attendance app). On paper or in a doc, answer:
+
+1. What is the **frontend** — what do you see and tap?
+2. What do you think the **backend** does when you take one specific
+   action (e.g., sending a message, placing an order)?
+3. What data must be stored in a **database** for that action to make
+   sense later (e.g., the message itself, who sent it, when)?
+4. If this app suddenly got 100x more users overnight, name **one thing**
+   you think would break first, and why.
+
+There's no single correct answer — the goal is to start noticing the
+frontend/backend/server/database/API pieces hiding inside every app you
+already use.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Raju's shop works. The tea chain survives."**
+
+Anything that *works* for a few users is easy. System Design is the
+practice of making it *survive* success — millions of users, unpredictable
+traffic, and things breaking at 3 AM — without ever changing what the
+product feels like to the person ordering the tea.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the tea shop story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the two Mermaid diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 1: Internet Basics — what really happens when you open an app."
+    href="/docs/module-1"
+  />
+</Cards>

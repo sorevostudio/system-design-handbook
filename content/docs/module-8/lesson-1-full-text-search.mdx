@@ -1,0 +1,334 @@
+---
+title: "Full-Text Search vs Database LIKE"
+description: Why a database LIKE query breaks at scale, and why real apps need a search engine.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Full-text search** is a way of finding documents by the words inside them
+— fast, forgiving of typos and word order — which a normal database `LIKE`
+query simply cannot do at scale.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine a huge **library** with 1 million books, and you walk in and ask:
+*"Which books mention the word 'volcano'?"*
+
+There are two kinds of librarians who could help you.
+
+**Librarian 1 — the page-flipper.** She has no notes, no catalog, nothing.
+So she does the only thing she can: she picks up **book number 1**, flips
+through *every single page* looking for the word "volcano." Then book 2.
+Then book 3. All one million books, page by page.
+
+- If "volcano" is in book 999,999, you wait days.
+- If you ask for "volcanoes" (plural), she starts all over again — to her,
+  "volcano" and "volcanoes" are different words.
+- If you spell it "volcanno" by mistake, she finds nothing at all and
+  shrugs.
+
+**Librarian 2 — the one who did her homework.** Years ago, she read every
+book **once**, and wrote a giant notebook: for every word in every book,
+she noted *which books contain it*. Now when you ask about "volcano," she
+doesn't touch a single book. She opens her notebook to the "V" section,
+finds the entry **"volcano → books 12, 507, 88,213…"**, and hands you the
+list in **one second**.
+
+Even better, she was smart while making the notebook:
+
+- She wrote "volcano" and "volcanoes" under the **same** entry, so plurals
+  don't confuse her.
+- She knows common misspellings, so "volcanno" still gets you close to the
+  right entry.
+- She even remembers which books mention volcanoes *a lot* versus just
+  once, so she hands you the most relevant books **first**.
+
+**A database `LIKE` query is Librarian 1. A search engine is Librarian 2.**
+The magic isn't speed at answer time — it's the homework done *before*
+anyone asked.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+**Full-text search** means searching for words *inside* text — product
+descriptions, restaurant names, people's job titles — instead of matching a
+whole exact value like an email address or an ID.
+
+Here's how the library story maps to software:
+
+| Library piece | Software piece | What it does |
+|---|---|---|
+| The million books | **Documents** | The things you search over — products, restaurants, profiles |
+| Librarian 1 flipping pages | **Database `LIKE` query** | `SELECT * FROM products WHERE name LIKE '%volcano%'` — scans every row, checking every character |
+| Librarian 2's notebook | **Inverted index** | A pre-built map from each word to the documents containing it (Lesson 2 covers this fully) |
+| Filing "volcano" and "volcanoes" together | **Stemming / analysis** | Reducing words to a root form so different forms of a word match each other |
+| Handing the best books first | **Ranking / relevance scoring** | Sorting results by how well they match, not just whether they match (Lesson 3) |
+| Librarian 2 herself | **Search engine** | Software like Elasticsearch or OpenSearch that builds and queries the index for you |
+
+Why is `LIKE '%volcano%'` so bad? Two reasons, and both matter:
+
+1. **It can't use an index.** A normal database index (like a B-tree — a
+   sorted tree structure databases use to jump straight to a value) works
+   like a phone book: great for finding names that *start with* something.
+   But `%volcano%` means "volcano appearing *anywhere* in the text" — and
+   you can't use a sorted phone book to find every name that *contains*
+   "olc" somewhere in the middle. So the database gives up on the index and
+   reads **every row**. This is called a **full table scan**.
+2. **It only knows characters, not language.** `LIKE` matches raw
+   characters. It doesn't know "running" and "run" are the same idea, that
+   "restraunt" means "restaurant," or that a product mentioning your word
+   five times is probably more relevant than one mentioning it once. It
+   returns an unranked pile of exact character matches — or nothing.
+
+A **search engine** fixes both: it builds the notebook (inverted index)
+ahead of time, and it understands text as *words in a language*, not just
+characters.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Every app eventually grows a search box. And almost every team's first
+version is a `LIKE` query, because it works fine in the demo with 200 rows.
+
+Full-text search engines exist because that first version quietly fails in
+four ways as the app grows:
+
+- **Speed.** A scan of 200 rows takes microseconds. A scan of 50 million
+  product rows takes many seconds — per search, per user — and melts your
+  database.
+- **Forgiveness.** Real users make typos, use plurals, and put words in a
+  different order ("shoes running men" vs "men's running shoes"). `LIKE`
+  forgives nothing.
+- **Ranking.** With 40,000 matches for "phone case," *which 20 do you show
+  first?* `LIKE` has no concept of "better match." A search engine scores
+  every result.
+- **Protecting the database.** Search traffic is heavy and spiky. Running
+  it on the same database that handles orders and payments means one
+  popular search trend can slow down checkout. Moving search to a separate,
+  purpose-built system isolates that risk.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+Same question — "find products matching 'running shoes'" — answered two
+ways:
+
+<CompareDiagrams>
+<CompareCol label="Database LIKE — Librarian 1, flips every page">
+
+```mermaid
+flowchart TB
+    U[User types\nrunning shoes] --> API[Backend]
+    API --> DB[(Products table\n50 million rows)]
+    DB --> R1[Row 1: check text]
+    DB --> R2[Row 2: check text]
+    DB --> R3[... 50 million checks ...]
+    R3 --> OUT[Unranked matches\nafter many seconds]
+```
+
+</CompareCol>
+<CompareCol label="Search engine — Librarian 2, opens the notebook">
+
+```mermaid
+flowchart TB
+    U[User types\nrunning shoes] --> API[Backend]
+    API --> SE[Search engine]
+    SE --> IDX[Inverted index:\nrun - docs 4, 87, 1050\nshoe - docs 4, 87, 993]
+    IDX --> RANK[Score and rank\nthe matching docs]
+    RANK --> OUT[Best 20 results\nin ~50 ms]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Notice the search engine never scans all 50 million products. It looks up
+two words in its notebook, intersects the two short lists, ranks them, and
+returns. The work was done **at indexing time**, not at query time.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's what happens end to end when an app uses a real search engine:
+
+1. **A product is created or updated** in the main database (the "source of
+   truth" — the one authoritative copy of the data).
+2. **The app also sends that product to the search engine** — either
+   immediately after the write, or through an event/queue so the main
+   request isn't slowed down. This copying step is called **indexing**.
+3. **The search engine analyzes the text**: it splits it into words
+   (tokenization), lowercases them, and reduces them to root forms
+   ("Running" → "run"). Then it files each word into its inverted index.
+4. **A user types "runing shoes"** (typo included) and hits search.
+5. **The search engine analyzes the query the same way**, applies typo
+   tolerance (called **fuzzy matching** — allowing a letter or two of
+   difference), looks up each word in the index, and finds documents that
+   match.
+6. **It scores each match** — more matching words, rarer words, and matches
+   in important fields (like the title) score higher — and returns the top
+   results, usually in tens of milliseconds.
+7. **The app shows the results**, often fetching full details (price,
+   stock) from the main database using the IDs the search engine returned.
+
+The key mental model: **the database stays the source of truth; the search
+engine holds a searchable copy.** If the search engine's copy is lost, you
+rebuild it from the database.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Amazon product search** is the classic example of why `LIKE` could never
+work. Amazon has publicly described operating catalogs with hundreds of
+millions of products, and its search box handles typos, plurals, synonyms
+("sneakers" finding "running shoes"), and returns ranked results in a
+fraction of a second — worldwide, at enormous request volume.
+
+Amazon has also, through AWS, built **OpenSearch** (an open-source search
+engine, covered in Lesson 3) into a product that other companies use — a
+strong public signal of how central purpose-built search infrastructure is
+to modern commerce. A `LIKE '%query%'` scan over a catalog that size, at
+that traffic, is not slow — it is simply impossible.
+
+*This is a simplified, educational summary based on Amazon's public
+documentation and product pages — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Shipping `LIKE '%...%'` to production and forgetting about it.** It
+  works in the demo, then becomes the slowest query in the system six
+  months later. Know from day one that it's a placeholder.
+- **Adding a search engine for 500 rows.** The opposite mistake. If your
+  data fits in one hand, `LIKE` (or your database's built-in full-text
+  feature, like PostgreSQL's `tsvector`) is genuinely fine. Don't run an
+  Elasticsearch cluster for a table you can scan in a millisecond.
+- **Treating the search engine as the source of truth.** Search engines
+  are optimized for reading and can lose recent data in failures. Orders,
+  payments, and user records belong in the database; the search engine
+  holds a rebuildable copy.
+- **Forgetting to update the index.** If products change in the database
+  but nobody re-indexes them, users search and find stale prices or deleted
+  items. Every write path needs a matching index-update path.
+- **Ignoring the analysis step.** Indexing raw text without lowercasing,
+  stemming, or typo handling gives you a fast engine that still can't find
+  "Shoes" when someone types "shoe."
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** A `LIKE` query on a 10,000-row table returns in
+milliseconds. No search engine needed. Simplicity wins.
+
+**10,000 users:** The table has 2 million rows now. Each `LIKE` search
+scans them all, and there are thousands of searches per hour. Search pages
+take 3–4 seconds, and the scans compete with checkout queries for database
+resources. This is the moment teams move search to a real engine — often
+starting with the database's built-in full-text search, then graduating to
+Elasticsearch/OpenSearch.
+
+**1,000,000 users:** Tens of millions of documents, thousands of searches
+per *second*. Now even the search engine needs help: the index is split
+across multiple machines (each piece is called a **shard**), each shard has
+copies (**replicas**) so searches keep working when a machine dies, and the
+indexing pipeline becomes a stream of updates flowing from the database.
+The `LIKE` query didn't just get slow at this scale — it stopped being a
+sane option two stages ago.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Simplicity vs capability.** `LIKE` is one line of SQL with zero new
+  infrastructure. A search engine is a whole new system to run, monitor,
+  and pay for. Below a few hundred thousand rows, the simple option is
+  often correct.
+- **Freshness vs speed.** Because the search engine holds a *copy*, there's
+  a small delay (usually a second or so) between writing to the database
+  and the change appearing in search. This is **eventual consistency** —
+  the copy catches up, but not instantly. For product search that's fine;
+  for checking a bank balance it would not be.
+- **Two systems, twice the care.** Data now lives in two places, which
+  means a new failure mode: they can disagree. You need re-indexing jobs
+  and monitoring to keep them aligned.
+- **Relevance is never "done."** A `LIKE` query has no tuning. A search
+  engine has endless tuning — analyzers, synonyms, boosts — which is
+  powerful but is real ongoing work.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Why not just use a SQL `LIKE` query for
+search?"* — here's a clean, spoken answer:
+
+> "A `LIKE '%term%'` query can't use a normal B-tree index because the
+> wildcard is at the front, so the database does a full table scan on every
+> search — that's fine at ten thousand rows and catastrophic at ten
+> million. It also matches raw characters, so it has no typo tolerance, no
+> stemming, and no relevance ranking — users get an unsorted pile of exact
+> matches or nothing. A search engine like Elasticsearch solves both
+> problems with an inverted index: at write time it analyzes text into
+> normalized terms and maps each term to the documents containing it, so a
+> query becomes a few index lookups plus a relevance scoring pass, running
+> in tens of milliseconds regardless of table size. The tradeoff is
+> operating a second system and accepting eventual consistency between the
+> database — which stays the source of truth — and the search index, which
+> is a rebuildable copy."
+
+Interviewers are listening for: do you know **why** `LIKE` is slow (no
+index use → full scan), and do you understand the **copy-of-the-data**
+model with its consistency tradeoff?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Open any three apps you use (say Amazon, Zomato, and LinkedIn) and run the
+same experiment in each search box:
+
+1. Search for something **with a typo** ("shose", "restraunt", "enginer").
+   Did it still find the right thing?
+2. Search with words **in a weird order** ("delivery fast pizza"). Did it
+   work?
+3. Search for something with **thousands of possible matches** ("phone").
+   How did it decide what to show first?
+
+For each app, write one sentence: could a `LIKE` query have produced this
+behavior? (Spoiler: almost never — and now you know exactly why.)
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"`LIKE` flips every page. A search engine did its homework."**
+
+The database `LIKE` query is the librarian reading a million books for
+every question. The search engine is the librarian who read them once,
+wrote the notebook, and now answers everything in a second. All of search
+is just: **do the work before the question arrives.**
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the two-librarians story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the LIKE vs search engine diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="The inverted index — the notebook itself, and how it's built."
+    href="/docs/module-8/lesson-2-inverted-index"
+  />
+</Cards>

@@ -1,0 +1,363 @@
+---
+title: "Autocomplete & Filters"
+description: Suggesting the query before the user finishes typing, and narrowing results without re-searching.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Autocomplete** predicts what the user is typing and suggests it after
+every keystroke, and **filters** let users narrow matched results by exact
+facts like brand, price, or rating — two features that turn a search box
+into a conversation.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Think of the **shopkeeper at the corner store** you've visited a hundred
+times.
+
+**Autocomplete is the shopkeeper finishing your sentence.** You say
+*"Bhaiya, ek Maggi—"* and before you finish, he's already asking: *"Maggi
+noodles? Masala? The 4-pack?"* How does he do it?
+
+- He's heard thousands of customers, so he knows what people who start
+  with "Maggi" **usually** want.
+- He starts guessing from the **first word** — he doesn't wait for your
+  full sentence.
+- He offers his **top 3 guesses**, not fifty. You just nod at the right
+  one.
+- And he's *fast*. If he took ten seconds to guess, you'd have finished
+  the sentence yourself and the whole trick would be pointless.
+
+**Filters are what happens after you reach the biscuit shelf.** You asked
+for "biscuits" and he waves at a shelf with 60 kinds. You don't want him
+to guess anymore — now **you** narrow it down: *"chocolate ones… under 50
+rupees… the small pack."* Each condition removes some biscuits from
+consideration. Three conditions later, 60 biscuits became 4, and you pick.
+
+Notice how different the two moments are:
+
+- Autocomplete happens **while you're still asking** — it's fuzzy,
+  fast guessing based on what's popular.
+- Filters happen **after results exist** — they're exact yes/no
+  conditions. A biscuit either costs under ₹50 or it doesn't. No guessing,
+  no ranking needed.
+
+Every good search experience is this shopkeeper: **finish my sentence,
+then let me narrow the shelf.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Corner store piece | Software piece | What it does |
+|---|---|---|
+| Shopkeeper finishing your sentence | **Autocomplete / typeahead** | Suggests full queries or items after each keystroke |
+| "Customers who say Maggi usually want…" | **Suggestion index** | A structure optimized for prefix lookups, ranked by popularity |
+| Top 3 guesses, not fifty | **Suggestion ranking** | Ordering suggestions by search frequency, trends, or personalization |
+| "Chocolate, under ₹50, small pack" | **Filters / facets** | Exact conditions on structured fields: brand, price range, rating, in-stock |
+| "12 chocolate ones, 8 salty ones" written on the shelf | **Facet counts** | Showing how many results each filter option would leave — computed by aggregations |
+
+**How autocomplete really works.** The core need is **prefix search**:
+given `"mag"`, instantly find popular completions like `"maggi noodles"`.
+Two standard ways to build it:
+
+- **A trie** (pronounced "try") — a letter-by-letter tree: from the root,
+  follow `m` → `a` → `g`, and everything hanging below that node is a
+  valid completion. Store popularity scores at the nodes and you can
+  return the top 5 completions for any prefix in a few steps.
+- **Edge n-grams in a search engine** — at index time, store every prefix
+  of a term as its own term (`m`, `ma`, `mag`, `magg`, `maggi`). Then
+  "suggest for `mag`" becomes a normal exact lookup in the inverted index
+  from Lesson 2. This is how Elasticsearch/OpenSearch typically do it —
+  more index space, but it reuses all the engine's machinery.
+
+What autocomplete suggests also matters: **popular past queries** (what
+people who typed this usually searched), **actual items** (products,
+people, restaurants — often with a thumbnail), or both mixed. Popularity
+does the heavy lifting of ranking suggestions.
+
+**How filters really work.** Filters apply to **structured fields** —
+exact values like `brand: "Nike"`, numbers like `price`, categories like
+`cuisine`. Two important differences from text matching:
+
+1. **Filters don't affect the relevance score.** A document either passes
+   or it doesn't — binary. Engines exploit this: filter results can be
+   cached and reused across queries, making filters very cheap.
+2. **Facet counts come from aggregations.** The "Brand: Nike (1,204),
+   Adidas (876)" numbers beside each filter are computed by the engine
+   counting matching documents per value — called **faceting**. It's what
+   turns filters from a form you fill blindly into a map of the results.
+
+Together: full-text matching finds candidates, ranking orders them,
+filters carve them down, and facet counts show the user where to carve
+next.
+
+## 4. Why this exists
+
+<a id="why" />
+
+**Autocomplete exists** because typing is slow and error-prone,
+especially on phones:
+
+- It **prevents typos** before they happen — pick a suggestion and there's
+  nothing to misspell. Cheaper than fixing typos later with fuzzy
+  matching.
+- It **steers users toward queries that work** — suggestions come from
+  searches that returned good results, so users avoid dead ends.
+- It **shortens time-to-result** dramatically; on mobile, tapping a
+  suggestion after 3 keystrokes beats typing 20 characters every time.
+
+**Filters exist** because ranking alone can't read minds. "Running shoes"
+returns 40,000 ranked results, but only the buyer knows their budget is
+under ₹3,000 and their size is 9. Those are private, exact constraints —
+no ranking formula can guess them. Filters hand that control to the user,
+and facet counts guide them ("size 9: 312 results") so they never filter
+their way into an empty page.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+Two different journeys, one search box:
+
+<CompareDiagrams>
+<CompareCol label="Autocomplete — during typing, one call per keystroke">
+
+```mermaid
+flowchart TB
+    U[User types: bir] --> D[Wait ~150 ms\nfor typing pause]
+    D --> S[Suggestion service]
+    S --> P[Prefix index:\nbir - biryani, birthday cake]
+    P --> R[Top 5 by popularity]
+    R --> UI[Dropdown under\nthe search box]
+    UI --> U2[User taps biryani\nfull search runs]
+```
+
+</CompareCol>
+<CompareCol label="Filters — after results, exact narrowing">
+
+```mermaid
+flowchart TB
+    Q[Search: biryani\n2,400 results] --> F1[Filter: veg only]
+    F1 --> C1[900 results]
+    C1 --> F2[Filter: rating 4 plus]
+    F2 --> C2[210 results]
+    C2 --> F3[Filter: under 300 rupees]
+    F3 --> C3[38 results, still ranked\nby relevance]
+    AGG[Aggregations compute\ncounts per option] -.shown beside\neach filter.-> F1
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Autocomplete fires **before** the search, many times, and must be
+extremely fast. Filters fire **after** the search, carving the ranked
+result set down without ever changing the ranking logic.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A user looking for dinner on a food app:
+
+1. **User types `b`… `i`… `r`.** The app doesn't call the server on every
+   single letter — it waits for a tiny typing pause (~150 ms, a trick
+   called **debouncing**) to avoid wasting requests the user has already
+   typed past.
+2. **The suggestion service gets the prefix `bir`**, looks it up in its
+   prefix index, and returns the top suggestions by popularity: "biryani",
+   "birthday cake", "biryani near me". Target speed: under ~100 ms, or
+   the dropdown feels laggy.
+3. **A late response is thrown away.** If the reply for `bir` arrives
+   after the user has typed `biry`, the app must discard it — otherwise
+   suggestions flicker backwards. (A classic real-world bug.)
+4. **User taps "biryani."** Now a full search runs — analysis, inverted
+   index, BM25 ranking, all of Lessons 1–3 — returning 2,400 ranked
+   results, **plus aggregations**: cuisine counts, rating bands, price
+   bands for the filter sidebar.
+5. **User taps filters: "Veg" and "Rating 4+".** The same query re-runs
+   with filter conditions attached. Filters are exact and cacheable, so
+   this is cheaper than the original search. 210 results remain — still
+   ordered by the same relevance score.
+6. **Facet counts update** to reflect the narrowed set, showing what each
+   remaining option would leave.
+7. **The user's chosen query and clicks are logged** (anonymously, in
+   aggregate) — feeding tomorrow's suggestion popularity. Autocomplete is
+   a loop: today's searches train tomorrow's suggestions.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Amazon** shows both features working at full scale. Type "lap" into
+Amazon's search box and suggestions appear almost instantly — "laptop",
+"laptop stand", "laptop bag" — drawn from what shoppers actually search,
+sometimes with category hints attached ("laptop *in Computers*"). Given
+Amazon's public scale — hundreds of millions of customers — the
+autocomplete system serves enormous keystroke traffic, far more requests
+than actual searches, which is exactly why suggestion serving is built to
+be tiny and fast.
+
+Then run the search and look left: the **filter sidebar** — brand, price
+ranges, average rating, Prime eligibility, and counts beside options —
+is faceted search in its most famous form. Notice the design choice
+visible on the page: suggestions guess broadly while you type, and
+filters give you exact control after. LinkedIn's people search shows the
+same pair: a typeahead that suggests names and titles as you type, then
+filters for location, company, and industry.
+
+*This is a simplified, educational summary based on publicly visible
+product behavior and public statements about scale — not internal
+confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Running a full search on every keystroke.** Autocomplete needs a
+  purpose-built prefix index, not your whole BM25 pipeline fired ten times
+  per query. This is the top cause of "our search cluster is melting."
+- **No debouncing, no discarding stale responses.** Requests for every
+  letter, arriving out of order, make suggestions flicker and lag. Always
+  debounce; always drop responses for prefixes the user has typed past.
+- **Suggesting things that return zero results.** Nothing feels more
+  broken than tapping a suggestion and landing on an empty page. Only
+  suggest queries known to produce results.
+- **Filters that dead-end users.** Letting users pick combinations that
+  yield zero results, with no counts to warn them. Show facet counts, and
+  gray out (or hide) options that would empty the page.
+- **Implementing filters as text search.** Searching `"Nike"` as text
+  instead of filtering `brand = Nike` brings ranking noise into what
+  should be exact — suddenly "Nikee Sports" sneaks in. Structured fields
+  get filters, not full-text matching.
+- **Forgetting to sanitize the suggestion source.** Suggestions learned
+  from real user queries can surface offensive or embarrassing text.
+  Popularity data needs filtering before it reaches the dropdown.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Autocomplete can be a simple prefix query on your main
+index; filters are basic conditions. One machine, no drama.
+
+**10,000 users:** The keystroke math starts to bite: every search
+generates ~5–10 suggestion requests, so autocomplete traffic is several
+times your search traffic. You give suggestions their own lightweight
+index (or a small trie service held in memory) and cache hot prefixes
+("bir", "piz") — a handful of popular prefixes cover a huge share of all
+requests. Facet aggregations over millions of documents start costing
+real CPU; you cache common filter combinations.
+
+**1,000,000 users:** Autocomplete is now one of the highest-traffic,
+lowest-latency services in the company — thousands of prefix lookups per
+second with a ~50 ms budget. It typically becomes a separate service:
+tries or a dedicated suggestion index in memory, replicated across
+regions so the round trip stays short, rebuilt regularly from query logs,
+with trending queries folded in. Personalization ("your past searches")
+adds a per-user layer on top. Filters at this scale mean aggregations
+across dozens of shards on every search — engines handle it, but facet
+computation can cost more than the matching itself, so teams cache
+aggressively and compute counts only for visible filter groups.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Suggestion freshness vs serving speed.** A suggestion index rebuilt
+  nightly is fast and simple but misses today's trending query. Real-time
+  trending needs streaming updates — more machinery. Most products blend
+  a periodic rebuild with a small live "trending" layer.
+- **Guessing early vs guessing well.** Suggesting after 1 character is
+  responsive but wild; waiting for 3 characters is accurate but feels
+  slower. Most products start at 2–3 characters.
+- **Personalized vs shared suggestions.** Personal suggestions are more
+  relevant but can't be cached across users and raise privacy questions.
+  Popular-query suggestions are cacheable and anonymous but generic.
+- **Facet richness vs query cost.** Counts for every filter option on
+  every search make the UI wonderful and multiply CPU per query. Cheaper:
+  compute counts only for open filter sections, or cache common ones.
+- **More filters vs decision fatigue.** Forty filter groups technically
+  help power users and visually overwhelm everyone else. Curating *which*
+  facets to show is a product decision, not just an engineering one.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How would you design autocomplete and filters
+for a search system?"* — here's a clean, spoken answer:
+
+> "I'd treat them as two separate concerns. Autocomplete is a prefix-
+> lookup problem with a tight latency budget — around 50 to 100
+> milliseconds — and it fires on every keystroke, so traffic is several
+> times search traffic. I'd serve it from a dedicated structure: either a
+> trie with popularity scores at the nodes, or edge n-grams in the search
+> engine, ranked by query popularity from logs and rebuilt regularly,
+> with hot prefixes cached and CDN- or region-replicated. On the client
+> I'd debounce keystrokes and discard out-of-order responses, and I'd
+> only suggest queries known to return results. Filters, by contrast, are
+> exact predicates on structured fields — brand, price range, rating —
+> applied in the engine's filter context, so they don't affect relevance
+> scoring and their results are cacheable. Facet counts come from
+> aggregations over the matched set, which I'd cache for common
+> combinations since faceting can cost more than matching at scale. So:
+> autocomplete guesses fast before the search; filters narrow exactly
+> after it — and neither should run through the full ranking pipeline."
+
+Interviewers are listening for: the **keystroke traffic multiplier**, a
+**dedicated prefix structure** rather than full search per keystroke, and
+the insight that **filters are unscored, cacheable, exact conditions**.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Open Zomato, Amazon, or LinkedIn and study the search box like an
+engineer:
+
+1. Type one letter at a time — after **how many characters** do
+   suggestions first appear? Can you notice the debounce pause?
+2. Type a prefix, then quickly add more letters — do suggestions ever
+   flicker "backwards" to an older prefix? (If not, they're discarding
+   stale responses correctly.)
+3. Run a search and open the filters. Which have **counts** next to
+   options? Try to construct a filter combination that returns **zero
+   results** — does the app warn you before, or dead-end you after?
+4. Write down: one thing their autocomplete does well, one filter you
+   think is missing, and your guess at why each choice was made.
+
+You'll never look at a search box the same way again — which is the
+point.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Finish my sentence, then let me narrow the shelf."**
+
+Autocomplete is the shopkeeper guessing "Maggi noodles?" from your first
+word — fast, fuzzy, popularity-driven, before the search. Filters are you
+pointing at the shelf saying "chocolate, under ₹50" — exact, unscored,
+after the search. One search box, two very different machines, and now
+you know both.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the corner-store shopkeeper story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the autocomplete vs filters diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 9 — the next stop on the roadmap."
+    href="/docs/module-9"
+  />
+</Cards>

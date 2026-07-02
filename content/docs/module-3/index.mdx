@@ -1,0 +1,96 @@
+---
+title: "Module 3: Databases"
+description: SQL vs NoSQL, indexes, joins, transactions, ACID, replication, sharding, and when to use which database.
+---
+
+Every app is, at its heart, data plus rules about that data. This module
+is the storage layer of the course: how databases organize data, find it
+fast, keep it correct, survive machine failures, outgrow single servers —
+and how to pick the right database for each job.
+
+Each lesson follows the same path: a daily-life story, the real software
+meaning, a diagram, a real company example, the scaling walkthrough from
+100 to 1,000,000 users, and a clean interview answer.
+
+## The lessons
+
+<Cards>
+  <Card
+    title="Lesson 1: SQL vs NoSQL"
+    description="A ruled attendance register vs a box of folders — tables, rows, documents, and how to choose."
+    href="/docs/module-3/lesson-1-sql-vs-nosql"
+  />
+  <Card
+    title="Lesson 2: Primary Keys, Indexes, and Joins"
+    description="Roll numbers, the index page at the back of a textbook, and matching two registers."
+    href="/docs/module-3/lesson-2-keys-indexes-joins"
+  />
+  <Card
+    title="Lesson 3: Transactions and ACID"
+    description="The chocolate-for-pencil swap — making several steps succeed or fail as one."
+    href="/docs/module-3/lesson-3-transactions-and-acid"
+  />
+  <Card
+    title="Lesson 4: Replication and Read/Write Patterns"
+    description="Photocopies of the class register — data safety, failover, and scaling the reads."
+    href="/docs/module-3/lesson-4-replication-read-write-patterns"
+  />
+  <Card
+    title="Lesson 5: Sharding and Partitioning"
+    description="Splitting one giant register into sections A to D — outgrowing a single machine."
+    href="/docs/module-3/lesson-5-sharding-and-partitioning"
+  />
+  <Card
+    title="Lesson 6: Choosing the Right Database"
+    description="Fridge, spice rack, storeroom — PostgreSQL, MySQL, MongoDB, Redis, Cassandra, DynamoDB, Elasticsearch."
+    href="/docs/module-3/lesson-6-choosing-the-right-database"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="A money transfer subtracts 500 from one account and adds 500 to another. The server crashes between the two steps. What should have protected you?"
+  options={[
+    "A transaction — both steps wrapped so they succeed together or fail together, like the chocolate-for-pencil swap",
+    "An index on the accounts table so both updates run faster",
+    "A read replica that keeps a second copy of the balances",
+    "Sharding the accounts across two machines so each update is isolated"
+  ]}
+  answer={0}
+  explanation="This is exactly what atomicity in ACID exists for: several steps treated as one unit, so a crash in the middle rolls everything back. Indexes, replicas, and shards solve speed and scale, not correctness."
+/>
+
+<Quiz
+  question="A chat app shards its messages by message_id. What breaks?"
+  options={[
+    "Nothing — message_id is unique, so it spreads the load perfectly",
+    "Opening one conversation now requires asking every shard, because one chat's messages are scattered across all machines",
+    "The messages become too large to store on any single shard",
+    "Duplicate messages appear, because two shards can generate the same id"
+  ]}
+  answer={1}
+  explanation="You shard by the thing you look up by. Users open conversations, so messages of one chat should live together — sharding by message_id turns every chat open into a slow scatter-gather across all shards."
+/>
+
+<Quiz
+  question="Interview judgment call: a startup building users, orders, and payments asks whether to start with SQL or NoSQL. What is the strongest answer?"
+  options={[
+    "NoSQL, because it scales better and modern companies have moved away from SQL",
+    "NoSQL, because a flexible schema means the team never has to plan its data",
+    "SQL, because predictable, related data with money in it wants tables, joins, and transactions — the boring, correct default",
+    "Both from day one, keeping every record in two databases for safety"
+  ]}
+  answer={2}
+  explanation="Users, orders, and payments are predictable, heavily related data where correctness matters — the exact shape SQL was built for. NoSQL earns its place for specific problems and massive scale, not as a fashion choice."
+/>
+
+## Where this module fits
+
+<Cards>
+  <Card title="← Back to Module 2" description="APIs and Backend Basics." href="/docs/module-2" />
+  <Card title="Module 4 →" description="Caching — taking load off the database." href="/docs/module-4" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

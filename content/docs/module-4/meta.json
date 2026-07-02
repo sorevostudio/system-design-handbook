@@ -1,0 +1,10 @@
+{
+  "title": "4. Caching",
+  "pages": [
+    "lesson-1-what-is-a-cache",
+    "lesson-2-browser-and-cdn-cache",
+    "lesson-3-redis-and-database-query-cache",
+    "lesson-4-cache-invalidation-and-ttl",
+    "lesson-5-caching-patterns"
+  ]
+}

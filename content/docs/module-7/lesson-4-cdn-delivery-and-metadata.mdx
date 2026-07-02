@@ -1,0 +1,371 @@
+---
+title: "CDN Delivery and Metadata"
+description: Neighborhood library branches, the catalog that finds every book, and how Netflix streams from around the corner instead of across the ocean.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A **CDN** keeps copies of your files in hundreds of locations near users so
+downloads are fast and your storage isn't crushed — and a **metadata
+database** is the catalog that remembers what every file is, who owns it,
+and where it lives.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine a country with exactly **one giant central library**, in one city.
+Every book in the nation lives there. If you live in that city — great. If
+you live 2,000 km away, every time you want a book you mail a request,
+wait days for delivery, and during exam season the central library's
+mailroom collapses under a million requests.
+
+So the country builds **neighborhood branch libraries** — small buildings
+in every town. Branches don't hold every book; they hold **copies of the
+books people around here actually read**: this month's bestsellers, local
+school textbooks. When you ask your branch for a popular book, it's on the
+shelf — you get it in minutes. If you ask for something rare, the branch
+orders it from the central library once, hands it to you a bit slower, and
+**keeps a copy on its shelf** for the next neighbor who asks.
+
+Two more details make the system work:
+
+- **The catalog.** Every library has a card catalog — a drawer of small
+  cards. The card is not the book. It tells you *about* the book: title,
+  author, which shelf, is it borrowed, who borrowed it. Without the
+  catalog, a million books is just a warehouse of paper nobody can find
+  anything in.
+- **Old copies get cleared out.** Branch shelves are small. Books nobody
+  has touched in months get removed to make room for new bestsellers. And
+  when the central library issues a corrected new edition, branches must
+  toss the old copies — otherwise readers keep getting the wrong version.
+
+**The CDN is the branch library network. The object store is the central
+library. Metadata is the card catalog. And "clearing old copies" is the
+cache problem you'll fight your whole career.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Library piece | Software piece | What it means |
+|---|---|---|
+| Central library | **Origin** | The source of truth for files — usually your object store (Lesson 1). "Origin" just means "where copies originally come from." |
+| Branch library | **Edge server / PoP** | A CDN server physically near users. "Edge" = the outer edge of the network, close to people. "PoP" = Point of Presence, a cluster of edge servers in one city. |
+| The whole branch network | **CDN** | Content Delivery Network — hundreds of edge locations worldwide run by companies like Cloudflare, Akamai, or CloudFront, all serving copies of your files. |
+| Book on the branch shelf | **Cache hit** | The edge already has the file — served instantly, origin never bothered. |
+| Ordering from central | **Cache miss** | The edge doesn't have it, fetches from origin once, serves it, and keeps a copy. |
+| Clearing untouched books | **TTL / eviction** | Each cached copy has a "time to live" — an expiry — and unpopular files get evicted to free space. |
+| Tossing outdated editions | **Cache invalidation** | Actively telling the CDN "this file changed, drop your copies." Famously one of the two hard problems in computer science. |
+| The card catalog | **Metadata database** | A regular database (SQL or NoSQL) holding a row per file: owner, upload time, object keys for every size/quality, dimensions or duration, status, view counts, privacy setting. The row is small; the file is huge; **they live in different systems.** |
+
+Two patterns worth naming:
+
+- **Immutable URLs beat invalidation.** Remember from Lesson 1 that
+  objects never change in place. If every new version of a file gets a
+  *new key* (`avatar-v2-8fk2.jpg`), you never need to invalidate anything
+  — old URLs keep serving old bytes, new pages reference new URLs, and
+  caches can hold copies forever. Most media systems avoid cache
+  invalidation almost entirely this way.
+- **Signed URLs at the edge.** For private files, the CDN can check a
+  cryptographic signature and expiry on each URL (like Lesson 2's
+  presigned upload slips, but for downloads) — so even cached private
+  content is only served to people your backend authorized.
+
+And to be crystal clear about the split: when your app shows a video page,
+the **metadata DB** answers "what is this video, who made it, which
+qualities exist, may this user watch it?" — and the **CDN** answers "here
+are the actual bytes, from a server 20 km away."
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why not just serve every file straight from the object store?
+
+- **Physics.** Data can't travel faster than light through cables. A user
+  in Delhi fetching from a store in Virginia pays ~200+ milliseconds of
+  round-trip *per request* — and video players make many requests. Far
+  away = slow, always, no matter how good your code is.
+- **Origin overload and cost.** A viral video watched 10 million times,
+  served straight from origin, means 10 million reads and an enormous
+  bandwidth bill. Through a CDN, the origin might serve each segment a
+  few hundred times (once-ish per edge location) — the other 9,999,700
+  reads come from edge shelves. CDNs turn viral moments from outages into
+  non-events.
+- **Media is the perfect cache customer.** Files are immutable, read
+  millions of times, written once. Caching things that never change is
+  the easy, glorious case of caching (compare Module 4's harder cases).
+
+And why does metadata get its own emphasis? Because **the object store
+can't answer questions.** It can only fetch by exact key. "Show this
+user's photos, newest first," "list videos over 10 minutes," "is this
+private?" — every one of those is a *database* query. A media system
+without a metadata DB is the warehouse without the catalog: the bytes
+exist, but nothing can be found, listed, secured, or counted. Losing files
+is a disaster, but losing *metadata* is arguably worse — the files are
+still there and nobody knows what any of them are.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+<CompareDiagrams>
+<CompareCol label="No CDN — everyone hits the origin across the world">
+
+```mermaid
+flowchart TB
+    U1[User in Delhi] -->|200 ms away| OS[Origin\nobject store in US]
+    U2[User in Tokyo] -->|150 ms away| OS
+    U3[User in Paris] -->|100 ms away| OS
+    OS -.->|10M reads\nhuge bill, slow starts| OS
+```
+
+</CompareCol>
+<CompareCol label="With CDN — served from around the corner">
+
+```mermaid
+flowchart TB
+    U1[User in Delhi] -->|5 ms| E1[Edge Delhi]
+    U2[User in Tokyo] -->|5 ms| E2[Edge Tokyo]
+    U3[User in Paris] -->|5 ms| E3[Edge Paris]
+    E1 -->|only on miss| OS[Origin\nobject store]
+    E2 -->|only on miss| OS
+    E3 -->|only on miss| OS
+    API[Backend API] --> DB[(Metadata DB\nthe catalog)]
+    API -->|hands player\nCDN URLs| U1
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Note the bottom-left of the second diagram: the metadata database never
+touches file bytes. It hands out *URLs*; the CDN hands out *bytes*.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A viewer in Delhi presses play on a video (continuing Lesson 3's story):
+
+1. **The app asks the backend** for the video page. The backend queries
+   the **metadata DB**: title, creator, duration, available qualities,
+   privacy check — is this viewer allowed? All catalog questions.
+2. **The backend returns a manifest URL pointing at the CDN**, signed if
+   the video is private (a URL with an expiry and signature the edge can
+   verify).
+3. **The player asks the nearest edge** — Delhi — for the manifest, then
+   for segment 1 at a starter quality.
+4. **Cache hit:** it's a popular video, the Delhi edge has the segments
+   on its shelf. Bytes arrive in ~5 ms per hop. Playback starts almost
+   instantly.
+5. **Cache miss:** it's an obscure video. The Delhi edge fetches those
+   segments from the origin once (slower this one time), serves them, and
+   caches them — the *next* Delhi viewer gets hits.
+6. **As the video plays,** every segment request goes edge-first. The
+   origin's total load stays tiny even if a million people watch.
+7. **View counting and analytics** flow as small events back to the
+   backend, updating the metadata DB — the catalog also records how
+   popular each book is.
+
+**Failure cases:**
+
+- *The Delhi edge goes down:* the CDN's routing (DNS/anycast) sends
+  players to the next-nearest edge, say Mumbai. Slightly slower,
+  invisible to users.
+- *The origin goes down:* popular content keeps playing from edge caches
+  — a CDN is accidental disaster insurance. Rare, uncached content fails
+  until origin recovers.
+- *The metadata DB goes down:* **nothing can be found** — no feeds, no
+  video pages, even though every byte is safe. This is why the catalog
+  gets replication and backups as serious as any payments database.
+- *A signed URL expires mid-binge:* the player quietly asks the backend
+  for a fresh one. Users never see it.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Netflix** is public and proud about its delivery design. It built its
+own CDN, **Open Connect**, and ships physical caching appliances — servers
+packed with storage — **into internet providers' own buildings**, so a
+huge share of Netflix traffic never crosses the wider internet at all: it
+flows from a box inside your ISP straight to your TV. Because tonight's
+popular catalog is fairly predictable, Netflix pre-loads those appliances
+during quiet overnight hours ("proactive caching") instead of waiting for
+cache misses. Meanwhile, everything *around* the video — the browsing UI,
+search, recommendations, your watch history, "continue watching" —
+is served by Netflix's backend on AWS, from databases and services that
+never touch video bytes. Catalog and shelves, fully separated.
+
+*This is a simplified, educational summary based on Netflix's own public
+Open Connect documentation and engineering blog — not internal
+confidential detail.*
+
+Netflix is the branch-library idea taken to its extreme: the branch is
+inside your neighborhood's ISP, and the bestsellers are stocked the night
+before you ask.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Serving media from your API servers.** The final boss of this
+  module's repeated warning: bytes belong on the object-store-plus-CDN
+  path, never flowing through your backend.
+- **No CDN "because the object store has URLs."** It works, then a viral
+  post turns into an eye-watering origin bandwidth bill and slow loads
+  for every distant user.
+- **Reusing keys for changed files.** Uploading a new image over the old
+  key means CDNs keep serving stale copies for hours. Version the key,
+  get a new URL, never invalidate.
+- **Caching private content with no access check at the edge.** A private
+  photo cached on a public URL is public. Use signed URLs the edge
+  verifies.
+- **Treating metadata as an afterthought.** Storing files with no
+  status/owner/size records, then discovering you can't build a feed,
+  can't bill storage per user, can't delete a user's data for privacy
+  law compliance. Design the catalog *with* the storage.
+- **Letting metadata and storage drift apart.** Rows pointing at deleted
+  objects ("ghost files"), objects with no rows ("orphans" — silent cost).
+  Run periodic reconciliation jobs comparing the catalog to the shelves.
+- **Ignoring the long tail.** CDNs make *popular* content fast. If your
+  product is mostly rarely-watched content (say, personal home videos),
+  hit rates are low and origin latency still matters — measure, don't
+  assume.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** object store URLs served directly are honestly fine, and
+your metadata fits in one small database. But CDNs have generous free
+tiers and setup takes an afternoon — most teams just start behind one.
+
+**10,000 users:** a modest CDN setup shines: popular images and videos hit
+edge caches, load times drop worldwide, origin bills stay flat. Your
+metadata DB starts feeling real query pressure — feeds, listings,
+search — so you add the usual answers: indexes on your access patterns,
+and a cache (Module 4) for hot catalog rows.
+
+**1,000,000 users:** delivery and catalog scale at very different speeds:
+
+- **The CDN mostly scales itself** — that's what you pay for. Your work
+  shifts to tuning: hit-rate monitoring, pre-warming caches before a big
+  release (Netflix-style), choosing which content classes get long TTLs.
+- **The metadata DB becomes the real bottleneck.** A billion file rows,
+  read on every feed load. You shard it (Module 3) — commonly by user or
+  by file ID — add read replicas, and cache aggressively. Note the
+  irony: the *tiny rows* end up harder to scale than the *petabytes of
+  bytes*, because bytes are immutable and cacheable while metadata is
+  queried a hundred ways and updated constantly (view counts!).
+- **Hot-row problems appear:** one viral video's view counter is updated
+  thousands of times a second. You batch counts in memory or a queue and
+  flush periodically, trading perfect real-time accuracy for survival.
+- **Compliance arrives:** "delete my account" must remove catalog rows
+  *and* objects *and* eventually CDN copies — a coordinated,
+  multi-system deletion pipeline.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Freshness vs speed.** Long cache TTLs mean fast serving and cheap
+  origins, but stale content lingers after changes. Immutable versioned
+  URLs dodge the dilemma for media — spend the effort to get them.
+- **Edge coverage vs cost.** More edge locations = lower latency for more
+  humans = higher bills. Serve where your users actually are, not on
+  every continent by default.
+- **Pre-warming vs on-demand caching.** Pre-loading likely-popular
+  content (Netflix-style) makes first views fast but wastes shelf space
+  when predictions miss. Miss-driven caching wastes nothing but makes the
+  first viewer per region pay the slow fetch.
+- **Rich metadata vs write cost.** Every extra catalog field (view
+  counts, per-quality sizes, edit history) enables features and adds
+  write load and migration pain. Catalog what your access patterns need.
+- **One system vs two to keep honest.** Splitting bytes (object store +
+  CDN) from catalog (database) is what makes media scale — and it
+  creates a consistency job forever: two systems that must agree, checked
+  by reconciliation, updated in careful order (write object first, then
+  metadata; delete metadata first, then object).
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asks, *"How would you deliver photos and videos to
+users globally, and how do you track what you've stored?"* — here's a
+clean, spoken answer:
+
+> "I'd separate bytes from catalog. File bytes live in object storage as
+> the origin, and all delivery goes through a CDN: edge servers near
+> users cache immutable media, so popular content is a cache hit served
+> in milliseconds, and the origin only sees roughly one fetch per file
+> per region instead of one per view. Since objects are immutable, I'd
+> version keys — a changed file gets a new URL — which makes cache
+> invalidation unnecessary and lets edges cache with long TTLs. Private
+> content uses signed URLs with expiry that the edge verifies. The
+> catalog — a metadata database — holds a small row per file: owner,
+> keys for each size or quality, status, permissions. It answers every
+> 'find, list, authorize' question, since the object store can only
+> fetch by exact key. At scale the CDN largely scales itself, and the
+> metadata database becomes the harder problem — so it gets indexes,
+> caching, replicas, and eventually sharding, plus reconciliation jobs
+> to keep the catalog and storage from drifting apart."
+
+Interviewers are listening for: **CDN as cached edge delivery with
+object-store origin, immutable versioned URLs instead of invalidation,
+signed URLs for private content, and metadata as a first-class database
+problem.**
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design (on paper) delivery + metadata for a **music streaming app** with
+listeners across India, Europe, and Brazil:
+
+1. Draw the path of one song's audio bytes from object store to a
+   listener in São Paulo — first listener in Brazil vs the millionth.
+   Label the cache miss and the cache hits.
+2. Design the **metadata row** for a song: list at least eight fields,
+   and mark which ones change often (careful — those are your hot
+   writes).
+3. An artist re-uploads a corrected version of a song. Using immutable
+   versioned keys, write the exact sequence of steps so no listener ever
+   gets a half-old, half-new experience.
+4. Name one thing that breaks if the metadata DB is down but storage and
+   CDN are healthy — and one thing that keeps working.
+
+There's no single correct answer — the goal is to feel how bytes and
+catalog are different problems with different failure modes.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Branches serve the bestsellers; the catalog knows every book."**
+
+Bytes are heavy, immutable, and loved by caches — push them to branch
+libraries (CDN edges) near every reader. Metadata is tiny, queried a
+hundred ways, and changes constantly — guard the catalog (database) like
+treasure, because a library that loses its catalog still has every book
+and can find none of them.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the branch library story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the two Mermaid diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 8 — the next stop on the roadmap."
+    href="/docs/module-8"
+  />
+</Cards>

@@ -1,0 +1,373 @@
+---
+title: "Caching Patterns — Cache-Aside, Write-Through, Write-Back"
+description: Rough notebook vs fair register — the three standard habits for keeping a cache and a database in sync.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+There are three standard "habits" for how an app talks to its cache and
+database together: **cache-aside** (fetch and copy only when asked),
+**write-through** (write to both, every time), and **write-back** (write
+to the fast copy now, save to the permanent one later).
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Every class has two books: the student's **rough notebook** (fast, always
+in hand, nobody checks it) and the school's **fair register** (official,
+permanent, slow to fill in neatly). Different students develop different
+habits for using them:
+
+**Habit 1 — Priya, the "copy when needed" student (cache-aside).**
+Priya's notebook starts empty. When she needs a formula, she checks her
+notebook first. Not there? She walks to the register, copies the formula
+into her notebook, and uses it. Next time, it's already in the notebook.
+She only ever copies things she actually needed — her notebook never
+fills up with useless stuff. The catch: the *first* lookup of anything is
+always slow, and if the register changes, her old copy is wrong until she
+re-copies it.
+
+**Habit 2 — Arjun, the "write both, every time" student (write-through).**
+Whenever Arjun learns something new, he writes it in his notebook **and**
+walks to the register and writes it there too, *before doing anything
+else*. His notebook and the register never disagree — reading from his
+notebook is always safe. The catch: every single new thing costs him the
+slow walk to the register. Writing is tiring; reading is heaven.
+
+**Habit 3 — Sana, the "scribble now, file later" student (write-back).**
+Sana scribbles everything in her notebook at full speed and copies pages
+into the register **once every evening**, in one batch. She can take
+notes faster than anyone in class. The catch is scary: if her notebook is
+lost *before evening*, **that day's notes are gone forever** — the
+register never saw them.
+
+None of these habits is "the best." Priya reads efficiently, Arjun is
+never wrong, Sana writes fastest — and each pays a different price.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Classroom habit | Pattern name | How it works in software |
+|---|---|---|
+| Priya: copy into notebook only when needed | **Cache-aside** (also called lazy loading / look-aside) | The **app** checks the cache first; on a miss it reads the database and writes the result into the cache. On data changes, it deletes the cache key (Lesson 4). The cache is passive — just a box the app manages |
+| Arjun: write notebook + register together | **Write-through** | Every write goes to the cache **and** to the database in the same operation, before the write is confirmed. Reads always find fresh data in the cache |
+| Sana: scribble now, file in batches later | **Write-back** (also called write-behind) | Writes go **only to the cache** and are confirmed immediately; the cache flushes them to the database later, in batches. Blazing-fast writes — with a window where data exists only in RAM |
+
+Jargon, explained immediately:
+
+- **Cache-aside** — "aside" because the cache sits *beside* the data path,
+  not inside it: the application code itself does the checking, filling,
+  and deleting. This is exactly the pattern you saw in Lessons 1, 3, and 4
+  — it's the default habit of most of the industry, and what the Redis
+  `GET`/miss/`SET`/`DEL` flow implements.
+- **Write-through** — the write goes "through" the cache on its way to the
+  database. The write is only confirmed when **both** stores have it, so
+  the cache is never stale after a write — at the cost of slower writes.
+- **Write-back** — the database is updated "back" later, after the write
+  already succeeded in the cache. Used where write speed matters more
+  than perfect durability: view counters, like counts, live game scores,
+  metrics. Losing 30 seconds of view-count increments is fine; losing 30
+  seconds of *payments* is a catastrophe.
+- **Durability** — the guarantee that once saved, data survives crashes
+  and restarts. Databases promise it; RAM does not. Write-back
+  deliberately trades some durability for speed.
+
+One more pattern you'll hear named: **read-through** — like cache-aside,
+except the *cache itself* (not your app code) fetches from the database on
+a miss. Same behavior from the outside; the loading logic just lives in
+the cache layer instead of your app.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Lesson 4 gave you the problem: two stores holding the same fact can
+disagree. These patterns exist because there are **three different orders
+in which you can tell the two stores about a change** — and each order
+optimizes a different thing:
+
+- **Read-heavy, occasionally-written data** (menus, profiles, video
+  metadata): you want reads cheap and memory spent only on data people
+  actually request → **cache-aside**.
+- **Data that must never be read stale, and is read right after being
+  written** (a user edits settings and immediately sees the settings
+  page): you want the cache trustworthy at all times → **write-through**.
+- **Furiously write-heavy data where losing a few seconds is acceptable**
+  (view counts, likes, telemetry): the database physically cannot absorb
+  every individual increment, but it can absorb one batched update per
+  minute → **write-back**.
+
+Without names for these habits, every team reinvents them badly. With
+names, "menus are cache-aside with a 5-minute TTL, counters are
+write-back flushed every 30 seconds" is a complete, precise design
+sentence.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+<CompareDiagrams>
+<CompareCol label="Cache-aside — app copies on demand (Priya)">
+
+```mermaid
+flowchart TB
+    A[App] -->|1. read| C[Cache]
+    C -->|2. miss| A
+    A -->|3. query| DB[(Database)]
+    DB -->|4. data| A
+    A -->|5. fill copy| C
+    A -->|on write: update DB\nthen DEL key| DB
+```
+
+</CompareCol>
+<CompareCol label="Write-through — both, every time (Arjun)">
+
+```mermaid
+flowchart TB
+    A[App] -->|1. write| C[Cache]
+    C -->|2. write immediately| DB[(Database)]
+    DB -->|3. confirmed| C
+    C -->|4. confirmed| A
+    A -->|reads always\nfresh from cache| C
+```
+
+</CompareCol>
+<CompareCol label="Write-back — now in RAM, later on disk (Sana)">
+
+```mermaid
+flowchart TB
+    A[App] -->|1. write| C[Cache]
+    C -->|2. confirmed instantly| A
+    C -.->|3. flush in batches\nseconds or minutes later| DB[(Database)]
+    X[Crash before flush\n= data lost] -.-> C
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Look at where the **database write** happens in each: before confirming
+(write-through), after confirming (write-back), or only on the *read*
+path plus a delete on writes (cache-aside). That single difference creates
+all three personalities.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+One concrete object — a YouTube-style video — actually needs **all three
+patterns at once** for different fields:
+
+**Video metadata (title, channel, description) → cache-aside:**
+
+1. Viewer opens the video. App checks Redis for `video:meta:789` — miss.
+2. App queries the database, gets the metadata, fills Redis with a TTL.
+3. Millions of later viewers hit the cached copy.
+4. The creator edits the title → app updates the database, deletes
+   `video:meta:789`. Next read rebuilds it fresh (Lesson 4's flow,
+   exactly).
+
+**Channel settings the creator edits and immediately re-reads →
+write-through:**
+
+1. Creator saves new settings. The write goes to the cache *and* the
+   database; only when both succeed does "Saved!" appear.
+2. The settings page they land on next reads the cache — guaranteed
+   fresh, no window where they'd see their own old settings.
+
+**The view counter → write-back:**
+
+1. 50,000 people press play in one minute. Each play does a tiny
+   `INCR video:views:789` in Redis — microseconds each. The database
+   hears nothing.
+2. Every 30 seconds, a background job reads the accumulated count and
+   writes **one** update to the database: fifty thousand increments
+   become a couple of batched writes.
+3. **Failure case:** Redis crashes between flushes → up to 30 seconds of
+   view counts are gone forever. For views: shrug. This is precisely why
+   the *order status* or *payment record* of a food delivery order must
+   NEVER be write-back — losing "order paid" is not a shrug.
+
+**Failure cases for the other two, so you have the full set:**
+
+- **Cache-aside:** first-request slowness (cold cache), and the staleness
+  window Lesson 4 taught you to bound with TTL + delete-on-write.
+- **Write-through:** the cache write succeeds but the database write
+  fails (or the reverse) — you need both-or-neither handling, and every
+  write pays double latency. Also: you cached data that may *never be
+  read*, wasting memory.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Facebook (Meta)** published a well-known paper, *"Scaling Memcache at
+Facebook,"* describing how it runs one of the largest cache fleets on
+Earth as a **look-aside (cache-aside) cache**: web servers check Memcached
+first, fall back to the database on a miss, fill the cache themselves, and
+**delete** keys when the underlying data changes — deleting rather than
+updating, publicly explained as the safer choice under massive
+concurrency. The paper even describes their fix for the missed-and-raced
+invalidation problems Lesson 4 warned about (a mechanism they called
+leases).
+
+On the other end, **write-back thinking** shows up publicly wherever
+counters live: engineering talks about like/view counters at large social
+platforms describe accumulating increments in memory stores like Redis
+and flushing to durable storage in batches, because writing every
+individual tap to the primary database would melt it.
+
+*This is a simplified, educational summary based on Facebook's publicly
+published paper and public engineering talks — not internal confidential
+detail.*
+
+The industry's revealed preference is worth remembering: **cache-aside is
+the default; the others are specialists.**
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Using write-back for data you can't afford to lose.** Orders,
+  payments, messages — anything where "the crash ate it" is unacceptable
+  must reach the database before you confirm success to the user.
+- **Using write-through everywhere "to be safe."** You double every
+  write's latency and fill RAM with data nobody reads. Safety you didn't
+  need, paid for in speed and money.
+- **Mixing patterns on the same key.** One code path cache-asides
+  `video:789` while another write-backs to it — now nobody can say what
+  the cached value means. One key, one pattern, documented.
+- **Cache-aside with update-instead-of-delete on writes.** Two concurrent
+  writers can race and leave the older value in the cache (Lesson 4). The
+  Facebook paper's choice — delete — exists for a reason.
+- **Forgetting the flush can fail.** Write-back needs answers for: what
+  if the database is down at flush time? Retry? Queue? How much
+  unflushed data are you willing to hold — and lose?
+- **Choosing a pattern before knowing the read/write mix.** The correct
+  pattern is a *consequence* of how the data is used. Decide from access
+  patterns, not from a favorite blog post.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Cache-aside on your few hot reads — if you cache at all.
+Writes go straight to the database; there's no write volume to optimize.
+One pattern, boring and correct.
+
+**10,000 users:** Reads are handled (cache-aside + TTL + invalidation is
+humming). Now certain *writes* get hot: a counter, a "last seen"
+timestamp, an analytics event per click. These start pressuring the
+database, and you introduce write-back for exactly those few fields —
+increments buffered in Redis, flushed in batches. The system now
+consciously runs two patterns for two kinds of data.
+
+**1,000,000 users:** Every hot object is touched by all three habits, like
+the video example above — aside for metadata, through for
+read-your-own-write paths, back for counters. New scale problems: flush
+jobs are real infrastructure (with retries, backpressure, and monitoring —
+Module 12); write-through's double-write needs failure handling on every
+path; and per-key pattern decisions are documented architecture, because
+a new engineer guessing wrong about a key corrupts assumptions everywhere.
+The pattern names stop being trivia and become the **vocabulary the team
+designs with**.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Cache-aside:** memory spent only on data actually requested, cache
+  failures degrade gracefully to DB reads — but first reads are slow
+  (cold-start misses) and there's a bounded staleness window after
+  writes. **Default choice for read-heavy data.**
+- **Write-through:** cache is always fresh after writes, great when data
+  is read immediately after writing — but every write pays two stores'
+  latency, and you may cache data never read. **Choose for
+  read-your-own-write freshness.**
+- **Write-back:** fastest possible writes, and batching can shrink
+  database write load by orders of magnitude — but data can be **lost**
+  in a crash before flush, and the machinery (flush jobs, retries) is the
+  most complex of the three. **Choose only for high-volume, loss-tolerant
+  writes.**
+- **The meta-tradeoff:** durability, speed, freshness — each pattern
+  sacrifices a different one. There is no fourth pattern that keeps all
+  three; if there were, the other two wouldn't exist.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Explain cache-aside, write-through, and
+write-back — and when you'd use each,"* — here's a clean, spoken answer:
+
+> "The three patterns differ in when the database gets written relative
+> to the cache. Cache-aside: the application reads the cache first, and on
+> a miss loads from the database and fills the cache; on writes it updates
+> the database and deletes the cache key. It's the industry default for
+> read-heavy data — memory is only spent on data actually requested, and a
+> cache failure just degrades to database reads — at the cost of cold-miss
+> latency and a bounded staleness window. Write-through: every write goes
+> to both the cache and the database before it's confirmed, so reads never
+> see stale data after a write — useful when users immediately read what
+> they wrote — but every write pays double latency. Write-back: writes are
+> confirmed after hitting only the cache and are flushed to the database
+> later in batches — it gives the fastest writes and huge write-load
+> reduction, but anything unflushed is lost in a crash, so it's only for
+> loss-tolerant, high-volume data like view counters or metrics, never for
+> orders or payments. In one system I'd typically combine them: cache-aside
+> with TTL plus delete-on-write for entity reads, and write-back for hot
+> counters."
+
+Interviewers are listening for: the **timing of the database write** as
+the real difference, **matching pattern to data type** (especially "never
+write-back for money"), and knowing cache-aside is the pragmatic default.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+You're the architect of a food delivery app. Assign a pattern
+(cache-aside / write-through / write-back) to each, with one sentence of
+justification:
+
+1. Restaurant menus (read constantly, edited a few times a week).
+2. "Number of orders today" counter on the restaurant dashboard.
+3. The user's delivery address (edited rarely — but shown on the very
+   next screen after editing).
+4. The order record itself, including payment status.
+5. "People viewing this restaurant right now."
+
+Careful with #4 — it's slightly a trick question. Is the right answer a
+caching pattern at all, or is it "database only, don't cache"? Defend
+your choice in one sentence. (Lesson 4's last tradeoff is a hint.)
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Priya copies when needed. Arjun writes both, always. Sana scribbles now
+and files later — and prays her notebook survives till evening."**
+
+Cache-aside spends memory only on what's asked for. Write-through is never
+stale but pays on every write. Write-back is the fastest pen in class —
+and the only one that can lose a whole day's notes. Match the habit to
+the data, and you've mastered Module 4.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the three students' habits." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the three side-by-side pattern diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 5 — the next stop on the System Design roadmap."
+    href="/docs/module-5"
+  />
+</Cards>

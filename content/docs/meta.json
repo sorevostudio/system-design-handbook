@@ -1,0 +1,29 @@
+{
+  "title": "Course",
+  "pages": [
+    "index",
+    "---Foundations---",
+    "module-0",
+    "module-1",
+    "module-2",
+    "---Data Layer---",
+    "module-3",
+    "module-4",
+    "---Scaling Systems---",
+    "module-5",
+    "module-6",
+    "module-7",
+    "---Finding & Real-Time---",
+    "module-8",
+    "module-9",
+    "---Trust & Operations---",
+    "module-10",
+    "module-11",
+    "module-12",
+    "---Architecture---",
+    "module-13",
+    "---Practice & Interviews---",
+    "module-14",
+    "module-15"
+  ]
+}

@@ -1,0 +1,339 @@
+---
+title: "Load Balancers and Reverse Proxies"
+description: The queue manager at the railway station — how one smart front door spreads millions of requests across many servers.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A **load balancer** is the single front door of your system that receives
+every request and forwards each one to whichever server is best able to
+handle it right now.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Picture a big railway station on a festival morning. There are **10 ticket
+counters**, all open. Without any management, what happens?
+
+- Everyone crowds around counter 3, because it's nearest the entrance.
+- Counters 8, 9, and 10 sit empty while counter 3's queue snakes out the
+  door.
+- The clerk at counter 6 has gone for chai, but people keep lining up
+  there and waiting for nobody.
+- Nobody knows which queue is fastest, so people keep jumping between
+  queues, making everything slower.
+
+Now the station hires a **queue manager** who stands at the entrance. Every
+passenger talks to the manager first, and the manager points:
+"You — counter 2. You — counter 7. You — counter 4."
+
+The manager follows a few simple habits:
+
+- Sends each new passenger to the counter with the **shortest queue**.
+- **Walks the floor every minute** — if the clerk at counter 6 is missing,
+  the manager stops sending anyone there until the clerk is back.
+- Passengers never need to know how many counters exist or which clerk is
+  good. They just talk to the manager.
+
+One more thing: passengers never see the counters directly at all. From
+their side, there is just **one face of the station** — the manager. Ten
+clerks could be replaced by twenty tomorrow, and passengers wouldn't
+notice anything except shorter queues.
+
+**That queue manager is a load balancer.** The "one face hiding many
+workers" idea is called a **reverse proxy** — we'll unpack that word in a
+minute.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+The jargon, in plain words:
+
+- **Load balancer** — a program (or device) that sits in front of your
+  servers, receives every incoming request, and forwards each one to one
+  of the servers, spreading the work evenly. Popular real ones: Nginx,
+  HAProxy, and cloud offerings like AWS Elastic Load Balancer.
+- **Proxy** — any middleman that makes requests *on your behalf*. A
+  **forward proxy** stands in front of *users* (like an office network
+  that fetches websites for its employees). A **reverse proxy** stands in
+  front of *servers* — clients think they're talking to "the server," but
+  they're really talking to the middleman, which quietly forwards traffic
+  to the actual servers behind it.
+- A load balancer **is a kind of reverse proxy** — one whose main job is
+  spreading load. Reverse proxies often do extra jobs too: they can hold
+  the **TLS certificate** (the lock icon in the browser) so backend
+  servers don't have to, compress responses, cache static files, and block
+  suspicious traffic.
+- **Routing algorithm** — the rule the load balancer uses to pick a
+  server. The common ones:
+  - **Round robin** — take turns: server 1, 2, 3, 1, 2, 3… Simple and
+    surprisingly effective.
+  - **Least connections** — send the request to the server currently
+    handling the fewest requests. Like picking the shortest queue.
+  - **IP hash** — the same user (same network address) always lands on
+    the same server. This matters for sticky sessions — Lesson 3.
+
+In the **ticket booking on-sale**: 50,000 fans per second hit
+`tickets.example.com`. That domain doesn't point at any app server — it
+points at the **load balancer**. The load balancer holds the one public
+address, terminates the secure connection, and fans requests out across
+the 50 app servers from Lesson 1. Fans never learn that 50 servers exist.
+
+| Railway station piece | System piece |
+|---|---|
+| Queue manager at the entrance | Load balancer |
+| "One face of the station" | Reverse proxy — the only address clients ever see |
+| "Go to the shortest queue" | Least-connections algorithm |
+| Manager checking clerks every minute | Health checks — Lesson 4 |
+| Ticket counters | Backend app servers |
+
+## 4. Why this exists
+
+<a id="why" />
+
+Lesson 1 ended with a problem: you have 50 servers, but users type **one**
+address into their browser. Who answers? The load balancer exists to
+solve exactly that — and it solves four problems at once:
+
+1. **Distribution.** Without it, you can't use multiple servers at all.
+   It's the plumbing that makes horizontal scaling real.
+2. **Failure hiding.** When server 23 dies mid-on-sale, the load balancer
+   stops routing to it within seconds. Users see nothing. Without a load
+   balancer, every user who had server 23's address would see errors until
+   a human intervened.
+3. **Change hiding.** Want to deploy new code? Take servers out of the
+   pool a few at a time, update them, put them back — users never see
+   downtime. Want to double the fleet before Friday's on-sale? Add
+   servers; the load balancer just starts using them.
+4. **A single place for front-door jobs.** Encryption, request logging,
+   rate limiting (blocking someone hammering the API), and rejecting
+   malformed traffic can all live in one place instead of on 50 servers.
+
+The reverse proxy idea also exists for **safety**: your app servers get
+private addresses that the public internet cannot reach directly. The only
+thing exposed to the world is the hardened front door.
+
+But be honest about the new risk: the load balancer is now itself a
+potential **single point of failure** — if the one queue manager faints,
+the whole station stalls. Real systems therefore run **two or more load
+balancers** with an automatic takeover, and cloud load balancers do this
+invisibly for you.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    F1[Fan in Mumbai] --> LB[Load Balancer\nthe only public address]
+    F2[Fan in Delhi] --> LB
+    F3[Fan in Chennai] --> LB
+    LB -->|least connections| S1[App Server 1\nbusy: 40 requests]
+    LB --> S2[App Server 2\nbusy: 12 requests]
+    LB --> S3[App Server 3\ndown - skipped]
+    S1 --> DB[(Ticket Database)]
+    S2 --> DB
+    LB -. health check\nevery few seconds .-> S3
+```
+
+The next request goes to Server 2 — fewest connections. Server 3 gets
+nothing until its health check passes again.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+What happens when one fan taps "Book Now" at 10:00:01 AM:
+
+1. **The fan's phone looks up `tickets.example.com`** and gets back the
+   load balancer's address — not any app server's.
+2. **The phone opens a secure connection to the load balancer.** The load
+   balancer holds the TLS certificate and handles the encryption
+   handshake, so app servers are spared that CPU work.
+3. **The load balancer picks a server** using its algorithm — say, least
+   connections. Server 2 is quietest right now.
+4. **It forwards the request to Server 2** over the fast, private internal
+   network, usually adding a small note (a header) telling Server 2 the
+   fan's real network address, since Server 2 otherwise only sees the load
+   balancer.
+5. **Server 2 does the actual work** — checks seat availability in the
+   database, reserves the seat — and sends the response back to the load
+   balancer, which relays it to the fan. Total added delay: about a
+   millisecond. Nobody notices.
+6. **Failure case:** if Server 2 takes too long or returns an error, the
+   load balancer can retry the request on Server 5. The fan just sees a
+   slightly slower success instead of a failure.
+7. **Meanwhile, in the background,** the load balancer pings every server
+   every few seconds ("are you alive?"). Any server that fails a few pings
+   in a row is quietly removed from the rotation.
+
+Multiply this by 50,000 every second, and that's an on-sale surviving.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Netflix** has publicly written about **Zuul**, the gateway they built
+and open-sourced. All traffic from Netflix apps enters through Zuul,
+which routes each request to the right backend service, balances load
+across the many copies of each service, retries failures, and sheds
+excess traffic during overload. Netflix has described Zuul handling the
+front-door duty for many billions of requests per day, sitting behind
+cloud load balancers.
+
+**GitHub** has likewise published blog posts about their custom load
+balancer, **GLB**, built so that no single balancer machine is a point of
+failure and servers can be drained gracefully during deploys.
+
+*This is a simplified, educational summary based on Netflix's and GitHub's
+public engineering blogs and open-source projects — not internal
+confidential detail.*
+
+The pattern is universal: nearly every large system you use today has some
+"queue manager at the entrance" — and the biggest companies cared enough
+to build their own.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Making the load balancer the new single point of failure.** One load
+  balancer, no backup — you removed 50 single points of failure and
+  installed one shiny new one. Always run at least a pair (or use a
+  managed cloud balancer that is redundant internally).
+- **Confusing "load balancer" with "reverse proxy" in interviews.**
+  They overlap but aren't synonyms: every load balancer is a reverse
+  proxy; not every reverse proxy balances load (some just cache or handle
+  TLS for a *single* server).
+- **Round robin onto unequal servers.** If Server 1 is twice as powerful
+  as Server 2 but both get equal turns, Server 2 drowns first. Use
+  weighted algorithms or identical server sizes.
+- **Forgetting the real client address.** Behind a proxy, your app sees
+  every request as coming "from the load balancer." If you don't read the
+  forwarded-address header, your rate limiting and logs treat 50,000 fans
+  as one very aggressive user.
+- **No connection between balancing and health.** A balancer that keeps
+  sending traffic to a dead server is worse than useless — one in three
+  requests just fails. Health checks (Lesson 4) are not optional
+  decoration; they're half the point.
+- **Long tasks pinned to one server.** If a request can take 60 seconds,
+  the "least connections" picture gets distorted. Push slow work to
+  background jobs instead.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** No load balancer. Your one server has a public address and
+that's fine. (Many teams still put a simple reverse proxy like Nginx in
+front for TLS and logging — cheap and harmless.)
+
+**10,000 users:** Two or three app servers behind one managed cloud load
+balancer. Round robin is plenty. The balancer also becomes your zero
+downtime deploy tool: drain one server, update, repeat.
+
+**1,000,000 users, on-sale spikes:** Layers appear. A **DNS/geo layer**
+sends Mumbai fans to a Mumbai entry point and Delhi fans to Delhi. Behind
+that, redundant load balancers spread traffic across dozens of servers
+per region. The balancer now also does protection duty: rate limiting per
+user, and a **waiting room** — during extreme spikes, it's better to tell
+fan number 400,001 "you're in queue, position 12,304" than to let
+everyone in and crash for all. Ticket sites do exactly this.
+
+Notice the theme: at small scale the load balancer is a convenience; at
+large scale it's the **control point** for the entire system's behavior
+under stress.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **One extra hop vs enormous flexibility.** Every request pays roughly a
+  millisecond of extra latency. In exchange you get failure hiding, zero
+  downtime deploys, and scaling freedom. Almost always worth it.
+- **Central control vs central risk.** One place to enforce security and
+  limits is also one place whose misconfiguration breaks *everything*. A
+  bad load balancer config change is a classic cause of famous outages.
+- **Smart vs simple algorithms.** Least-connections adapts to reality but
+  needs state; round robin is dumb but nearly unbreakable. Start simple.
+- **Terminating TLS at the balancer** saves backend CPU and centralizes
+  certificates, but means traffic between balancer and servers is inside
+  your trust boundary — fine on a private network, worth re-encrypting in
+  stricter environments.
+- **Managed cloud balancer vs running your own.** Managed: redundant,
+  maintained, slightly costlier, less tunable. Self-run Nginx/HAProxy:
+  full control, but now *you* own its uptime at 3 AM.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asks, *"What does a load balancer do, and how does it
+relate to a reverse proxy?"*:
+
+> "A load balancer is the single entry point that sits in front of a fleet
+> of servers and distributes incoming requests across them, using an
+> algorithm like round robin or least connections. It's what makes
+> horizontal scaling usable: clients see one address while servers can be
+> added, removed, updated, or fail behind it invisibly. It's a kind of
+> reverse proxy — a middleman on the server side — and like most reverse
+> proxies it usually also terminates TLS, adds forwarding headers, and can
+> do rate limiting and retries. Two things I'd always call out: it must
+> pair with health checks so traffic never goes to dead servers, and it
+> must itself be redundant, otherwise you've just moved your single point
+> of failure to the front door. For a spiky workload like a ticket
+> on-sale, it's also where I'd put protective measures like per-user rate
+> limits or a waiting-room queue."
+
+Interviewers are listening for: **why** it enables horizontal scaling, at
+least **two routing algorithms**, the **health check** pairing, and
+awareness that the balancer itself needs **redundancy**.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+On paper, design the front door for Friday's on-sale:
+
+1. You have 4 servers. Requests arrive in this order: A, B, C, D, E, F.
+   Write down which server each request goes to under **round robin**.
+2. Now suppose Server 2 is stuck on a slow request and holds 30 open
+   connections while others hold ~5. Which server does **least
+   connections** pick next, and why is round robin worse here?
+3. Server 3 crashes. List the exact things the load balancer must do, in
+   order, so users never notice.
+4. Your load balancer itself crashes at 10:05 AM. What should already be
+   in place so this isn't a disaster? One sentence.
+
+Goal: make the routing algorithms and the "who watches the watcher"
+problem concrete before Lesson 4 formalizes health checks.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Fifty counters, one manager, and nobody ever meets a clerk directly."**
+
+The load balancer is the queue manager: the only face the crowd sees,
+pointing each person to the right counter, skipping the empty ones. Hire
+the manager — and then remember to hire a backup manager too.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the railway station queue manager story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the load balancer diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Stateless services and sticky sessions — why servers should forget you."
+    href="/docs/module-5/lesson-3-stateless-services-and-sticky-sessions"
+  />
+</Cards>

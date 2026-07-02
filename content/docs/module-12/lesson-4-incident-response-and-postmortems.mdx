@@ -1,0 +1,370 @@
+---
+title: "Incident Response & Postmortems"
+description: What a great team does while production is on fire — and how it learns afterwards without blaming anyone.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Incident response** is the practiced, role-based routine a team follows
+while production is broken, and a **postmortem** is the blameless written
+review afterwards — so the same fire never burns twice.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Think about a **school fire drill**.
+
+One Tuesday, the fire alarm rings. Watch what does *not* happen: nobody
+stands around debating whether it's a real fire. Nobody starts
+investigating what caused it while smoke fills the corridor. And 800 kids
+don't each invent their own escape plan.
+
+Instead, a **rehearsed routine** kicks in:
+
+- **Everyone knows their role.** The class teacher leads her line of
+  students out — she doesn't fight the fire. The fire monitor checks the
+  bathrooms. The principal stands at the gate coordinating and talking to
+  the fire brigade. **One person coordinates; others do their one job.**
+- **Get people safe first, ask questions later.** The goal during the
+  drill is *stop the harm* — get everyone out. Finding out whether it was
+  the science lab or the canteen toaster comes **after** everyone is
+  standing safely on the playground.
+- **Someone keeps everyone informed.** The principal announces on the
+  loudspeaker: "All students are out, we're taking headcount." Parents at
+  the gate aren't left guessing.
+
+Then comes the part most schools skip — and great schools don't. Next
+week, the staff sits down and reviews: *the alarm on the second floor was
+too quiet; the back gate was locked; Class 5B took 4 minutes longer
+because their corridor was blocked.*
+
+And here's the golden rule of that meeting: **nobody gets blamed.** If it
+turns out a student left a toaster on, the question is not "who do we
+punish?" — it's *"why was an unattended toaster even possible? Let's add
+an auto-shutoff."* Punish the student, and next time kids will **hide**
+the smoking toaster until it's a real fire. Fix the system, and every
+future Tuesday is safer.
+
+That review meeting — honest, written down, blame-free, ending in a list
+of fixes — is a **postmortem**.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+First the word itself: an **incident** is any unplanned event that is
+hurting (or seriously threatening) the service users depend on — an
+outage, severe slowness, wrong data, a security breach.
+
+| Fire drill piece | Software piece | What it really is |
+|---|---|---|
+| The alarm ringing | **Detection & declaration** | An alert (Lesson 2) fires, or a human notices. Someone explicitly says "this is an incident" — which activates the routine. |
+| The principal at the gate | **Incident commander** | One person who coordinates: assigns tasks, tracks the big picture, makes calls. Crucially, they do **not** type the fixes themselves. |
+| Teachers leading students out | **Responders** | The engineers actually investigating and fixing — dashboards, traces, logs (Lessons 1–2), rollbacks. |
+| The loudspeaker announcements | **Communications lead & status page** | One person posts regular updates internally and to the public **status page** (a simple site telling users "we know, we're on it") — so responders aren't interrupted every two minutes by "any update?" |
+| "Everyone out first, cause later" | **Mitigate before root-cause** | Restore service the fastest safe way — roll back the deploy, redirect traffic, turn off the broken feature — *before* fully understanding why it broke. |
+| The staff review next week | **Blameless postmortem** | A written document: timeline, user impact, root cause, what went well, what went badly, and **action items** with owners and deadlines. |
+| Fire drill practice itself | **Runbooks & drills** | Written step-by-step guides for known failure types, and practice exercises (some teams break things on purpose in a controlled way to rehearse). |
+
+Two more terms: **severity levels** (SEV1 = everything down, all hands;
+SEV3 = minor, one team, business hours) decide how big the response is.
+**Blameless** means the postmortem names *causes and conditions*, never
+*culprits* — the assumption is that a reasonable person made a reasonable
+decision with the information they had.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Because **failure is guaranteed, and panic is a terrible plan.** Modules 1
+through 11 taught you that at scale, something is *always* failing. The
+only real choice is whether the failure meets a rehearsed team or a
+confused crowd.
+
+Without a routine, real outages reliably produce the same mess:
+
+- Five engineers all restart the same server, nobody investigates,
+  and two "fixes" collide and make it worse.
+- The one person who understands the payment system is stuck answering
+  "is it fixed yet?" pings instead of fixing it.
+- Users hear nothing, assume the worst, and flood support — or Twitter.
+- Afterwards, everyone quietly moves on, nothing is written down, and the
+  identical outage happens again in March.
+
+And without *blamelessness*, something worse happens: engineers who fear
+punishment start **hiding problems** — the smoking toaster gets concealed
+until it's a blaze. Honest, fast reporting of "I think my deploy broke it"
+is worth more than any monitoring tool, and you only get it when
+confession is safe.
+
+This closes the loop on the module's theme: detection (Lessons 1–2) tells
+you *before users complain*; the error budget (Lesson 3) tells you how
+much this incident cost; incident response limits the damage; and the
+postmortem makes tomorrow's system stronger than yesterday's.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The full life of an incident — notice that "find the root cause" comes
+**after** service is restored:
+
+```mermaid
+flowchart TB
+    A[Alert fires] --> B[Declare incident\nset severity]
+    B --> C[Assign roles:\ncommander, responders,\ncomms lead]
+    C --> D[Mitigate first:\nroll back, redirect,\nswitch feature off]
+    C --> E[Comms lead updates\nstatus page regularly]
+    D --> F{Service healthy\nagain?}
+    F -- no, try next idea --> D
+    F -- yes --> G[Incident closed\nusers notified]
+    G --> H[Blameless postmortem:\ntimeline, impact,\nroot cause]
+    H --> I[Action items\nwith owners and dates]
+    I --> J[System and runbooks\nimproved]
+    J -. next incident is\nsmaller or never happens .-> A
+```
+
+The dotted loop at the bottom is the whole point: each incident, handled
+well, makes the *next* one rarer or gentler.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A realistic SEV1 at a shopping app, minute by minute:
+
+1. **20:02 — Detection.** The "checkout error rate above 2% for 5
+   minutes" alert pages the on-call engineer. (Users have barely noticed
+   yet — the system spoke first.)
+2. **20:05 — Declaration.** She confirms on the dashboard it's real and
+   big: 40% of checkouts failing. She declares a SEV1 in the incident
+   channel. Declaring is a button-press, not a debate — over-declaring is
+   cheap; under-declaring is expensive.
+3. **20:08 — Roles.** A senior engineer joins as **incident commander**.
+   The on-call engineer becomes lead responder. A third person takes
+   comms and posts to the status page: *"We're investigating elevated
+   checkout errors."* Honest, fast, no fake precision.
+4. **20:10 — Mitigate, don't diagnose.** Dashboards show errors began at
+   19:58 — two minutes after a payment-service deploy. Root cause unknown,
+   but the commander makes the call: **roll it back now.** Understanding
+   can wait; users can't.
+5. **20:16 — Verify.** Rollback done. Error rate falls to normal on the
+   same dashboard. Comms posts: *"A fix has been applied; checkout has
+   recovered. We're monitoring."*
+6. **20:45 — Close.** Metrics stable for 30 minutes. Incident closed.
+   Total user impact: ~18 minutes of degraded checkout — a chunk of the
+   month's error budget (Lesson 3), duly recorded.
+7. **Within a few days — Postmortem.** The team writes it up: the deploy
+   contained a config change that halved the database connection pool
+   (sound familiar from Lesson 1?). The review asks *why the system let
+   that happen*: config changes weren't tested against production-like
+   load, and the rollback took 6 minutes because it was manual.
+8. **Action items with owners.** (1) Add automated load checks on config
+   changes — owner: Priya, due in 2 weeks. (2) One-click rollback —
+   owner: Dev, due this sprint. (3) Add a runbook for connection-pool
+   alerts. Items get tracked like real work — a postmortem whose actions
+   die in a document changed nothing.
+
+**Failure case:** the same incident *without* the routine — three
+engineers independently restarting services (masking the evidence), the
+deploy not suspected for an hour, users discovering the outage before the
+team — routinely turns 18 minutes into 4 hours. The difference isn't
+smarter people; it's the drill.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Amazon Web Services (AWS)**, in February 2017, had a famous outage of
+**S3** (its file-storage service) in its main US region. Because a huge
+fraction of the internet stored files there, thousands of websites and
+apps broke for about four hours.
+
+What makes it a textbook example is the **public postmortem** AWS
+published days later. It explained, openly: an engineer running a
+standard, documented procedure to take a few servers offline entered a
+command parameter incorrectly, which removed far more servers than
+intended — including servers running two critical S3 subsystems — forcing
+a full restart that took hours because those subsystems had not been
+fully restarted in years. Note the blameless framing: the report did not
+name or shame the engineer. Instead, the fixes were **systemic**: the
+tool was changed to remove capacity more slowly and to *refuse* commands
+that would take too much offline (so the same slip could never have the
+same effect), and recovery of the subsystems was made faster. AWS even
+noted its own status dashboard had depended on S3 — so it couldn't show
+red while S3 was down — and fixed that too.
+
+*This is a simplified, educational summary based on Amazon's own public
+post-incident report — not internal confidential detail.*
+
+The lesson in one line: the postmortem's question was never *"who typed
+the wrong command?"* but *"why could one typo do this — and how do we make
+it impossible?"*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Root-causing while the fire burns.** Spending 40 minutes finding the
+  exact buggy line while users can't check out. Mitigate first (roll back,
+  disable, redirect); investigate on a healthy system.
+- **No incident commander.** Five engineers, five parallel uncoordinated
+  "fixes," some colliding. One coordinator who *doesn't* touch a keyboard
+  feels wasteful and saves the day.
+- **Silence toward users.** An empty status page during a visible outage
+  reads as "they don't even know." A 60-second honest update buys enormous
+  goodwill — and cuts the support flood.
+- **Blameful postmortems.** Name a culprit once, and future incidents get
+  reported later, described vaguer, and hidden longer. The moment
+  postmortems become trials, they stop producing truth.
+- **Postmortems without action items — or action items without owners and
+  dates.** "We should be more careful" is not a fix. "One-click rollback,
+  Dev, this sprint" is.
+- **Only postmortem-ing giant outages.** Near-misses and small SEV3s are
+  cheap lessons about the same weaknesses that cause SEV1s. Great teams
+  review those too, lightly.
+- **Heroism as the plan.** If every incident is saved by the same one
+  person who knows everything, you have a single point of failure wearing
+  a hoodie. Runbooks and rotations exist to spread that knowledge.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** "Incident response" is you noticing (via your uptime check)
+and fixing it. Even now, two habits pay off: keep a tiny log of what broke
+and what fixed it (a two-line postmortem), and write yourself a
+five-line runbook for the fix you've done twice.
+
+**10,000 users:** Outages now hurt. You add: a shared "something is
+broken" checklist (who to wake, what to check first, how to roll back), a
+simple public status page, severity levels (all-hands vs can-wait), and a
+real postmortem habit for anything user-visible. The on-call rotation from
+Lesson 2 is now the front line.
+
+**1,000,000 users:** Incidents are now a weekly organizational reality:
+
+- **Formal roles and training.** Incident commander is a trained,
+  rotating role across teams; SEV1s follow a documented protocol.
+- **Cross-team incidents.** A database issue surfaces as failures in ten
+  services owned by ten teams. Without a commander and one shared channel,
+  ten teams debug ten symptoms of one cause. Coordination becomes *the*
+  hard part.
+- **Tooling.** Automatic incident channels, alert grouping (Lesson 2),
+  timeline bots recording who did what when — because the postmortem needs
+  an accurate timeline, and 2 AM memories are terrible.
+- **Practice on purpose.** Teams run drills and controlled
+  failure-injection (deliberately breaking a replica to rehearse) — fire
+  drills for software. The first time the routine runs must not be during
+  the real fire.
+- **Pattern learning.** With dozens of postmortems a quarter, someone
+  reads across them: "a third of our incidents trace back to config
+  changes" — steering entire quarters of engineering investment.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Speed of mitigation vs understanding.** Rolling back instantly
+  restores users fast but can destroy the evidence of what went wrong;
+  investigating first preserves evidence while users suffer. Default to
+  mitigation; grab quick evidence (a snapshot, saved logs) only when it's
+  fast and safe.
+- **Over-declaring vs under-declaring.** Declaring incidents readily means
+  occasional false alarms and interrupted evenings; declaring reluctantly
+  means real outages smolder unmanaged. Cheap declarations plus easy
+  "stand down" is the healthier failure mode.
+- **Process weight vs team size.** Full commander/comms/scribe roles for
+  a three-person startup is theater; zero process at 200 engineers is
+  chaos. Scale the ceremony with the blast radius.
+- **Blamelessness vs accountability.** Blameless doesn't mean
+  consequence-free — it means the *system* gets fixed and honesty stays
+  safe. Repeatedly ignoring agreed procedures is a management issue,
+  handled outside the postmortem. Keeping those two rooms separate is the
+  art.
+- **Transparency vs exposure.** Public postmortems (like AWS's) build deep
+  trust but reveal weaknesses and invite scrutiny. Many companies publish
+  for big user-facing incidents and keep small internal ones private.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Walk me through how you'd handle a major
+production incident,"* — here's a clean, spoken answer:
+
+> "First, detection should come from monitoring, not from users — an
+> alert on a user-facing symptom. I'd declare an incident explicitly and
+> set a severity, because the declaration activates the process. Then
+> roles: one incident commander who coordinates and makes calls but
+> doesn't debug, responders who investigate hands-on, and a
+> communications lead posting regular updates internally and to the
+> status page so responders aren't interrupted. The guiding principle
+> during the incident is mitigate before root-cause: restore service the
+> fastest safe way — typically rolling back the most recent change —and
+> verify recovery on the same dashboards that caught the problem. After
+> closing, the team writes a blameless postmortem: timeline, user impact,
+> root cause, and — most importantly — action items with owners and
+> deadlines, aimed at fixing the system rather than a person. Blameless
+> matters practically: if people fear punishment, they hide problems, and
+> you lose the early honest reports that keep incidents small. At scale
+> I'd add severity-based protocols, incident tooling for timelines and
+> grouping, and regular drills — the routine has to be rehearsed before
+> the real fire."
+
+Interviewers are listening for: **mitigate-first**, **clear roles**
+(especially a non-debugging commander), **communication as a first-class
+job**, and a genuine grasp of *why* blameless postmortems work.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Write a one-page postmortem for a fictional incident — you have all the
+facts you need from this lesson's step-by-step flow (the 20:02 checkout
+incident):
+
+1. **Title and severity.**
+2. **Impact:** who was affected, how, for how long (estimate numbers —
+   e.g., ~18 minutes, ~40% of checkouts).
+3. **Timeline:** 6–8 timestamped entries from first alert to close.
+4. **Root cause:** written blamelessly — describe the *conditions* that
+   allowed a config change to halve the connection pool, not a person's
+   mistake.
+5. **What went well / what went badly:** two of each.
+6. **Action items:** three, each with a made-up owner and a due date.
+
+Then the honesty test: reread your root cause section and delete any
+sentence that points at a *person* rather than a *system*. If nothing
+needed deleting, you've got the idea.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Everyone out first. Blame nobody. Fix the building."**
+
+When the alarm rings: rehearsed roles, mitigate first, keep people
+informed. When the smoke clears: write it down, blame no one, and leave
+the system harder to burn than you found it. Teams that do this get
+*fewer* fires every year — teams that skip it relive the same Tuesday
+forever.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the fire drill story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Module →"
+    description="Module 13 — keep building on everything you've learned."
+    href="/docs/module-13"
+  />
+</Cards>

@@ -1,0 +1,360 @@
+---
+title: "Design Uber"
+description: Matching riders to drivers in seconds — geospatial indexing, live location streams, trip state, and surge.
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+Uber connects a rider who wants to go somewhere with a nearby driver, in
+seconds. Under the hood: millions of drivers stream their GPS location
+every few seconds, the system answers "who's near this rider?"
+instantly, offers the trip to the best driver, tracks the ride live on a
+map, computes the fare, and adjusts prices when demand spikes (**surge**).
+
+**Class-2 analogy:** Imagine a city as a giant chessboard, and every
+auto-rickshaw driver keeps shouting their square — "I'm on B4! Now B5!" —
+every few seconds. A dispatcher with the board in front of her hears a
+customer say "I'm on B6, I need a ride," glances **only at squares B5, B6,
+B7 and their neighbors** (never the whole board), and calls the closest
+free driver: "Pick up on B6!" She then watches his piece move square by
+square until the trip ends. If too many customers stand in one square and
+too few drivers, she raises the price for that square so more drivers
+drift over.
+
+## 2. Requirements
+
+> **You:** "Core scope: rider requests ride, match a nearby driver, live
+> trip tracking, fare and payment at the end?"
+>
+> **Interviewer:** "Yes. Go deep on matching and location. Payments can
+> be one box."
+>
+> **You:** "How fresh must driver locations be?"
+>
+> **Interviewer:** "A few seconds stale is fine. Matching must feel
+> instant — a driver assigned within ~10 seconds."
+>
+> **You:** "Should I cover surge pricing and ETAs?"
+>
+> **Interviewer:** "Surge at a high level, yes."
+>
+> **You:** "Pool/shared rides, food delivery?"
+>
+> **Interviewer:** "Out of scope."
+
+**Functional requirements:**
+
+- Driver app streams location continuously while online
+- Rider requests a ride; system finds nearby available drivers
+- Offer trip to a driver; on accept, connect rider and driver
+- Live map tracking during pickup and trip
+- Trip lifecycle: requested → matched → arriving → in-progress → completed
+- Fare calculation; surge pricing per area
+
+**Non-functional requirements:**
+
+- **Matching latency:** driver found in seconds — this *is* the product
+- **Location write throughput:** millions of GPS pings/second, sustained
+- **Availability over consistency** for locations (a 4-second-old
+  location is fine) — but **strong consistency for trip state and money**
+  (a driver must never be assigned two trips at once)
+- Works city by city — natural geographic sharding
+
+## 3. Scale estimation
+
+**Drivers and location pings:**
+
+- ~5 million drivers online worldwide at peak
+- Each sends a GPS ping every 4 seconds
+- 5,000,000 ÷ 4 = **~1.25 million location writes/second** — the single
+  biggest load in the system, and each write is tiny (~50 bytes: driver
+  ID, lat, lng, heading, timestamp).
+
+**Rides:**
+
+- ~25 million trips/day (public order of magnitude)
+- 25,000,000 ÷ 86,400 ≈ **~300 ride requests/second average**, several
+  times that at Friday-night peak in big cities. Compared to location
+  pings this is *tiny* — the insight: **location ingest is the firehose;
+  matching is a trickle riding on top of it.**
+
+**Location storage:**
+
+- Current locations: 5M drivers × ~100 bytes = **500 MB — the entire live
+  driver map of planet Earth fits in one machine's RAM.** (It's kept in
+  memory, replicated, sharded by city.)
+- Location *history* (for receipts, safety, analytics): 1.25M/s × 50 B ≈
+  60 MB/s ≈ **~5 TB/day** appended to an analytics store — kept out of
+  the hot path.
+
+**Read load:** each active rider's app polls/receives driver positions
+every few seconds during pickup — comparable magnitude to the ping
+firehose, served from the in-memory store.
+
+## 4. API design
+
+```http title="API design"
+// Driver side (persistent connection — like WhatsApp's)
+updateLocation(lat, lng, heading, timestamp)      // every 4s while online
+setAvailability(online | offline)
+respondToOffer(tripId, accept | decline)
+
+// Rider side
+POST /trips/request
+  body: { pickup: {lat,lng}, dropoff: {lat,lng}, rideType }
+  -> { tripId, state: "matching", surge_multiplier, eta_estimate }
+
+GET  /trips/{tripId}                 -> live state + driver position
+POST /trips/{tripId}/cancel
+
+// Server -> both apps (push over the persistent connection)
+tripUpdate(tripId, state, driverPosition, eta)
+```
+
+Both apps hold a **persistent connection** (WebSocket-style): drivers to
+push locations up cheaply, riders to receive live updates without polling.
+
+## 5. Data model
+
+```text title="Data model"
+drivers
+  driver_id, vehicle, rating, status: offline|available|on_trip
+
+driver_locations            // IN MEMORY (Redis-style), sharded by city/region
+  driver_id -> { lat, lng, heading, updated_at, geo_cell }
+
+geo_index                   // the "chessboard": cell -> set of available drivers
+  cell_id -> { driver_id, ... }        // updated on every ping
+
+trips                       // durable, transactional store
+  trip_id, rider_id, driver_id, state, pickup, dropoff,
+  requested_at, matched_at, started_at, completed_at,
+  fare, surge_multiplier, route_polyline
+
+trip_state_log              // append-only audit of every transition
+  trip_id, from_state, to_state, at, reason
+
+surge_areas
+  cell_id, multiplier, computed_at
+
+location_history            // append-only analytics store, off the hot path
+  driver_id, trip_id?, lat, lng, at
+```
+
+Two very different storage personalities on purpose: locations =
+in-memory, lossy-tolerant, blazing fast; trips = durable SQL-style,
+transactional, never lossy.
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    D[Driver apps] -->|GPS every 4s| GW[Connection Gateway]
+    R[Rider apps] --> GW
+    GW --> LOC[Location Service] --> GEO[(In-memory geo index\nsharded by city)]
+    LOC --> HIST[(Location history\nanalytics store)]
+    R2[Ride request] --> MATCH[Matching Service]
+    MATCH --> GEO
+    MATCH --> TRIP[Trip Service] --> TDB[(Trips DB\ntransactional)]
+    MATCH -->|offer| D
+    TRIP -->|state updates| GW
+    GEO --> SURGE[Surge Service] --> SDB[(Surge multipliers)]
+    TRIP --> PAY[Payments + Pricing]
+    MATCH --> ETA[ETA and Maps Service]
+```
+
+**The ride flow, end to end:**
+
+1. Drivers stream GPS pings; the Location Service updates the in-memory
+   **geo index** — "which cell is each driver in?" — and appends history.
+2. A rider requests a ride. The Matching Service converts the pickup
+   point to a cell, grabs available drivers from that cell **and its
+   neighbors**, and ranks them by real road ETA (not straight-line
+   distance — the river/highway problem).
+3. It offers the trip to the top driver (10–15 s to accept). Decline or
+   timeout → next driver. Accept → the Trip Service **atomically** flips
+   the driver to `on_trip` and creates the trip. Atomically = in one
+   all-or-nothing step, so two trips can never grab the same driver.
+4. Both apps get pushed updates; the rider watches the car crawl toward
+   them (driver pings relayed through the gateway).
+5. Trip completes → fare = base + distance + time, × surge multiplier →
+   payment → both parties rate.
+
+## 7. Deep dives
+
+### Deep dive 1: Geospatial indexing — finding "nearby" fast
+
+The naive query — "distance between rider and each of 5M drivers, sort" —
+is 5 million calculations per request. Dead on arrival.
+
+The fix: divide the world into **cells** and index drivers *by cell*.
+Nearby search becomes "look in my cell + neighbor cells" — a handful of
+set lookups.
+
+- **Geohash:** encode lat/lng into a string like `tdr1y6`; longer string =
+  smaller cell; shared prefixes ≈ nearby. Simple, works in Redis out of
+  the box.
+- **H3 (hexagons):** Uber's own open-sourced system. Hexagons beat squares
+  because all six neighbors sit at equal distance (squares have
+  awkward diagonal neighbors), making "expand the search ring" cleaner.
+- **S2 (Google):** similar idea with spherical geometry.
+
+```mermaid
+flowchart TB
+    P[Ping: driver 42 at lat,lng] --> C[Compute cell id]
+    C --> U[Move driver 42\nold cell -> new cell]
+    Q[Rider request] --> QC[Pickup cell]
+    QC --> N[Fetch drivers in cell\nplus ring of neighbors]
+    N --> K{Enough drivers?}
+    K -->|no| W[Widen ring, repeat]
+    K -->|yes| RANK[Rank by road ETA]
+```
+
+Cell size tradeoff: too big → each cell holds thousands of drivers
+(back to scanning); too small → must check many rings. Real systems pick
+resolution per zone density (downtown fine, countryside coarse).
+
+### Deep dive 2: The matching handshake — no double-booking
+
+The race: two riders request at the same instant; both queries return
+Driver 42 as the best. He must get exactly **one** offer.
+
+```mermaid
+sequenceDiagram
+    participant M1 as Match for rider A
+    participant M2 as Match for rider B
+    participant L as Lock store
+    participant D as Driver 42
+    M1->>L: lock driver 42, 15s expiry
+    L-->>M1: acquired
+    M2->>L: lock driver 42
+    L-->>M2: DENIED, pick next driver
+    M1->>D: offer trip A
+    D-->>M1: accept
+    M1->>L: confirm: driver on_trip
+```
+
+- A short-lived **distributed lock** (with automatic expiry so a crashed
+  matcher can't strand a driver) reserves the driver during the offer.
+- The final `available → on_trip` transition is a **conditional write** in
+  the trips DB — the true source of truth. The lock is an optimization;
+  the conditional write is the guarantee.
+- This is the "strong consistency where it counts" half of the system —
+  contrast with the deliberately sloppy location data.
+
+### Deep dive 3: Surge pricing
+
+Surge = per-cell price multiplier when demand outstrips supply.
+
+- A streaming job continuously aggregates, per cell:
+  open requests + predicted demand vs available drivers.
+- Multiplier ≈ f(demand ÷ supply), smoothed over minutes and capped —
+  smoothing prevents flickering prices between a rider seeing a quote and
+  confirming (quotes also **lock in** a price briefly: a small consistency
+  promise for fairness).
+- The point of surge isn't profit-per-ride; it's a **feedback controller**:
+  higher price → some riders wait → demand drops; drivers see the heat map
+  → drive toward the surge → supply rises → surge decays.
+
+### Deep dive 4: ETAs and the map
+
+"3 minutes away" is a graph problem: the road network is a graph (nodes =
+junctions, edges = road segments with live travel times learned from —
+guess what — the driver ping firehose). ETAs use shortest-path
+computation over that live-weighted graph, heavily precomputed and cached
+per city. The elegant loop: **driver GPS data is simultaneously the
+product (tracking), the matcher's input (nearby search), and the map's
+training data (traffic speeds).** One firehose, three uses.
+
+## 8. What breaks and how we handle it
+
+- **A location-shard (one city's index) dies** → replicas take over; worst
+  case the index is *rebuilt from live pings within ~10 seconds*, because
+  every driver re-reports every 4 s. Ephemeral data that refreshes itself
+  is wonderfully self-healing — call this out, interviewers love it.
+- **Driver's phone loses signal mid-trip** → last-known location shown
+  with a staleness indicator; trip state is unaffected (it lives in the
+  durable store). Prolonged silence → mark driver unreachable, notify
+  rider, safety workflows.
+- **Matcher crashes after locking a driver** → the lock's TTL expires and
+  the driver returns to the pool automatically. The rider's request
+  retries with another matcher. No manual cleanup.
+- **Offer storms on New Year's Eve** → request queues per city + surge
+  doing its economic job + degrade gracefully: increase match radius,
+  lengthen ETA promises — never drop requests silently.
+- **Payment fails at trip end** → the trip is already complete (ride
+  happened); payment retries async, rider owes on next booking. Never
+  block the physical world on a payment gateway.
+- **Split-brain on trip state** (two services think they own a trip) →
+  the trips DB's conditional writes make one winner; the state log makes
+  every transition auditable.
+
+## 9. Tradeoffs and alternatives
+
+- **Freshness vs write load:** ping every second = 4× the load for
+  precision nobody needs; every 30 s = drivers teleport on the map. 3–5 s
+  with client-side interpolation (the app animates the car smoothly
+  between pings) is the sweet spot — the smooth car you see is partly
+  animation.
+- **In-memory locations vs durable writes:** losing 10 seconds of
+  location data is a non-event (it re-streams); the RAM-speed reads
+  matching needs are non-negotiable. Perfect example of picking
+  durability level per data type, not per system.
+- **Cells vs exact geo-queries:** PostGIS-style exact radius queries are
+  more precise but can't take 1.25M updates/s. Cells are approximate
+  (neighbor rings can slightly over/under-reach) — precise enough,
+  massively cheaper.
+- **Greedy matching vs batch matching:** offering to the single nearest
+  driver is simple; batching a few seconds of requests and solving the
+  assignment jointly gives globally better pickup times (public research
+  direction for ride-hailing) at the cost of a small added wait and much
+  more complexity.
+- **City sharding** is a gift: riders in Mumbai never query Delhi's index.
+  Natural partition keys like this are rare — exploit them loudly.
+
+## 10. Final architecture summary
+
+One sentence: **ingest a firehose of driver GPS into an in-memory,
+city-sharded cell index; match riders by searching neighbor cells and
+ranking by road ETA; guard driver assignment with locks plus conditional
+writes in a durable trip store; and let surge act as a per-cell
+supply-demand thermostat.**
+
+```mermaid
+flowchart TB
+    D[5M driver apps] -->|1.25M pings per sec| GW[Gateways]
+    GW --> LS[Location svc] --> IDX[(In-memory cell index\nper city)]
+    LS --> AH[(History for analytics)]
+    RD[Rider apps] --> GW --> MS[Matching svc]
+    MS --> IDX
+    MS --> LK[(Driver locks)]
+    MS --> TS[Trip svc] --> TDB[(Trips DB\nstrongly consistent)]
+    IDX --> SG[Surge svc] --> MS
+    AH --> MAPS[Traffic + ETA models] --> MS
+    TS --> PAY[Payments]
+```
+
+## 11. Interview tips
+
+- **The signature question is "how do you find nearby drivers?"** Answer
+  with cells (geohash/H3/S2), neighbor-ring expansion, and the cell-size
+  tradeoff. Never say "query all drivers and sort by distance."
+- **Two consistency regimes in one system** is the senior-level frame:
+  locations = eventually consistent, in-memory, lossy-OK; trips and money
+  = transactional and strict. Say this sentence explicitly.
+- **Double-booking** is the standard follow-up — lock with TTL + atomic
+  conditional state transition.
+- Do the **firehose math out loud** (5M drivers ÷ 4 s = 1.25M writes/s;
+  but all live locations fit in 500 MB of RAM). Those two numbers reshape
+  the design and interviewers want to see you derive them.
+- Mention **straight-line vs road distance** (a driver across the river is
+  "near" but 20 minutes away) — small point, consistently impresses.
+- Don't drown in payments/ratings — confirm scope and spend your time on
+  location + matching, which is where this question is won.
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design Amazon — catalog, cart, checkout, and inventory at scale." href="/docs/module-14/06-amazon" />
+</Cards>

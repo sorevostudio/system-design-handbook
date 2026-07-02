@@ -1,0 +1,358 @@
+---
+title: "Design Netflix"
+description: Licensed-catalog streaming — Open Connect CDN, pre-positioning, microservices, and graceful failure.
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+Netflix streams movies and TV shows to over 250 million paying households.
+Unlike YouTube, nobody uploads anything — Netflix has a **small, known,
+professionally produced catalog** (thousands of titles, not billions).
+That single difference reshapes the whole design: Netflix knows *today*
+what people will watch *tonight*, so it can ship the video to servers near
+you **before you press play**.
+
+**Class-2 analogy:** YouTube is a library where anyone can donate any book,
+so nobody knows what will be asked for. Netflix is a school that prints
+its own small set of textbooks — and because it knows every class's
+timetable in advance, it delivers tomorrow's textbooks to every classroom
+cupboard **the night before, while the school is empty**. When class
+starts, the book is already within arm's reach. Nobody ever waits for a
+delivery van.
+
+## 2. Requirements
+
+> **You:** "Users browse a catalog, press play, and stream. Should I also
+> cover recommendations and continue-watching?"
+>
+> **Interviewer:** "Yes — browsing/recommendations matter a lot here, plus
+> the streaming path. Skip billing."
+>
+> **You:** "Catalog size — user-generated or curated?"
+>
+> **Interviewer:** "Curated. Order tens of thousands of titles, fully
+> controlled by Netflix."
+>
+> **You:** "Multiple devices per account, resume across devices?"
+>
+> **Interviewer:** "Yes. Pausing on TV and resuming on phone must work."
+>
+> **You:** "Offline downloads and live sports?"
+>
+> **Interviewer:** "Out of scope."
+
+**Functional requirements:**
+
+- Browse a personalized home page (rows of recommended titles)
+- Play a title with fast start and adaptive quality
+- Resume playback across devices ("continue watching")
+- Profiles per account; search the catalog
+
+**Non-functional requirements:**
+
+- **Playback must basically never fail** — this is a paid product; churn
+  follows buffering
+- **Personalization is the product** — the homepage sells the next hour
+  of viewing
+- **Global**, including places with weak internet
+- **Graceful degradation** — if recommendations break, show *something*
+  rather than an error (Netflix is famous for engineering this)
+
+## 3. Scale estimation
+
+**Users and viewing:**
+
+- ~250 million subscribers, assume ~100 million concurrent streams at
+  global peak evening hours (order of magnitude)
+- Average stream ~5 Mbps → peak bandwidth: 100,000,000 × 5 Mbps =
+  **500 Tbps globally**. Netflix has publicly stated it accounts for
+  ~15% of downstream internet traffic in some regions. Again: only a CDN
+  at ISP-depth can carry this.
+
+**Catalog storage (the shocker — it's small):**
+
+- ~20,000 titles × ~2 hours average × all quality versions ≈ a few hundred
+  GB per title fully encoded → **~2–5 PB for the entire catalog**.
+- Compare YouTube: multiple PB of *new* video *per day*. Netflix's whole
+  catalog fits comfortably on **one rack of storage servers** — so it can
+  be *copied everywhere*. This one estimate justifies the entire
+  pre-positioning strategy.
+
+**Control-plane traffic (browsing, not video):**
+
+- 250M users × ~20 homepage/API interactions/day ≈ 5B requests/day ≈
+  **~60,000 requests/second** to the API layer — big but ordinary; runs
+  happily on standard cloud (Netflix runs its control plane on AWS —
+  public knowledge).
+
+**Playback events:** each stream sends a heartbeat every few seconds
+(position, quality, errors): 100M streams × 1 event/5 s = **~20 million
+events/second** into the telemetry pipeline. This feeds "continue
+watching," recommendations, and ops dashboards.
+
+## 4. API design
+
+```http title="API design"
+GET  /homepage?profileId=p1        -> rows[] of ranked title lists
+GET  /titles/{titleId}             -> metadata, artwork, episodes
+POST /playback/start
+  body: { titleId, profileId, device }
+  -> { license, manifest_url, cdn_urls[] }    // DRM license + where to stream from
+
+POST /playback/heartbeat
+  body: { sessionId, position, bitrate, bufferHealth }   // every few seconds
+
+GET  /continue-watching?profileId=p1 -> titles with resume positions
+GET  /search?q=...                   -> titles[]
+```
+
+`playback/start` is the interesting one: the **steering** step. The
+control plane authenticates you, checks entitlement, issues a DRM license
+(**DRM** = digital rights management, the lock that stops copying), and —
+crucially — returns URLs pointing to the **best CDN servers for your
+specific ISP and location**.
+
+## 5. Data model
+
+```text title="Data model"
+titles
+  title_id, type: movie|series, name, synopsis, artwork_refs, maturity, genres[]
+
+episodes
+  episode_id, title_id, season, number, duration, manifest_ref
+
+profiles
+  profile_id, account_id, name, maturity_settings, language
+
+viewing_history            // append-heavy, powers resume + recommendations
+  profile_id, title_id, episode_id, position_seconds, updated_at
+
+homepage_cache             // precomputed personalized rows
+  profile_id, rows_json, generated_at
+
+cdn_catalog                // which edge box holds which files
+  server_id, location, isp, titles_stored[], health
+
+// Video files: encoded segments in object storage, replicated to edge boxes.
+```
+
+`viewing_history` is written by the heartbeat stream and read by
+"continue watching" — it's the bridge between the data pipeline and the
+product.
+
+## 6. High-level design
+
+Netflix's architecture famously splits into two halves:
+
+- **Control plane** (on AWS): everything *except* video bytes — login,
+  browsing, recommendations, playback licensing, telemetry. Hundreds of
+  microservices.
+- **Data plane** (Open Connect): Netflix's own CDN — thousands of storage
+  boxes placed inside ISP datacenters worldwide, serving **all** video.
+
+```mermaid
+flowchart TB
+    subgraph Control plane on AWS
+      API[API Gateway] --> MS1[User and Profile svc]
+      API --> MS2[Recommendation svc]
+      API --> MS3[Playback and Steering svc]
+      MS2 --> DS[(Data pipeline\nviewing events)]
+      MS3 --> LIC[DRM License svc]
+    end
+    subgraph Data plane Open Connect
+      OC1[Edge box inside ISP A]
+      OC2[Edge box inside ISP B]
+      FILL[Nightly fill\nfrom origin] --> OC1
+      FILL --> OC2
+    end
+    TV[Your TV] -->|browse, press play| API
+    MS3 -->|here is your nearest box| TV
+    TV -->|video segments| OC1
+```
+
+**The flow when you press play:**
+
+1. TV asks the control plane to start playback.
+2. Steering service picks the best Open Connect box for you — usually one
+   sitting **inside your own ISP's building**, sometimes just a few
+   kilometers away.
+3. TV fetches the manifest and streams segments (same adaptive-bitrate
+   mechanics as YouTube — see that case study) straight from that box.
+   Video bytes never touch AWS.
+4. Heartbeats flow back to the control plane, feeding resume position,
+   recommendations, and monitoring.
+
+**The flow at 4 AM (the secret sauce):** during off-peak hours, Open
+Connect boxes **pre-download** ("fill") the titles predicted to be popular
+in their region tomorrow — new releases, trending shows, regional
+favorites. Popularity prediction is easy when you control the catalog and
+the promotion schedule.
+
+## 7. Deep dives
+
+### Deep dive 1: Open Connect and pre-positioning
+
+Why build your own CDN instead of renting Akamai?
+
+- The catalog is only a few PB → **a single 200+ TB box can hold a huge
+  slice of what a region actually watches** (watching is concentrated on
+  recent/popular titles).
+- Netflix gives these boxes to ISPs **for free**. The ISP wins too:
+  Netflix traffic (a huge share of their load) stays inside their network
+  instead of crossing expensive internet links. Win-win, publicly
+  documented.
+- Filling happens on a schedule during off-peak — so pre-positioning
+  consumes bandwidth precisely when the network is idle.
+
+```mermaid
+flowchart LR
+    OR[(Origin storage\nfull catalog)] -->|4 AM fill\npredicted titles| B1[ISP box Mumbai]
+    OR -->|4 AM fill| B2[ISP box Paris]
+    OR -->|4 AM fill| B3[ISP box Sao Paulo]
+    U1[Viewer Mumbai] -->|8 PM stream| B1
+```
+
+Contrast with YouTube: unpredictable, unbounded catalog → must cache
+*reactively* on demand. Netflix: predictable, tiny catalog → cache
+*proactively*. **Same CDN concept, opposite filling strategy — this
+contrast is a fantastic interview line.**
+
+### Deep dive 2: The personalized homepage
+
+Nearly everything on the Netflix homepage is personalized: which rows
+appear, which titles are in them, their order, even **which artwork image**
+a title shows you (a public Netflix engineering topic — thriller fans may
+see a tense poster, romance fans see the couple).
+
+- Precompute offline: nightly/hourly pipelines (viewing history → ML
+  models) generate ranked rows per profile, stored in a cache.
+- Adjust online: at request time, blend in what you watched an hour ago,
+  remove finished titles, insert continue-watching.
+- If any of this fails, fall back to a **non-personalized popular-titles
+  page** — degraded, but never an error screen.
+
+### Deep dive 3: Microservices + designed-for-failure
+
+Netflix runs hundreds of microservices and is the most famous practitioner
+of **chaos engineering** — deliberately breaking things in production to
+prove resilience (their **Chaos Monkey** tool, publicly open-sourced,
+randomly kills servers during business hours).
+
+Key patterns they popularized:
+
+- **Circuit breakers** (their Hystrix library): if the recommendation
+  service starts failing, stop calling it — instantly serve a fallback
+  (cached or generic rows) instead of letting threads pile up waiting.
+- **Bulkheads:** isolate resources per dependency so one slow service
+  can't drown the whole API server.
+- **Fallbacks everywhere:** every call answers the question "what do we
+  show if this fails?" *before* it ships.
+
+```mermaid
+flowchart LR
+    API[API Gateway] --> R{Recs svc healthy?}
+    R -->|yes| RECS[Personalized rows]
+    R -->|circuit open| FB[Fallback: popular titles cache]
+    RECS --> PAGE[Homepage]
+    FB --> PAGE
+```
+
+### Deep dive 4: Continue watching across devices
+
+Pause on the TV at minute 43, open your phone, it offers minute 43.
+
+- Heartbeats every few seconds write `position` to `viewing_history`,
+  keyed by profile + episode.
+- Writes go through a queue to a replicated store (Netflix publicly uses
+  Cassandra heavily) — multi-region, so a profile in a household traveling
+  abroad still resumes correctly.
+- Precision tradeoff: heartbeat every 5 s means you may lose ≤ 5 s of
+  position on a crash. Totally acceptable — nobody notices rewatching 4
+  seconds. Cheap, robust, good enough beats perfect.
+
+## 8. What breaks and how we handle it
+
+- **An Open Connect box dies** → steering directs players to the next-best
+  box (same ISP cluster, then regional). The player itself also fails over
+  between the CDN URLs it was given. Viewers see, at worst, one quality
+  dip.
+- **A microservice degrades** → circuit breaker opens, fallback content
+  serves. The homepage silently becomes less personal instead of erroring.
+  This is *the* Netflix lesson: **degrade features, not availability.**
+- **An entire AWS region fails** → Netflix runs active-active across
+  regions and practices evacuating a region (publicly documented "regional
+  failover" drills): steer all traffic to surviving regions within
+  minutes. Streams in progress keep playing — video comes from Open
+  Connect, which doesn't depend on the failed region.
+- **New-season release night (a planned flood)** → pre-position the title
+  on every box beforehand; pre-scale the control plane. Predictability is
+  a superpower — use it.
+- **Heartbeat pipeline backs up** → resume positions go slightly stale;
+  playback unaffected. Telemetry is decoupled from the watch path by
+  design.
+
+## 9. Tradeoffs and alternatives
+
+- **Own CDN vs commercial CDN.** Owning costs hardware, ISP partnerships,
+  and an ops team — repaid at Netflix's traffic share, and it enables
+  the free-box-inside-ISP model no vendor offers. Below massive scale:
+  rent.
+- **Pre-position vs cache-on-demand.** Pre-positioning wastes disk on
+  wrong predictions but guarantees hits on release night. Only possible
+  because the catalog is small and controlled — YouTube *cannot* copy
+  this.
+- **Microservices vs monolith.** Hundreds of services buy independent
+  deploys and failure isolation for ~2,000+ engineers — at the price of
+  distributed-systems complexity (tracing, circuit breakers, chaos
+  testing as a necessity, not a hobby). For a 10-person team, a monolith
+  is the right call; Netflix's architecture is downstream of Netflix's
+  org size.
+- **Heavy precompute for personalization** trades compute cost and
+  staleness for instant page loads. The homepage is the storefront —
+  worth it.
+
+## 10. Final architecture summary
+
+One sentence: **a small, known catalog is pre-encoded and pre-positioned
+nightly onto Netflix-owned CDN boxes inside ISPs; a microservices control
+plane on AWS handles browsing, personalization, and steering; and every
+component has a rehearsed fallback so failures degrade quality rather
+than availability.**
+
+```mermaid
+flowchart TB
+    TV[Devices] --> GW[API Gateway]
+    GW --> P[Profiles] & REC[Recs + Homepage] & PB[Playback Steering]
+    REC --> C[(Precomputed rows cache)]
+    PB --> DRM[License svc]
+    TV -->|video| OCX[Open Connect box\ninside your ISP]
+    OR[(Origin catalog\nfew PB total)] -->|nightly fill| OCX
+    TV -->|heartbeats| T[Telemetry pipeline] --> VH[(Viewing history)] --> REC
+```
+
+## 11. Interview tips
+
+- **Lead with the catalog-size insight.** "The whole catalog is a few PB,
+  so it fits on a box — that makes pre-positioning possible, which is the
+  core difference from YouTube." That one contrast can carry the
+  interview.
+- Interviewers probe **push vs pull CDN filling** — know that Netflix
+  fills proactively at 4 AM based on predictions, YouTube caches
+  reactively.
+- **Graceful degradation** is the other favorite: circuit breakers,
+  fallbacks, Chaos Monkey. Give the concrete example "recs down → serve
+  popular titles, never an error."
+- Playback path vs browse path are **separate planes** — video never
+  flows through the API/AWS side. Draw them as two boxes.
+- If asked about consistency: everything here is eventually consistent
+  and that's fine — resume position off by 5 seconds is a non-event.
+- Bonus points: per-title encoding (Netflix publicly encodes each title
+  at settings tuned to its content — cartoons compress better than action
+  films), and A/B testing artwork.
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design Uber — live location, matching, and surge pricing." href="/docs/module-14/05-uber" />
+</Cards>

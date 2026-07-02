@@ -1,0 +1,335 @@
+---
+title: "Rate Limiter & Bloom Filter"
+description: A token gate that stops crowd-crush, and a doorman who says "definitely not" or "maybe" — two tiny blocks inside every giant system.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A **rate limiter** caps how many requests a caller may make per unit of
+time so no one can drown the system, and a **Bloom filter** is a
+tiny memory trick that answers "have I seen this before?" with either
+*definitely no* or *probably yes* — using almost no space.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Two gatekeepers stand at the entrance of a giant amusement park.
+
+**Gatekeeper 1: the token gate (rate limiter).** The most popular ride
+can safely run 10 people per minute. Without a gate, a school trip of 300
+kids rushes it at once — crush, chaos, ride breaks. So the park gives
+each visitor a small **bucket of tokens**: your bucket holds at most 5
+tokens, and one new token drops in every 12 seconds. Riding costs one
+token. Want 3 quick rides in a row? Fine — you saved tokens, spend the
+burst. Want to ride 50 times a minute? Impossible — your bucket refills
+at a fixed drip, and when it's empty the gate politely says **"wait a
+bit, then try again."** The ride never gets crushed, no matter how
+excited the crowd is, and normal visitors barely notice the gate exists.
+
+**Gatekeeper 2: the maybe-doorman (Bloom filter).** The park has a
+banned-visitors list with 10 million names, kept in a huge record room —
+checking it takes a slow walk to the back office. Looking up *every*
+visitor there would make the queue a mile long. So the doorman keeps a
+strange little card of, say, 100 stamp-boxes. When someone is banned,
+three boxes — chosen by a fixed rule from the letters of their name — get
+stamped. Now when a visitor arrives, the doorman checks their three
+boxes:
+
+- **Any box unstamped?** "You're **definitely not** on the banned list —
+  walk in." No trip to the record room. This happens for almost everyone.
+- **All three stamped?** "You're **maybe** on the list — please step
+  aside while we check the record room." Sometimes it's a real banned
+  person; sometimes it's an innocent visitor whose three boxes happen to
+  overlap with stamps from *other* names — a **false alarm**.
+
+The card can never miss a truly banned person (their boxes were
+definitely stamped), but it occasionally flags an innocent one. In
+exchange, a card the size of a postcard filters a list of 10 million
+names, and the slow record room is visited rarely.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+**A rate limiter** is a component (usually in the API gateway from
+Lesson 2, or a middleware) that tracks how many requests each caller —
+per user, per IP address, per API key — has made recently, and rejects
+the excess with HTTP status **429 Too Many Requests**, ideally with a
+`Retry-After` hint. Common algorithms:
+
+| Algorithm | Idea | Character |
+|---|---|---|
+| **Token bucket** | Bucket of capacity B, refilled at R tokens/sec; each request spends one | Allows short bursts, enforces average rate — the most common choice |
+| **Leaky bucket** | Requests queue and drain at a fixed rate | Perfectly smooth outflow, no bursts |
+| **Fixed window** | Count per clock window, e.g. 100 per minute | Simplest, but allows 2x bursts at window edges |
+| **Sliding window** | Count over the trailing 60 seconds | Accurate, slightly more work |
+
+In a system with many servers, counters can't live in each server's own
+memory (a caller would get a fresh allowance from every server) — so
+counts are kept in a shared fast store, typically **Redis**, with atomic
+increment operations.
+
+**A Bloom filter** is a probabilistic data structure: a fixed-size array
+of bits, plus k hash functions (formulas mapping any value to k bit
+positions). *Insert:* set the k bits for the value. *Query:* check the
+k bits — if **any bit is 0**, the value was definitely never inserted
+(**no false negatives, ever**); if **all are 1**, it was *probably*
+inserted (**false positives possible**, because other values' bits can
+overlap). You tune size and k for a target false-positive rate — e.g.,
+1% error for millions of items in a few megabytes. Two limitations:
+you can't list what's inside, and you can't delete (clearing a bit might
+erase someone else's evidence; *counting* Bloom filter variants fix this
+at extra cost). Classic uses: "is this username taken?", "is this URL
+malicious?", "is this key even present in that database file?" — anywhere
+a cheap "definitely no" avoids an expensive lookup.
+
+## 4. Why this exists
+
+<a id="why" />
+
+**Why rate limiters exist:**
+
+- **Self-defense.** Without a cap, one buggy client stuck in a retry
+  loop, one scraper, or one attacker (a DoS — *denial of service* —
+  attack, flooding you on purpose) can consume all capacity and take the
+  service down for everyone.
+- **Fairness.** Shared systems need to stop one heavy caller from
+  starving thousands of light ones.
+- **Cost control.** Every request costs compute and money; paid API
+  tiers ("1,000 calls/day free") are literally rate limiters as a
+  business model.
+- **Protecting fragile downstreams.** Your database or a third-party API
+  has a known safe ceiling; the limiter keeps traffic under it.
+
+**Why Bloom filters exist:** because "does X exist?" is asked millions
+of times per second in big systems, and *most answers are no*. Storing
+the full set in memory is too big; asking the disk or database every time
+is too slow. A Bloom filter answers the overwhelming "no" cases instantly
+in tiny memory, and only the rare "maybe" pays for the real lookup. It's
+a bouncer for expensive work.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+Both gatekeepers in one request path:
+
+```mermaid
+flowchart TB
+    U[Client] --> RL[Rate Limiter\ntoken bucket per user]
+    RL -->|has token| API[API Server]
+    RL -->|bucket empty| R429[429 Too Many Requests\nretry after 20s]
+    RL --- Redis[(Redis\nshared counters)]
+    API --> BF{Bloom Filter\nusername taken?}
+    BF -->|definitely no| OK[Create account\nno DB lookup needed]
+    BF -->|maybe yes| DB[(Database\nreal check)]
+    DB -->|actually free| OK
+    DB -->|actually taken| Taken[Ask for another name]
+```
+
+The limiter guards the front door; the Bloom filter guards the expensive
+database trip. Both exist to say cheap "no"s early.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A signup rush hits an app — watch both blocks work:
+
+1. **A user types a username** and the app checks availability on every
+   keystroke — thousands of checks per second across all users.
+2. **The rate limiter runs first.** The gateway does an atomic Redis
+   operation: "take one token from bucket `user:9931`." Tokens remain —
+   request passes. A bot hammering the endpoint 500 times a second
+   drains its bucket instantly and gets `429` + `Retry-After` — the
+   servers behind never even see that flood.
+3. **The Bloom filter runs next.** The server checks the k bit positions
+   for `"priya_2026"`. One bit is 0 → **definitely not taken**. Answer
+   returned in microseconds; the database was never touched. This is the
+   outcome for ~95% of checks.
+4. **A "maybe" case:** `"rahul"` hashes to bits that are all 1. Maybe
+   taken — or a false positive. Now, and only now, the database is
+   queried. It says taken. The user picks another name.
+5. **A false positive:** `"meena_x"` also hits all 1s purely by bit
+   overlap. The database is queried… and says *free*. Slightly wasted
+   lookup, correct final answer, user unharmed. The filter's occasional
+   "maybe" costs one query; its millions of "definitely no"s saved
+   millions.
+6. **On signup success,** the new username's bits are set in the filter
+   so future checks see it. Note the filter never *replaces* the
+   database's final word — it only shields it.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**GitHub's public API** rate limits are documented openly: authenticated
+callers get around 5,000 requests per hour, responses carry headers like
+`x-ratelimit-remaining`, and exceeding the cap returns an error until
+the window resets — a rate limiter as a public product contract. On the
+Bloom filter side, **Google Chrome** historically used one for Safe
+Browsing: a compact local filter over millions of known-malicious URLs,
+so most page loads got an instant local "definitely not malicious," and
+only "maybe" hits triggered a check against the full service. Storage
+engines like **Apache Cassandra** and RocksDB also ship Bloom filters
+per data file, skipping disk reads for keys a file definitely doesn't
+contain.
+
+*This is a simplified, educational summary based on public documentation
+and engineering write-ups — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Per-server counters behind a load balancer.** Ten servers, each
+  allowing "100/minute" from its own memory = a real limit of 1,000.
+  Counters must live in shared storage (Redis) to mean anything.
+- **Returning 429 with no `Retry-After`.** Clients that don't know how
+  long to wait just retry immediately — your own limiter now *causes* a
+  retry storm.
+- **Fixed windows at the boundary.** "100 per minute" measured per clock
+  minute lets a caller send 100 at 11:59:59 and 100 more at 12:00:00 —
+  200 in two seconds. Sliding windows or token buckets fix this.
+- **Rate limiting only by IP.** Thousands of legitimate users can share
+  one office or mobile-carrier IP (blocking them all), while attackers
+  rotate IPs freely. Combine user, key, and IP dimensions.
+- **Treating a Bloom filter "yes" as truth.** The filter's positive
+  means *maybe*. Banning users or refusing usernames on a filter hit
+  alone punishes innocent false positives. Always confirm positives
+  against the real store.
+- **Letting the filter overfill or trying to delete.** A filter sized
+  for 1M items degrades badly at 10M (false positives soar), and
+  deleting isn't supported — plan capacity, and rebuild the filter
+  periodically from the source of truth.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** No rate limiter beyond maybe a login-attempt cap
+(security, not scale), and a plain database index answers "username
+taken?" instantly. Skip both blocks — simplicity wins.
+
+**10,000 users:** First bad actors and buggy clients appear. Add a
+simple middleware limiter with Redis counters at the gateway — a day of
+work that prevents your first outage-by-scraper. The database still
+handles existence checks fine.
+
+**1,000,000 users:** Both blocks become real infrastructure. Rate
+limiting is now *layered* — a coarse per-IP cap at the edge, per-user
+token buckets at the gateway, and per-service budgets inside (protecting
+the payments service from the search service's bugs) — with rules tuned
+per endpoint: login attempts get a strict 5/minute, feed reads a generous
+1,000/minute. The Redis limiter cluster itself must scale (consistent
+hashing from Lesson 5 spreads the counters). Meanwhile existence checks
+hit millions/second, so Bloom filters appear in front of user lookup,
+cache, and storage layers; they're rebuilt nightly from the database and
+sized with headroom. At this scale, both blocks are also *observed*
+(Module 12): dashboards track 429 rates and filter false-positive rates,
+because a mis-tuned gatekeeper silently turns away real customers.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Rate limiter: protection vs friction.** Every cap that stops abusers
+  will occasionally stop a legitimate power user or a spiky-but-honest
+  client. Too strict loses customers; too loose loses uptime. Limits are
+  a product decision, not just an engineering one.
+- **Accuracy vs cost in algorithms.** Fixed windows are cheap and
+  boundary-leaky; sliding windows are accurate and costlier; token
+  buckets balance both but need per-caller state in shared storage —
+  which adds a Redis dependency to your hottest path (and a graceful
+  fallback decision when Redis is down: fail open and allow, or fail
+  closed and block?).
+- **Bloom filter: memory vs certainty.** A few megabytes filter
+  hundreds of millions of items — but answers become "definitely no /
+  probably yes." When false positives are unacceptable *and* unverifiable,
+  a Bloom filter is the wrong tool.
+- **Speed vs freshness.** A filter is a snapshot; new inserts must be
+  added and deletions require rebuilds or counting variants. If the
+  underlying set changes rapidly, keeping the filter honest becomes its
+  own job.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Design a rate limiter"* or *"When would you
+use a Bloom filter?"* — here's a clean, spoken answer:
+
+> "For a rate limiter, I'd use the token bucket algorithm: each caller
+> gets a bucket with a capacity and a steady refill rate, each request
+> consumes a token, and an empty bucket means we return 429 with a
+> Retry-After header. It allows natural short bursts while enforcing the
+> average rate. Since the API runs on many servers, the counters live in
+> Redis with atomic operations, keyed per user or API key — per-IP alone
+> is too coarse. I'd apply it at the API gateway so excess traffic is
+> rejected before touching application servers, with different limits
+> per endpoint, and decide explicitly whether to fail open or closed if
+> Redis is unavailable. A Bloom filter solves a different problem:
+> membership checks at scale. It's a bit array with k hash functions —
+> if any bit is zero the item is definitely absent, if all are set it's
+> probably present, with a tunable false-positive rate and no false
+> negatives. So it's perfect as a cheap front guard before expensive
+> lookups — username availability, malicious-URL checks, or skipping
+> disk reads in storage engines — as long as every 'maybe' is confirmed
+> against the real store, and knowing it can't enumerate members or
+> support deletes without a counting variant."
+
+Interviewers are listening for: distributed counters (not per-server),
+burst handling, the 429/Retry-After contract — and for Bloom filters,
+the exact asymmetry: *no false negatives, some false positives*.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Be the gatekeeper for a small URL-shortener API:
+
+1. Set token-bucket numbers for two endpoints: "create short link" and
+   "open short link." Give each a capacity and refill rate, and one
+   sentence on why they differ.
+2. Your API runs on 4 servers. Explain in two sentences why each server
+   keeping its own counters breaks your limits, and where the counters
+   should live.
+3. Users ask "is this custom alias taken?" 1,000 times/second, and 97%
+   of aliases are free. Describe how a Bloom filter changes the load on
+   the database, and what happens on a false positive, step by step.
+4. A teammate proposes *deleting* released aliases from the filter.
+   Explain in one sentence why a plain Bloom filter can't do that safely.
+5. Bonus: your Redis limiter store crashes at peak. Choose fail-open or
+   fail-closed for the "open short link" endpoint, and defend it in one
+   sentence.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Tokens stop the crush. Stamps say 'definitely not.'"**
+
+The rate limiter is the token gate — spend from a dripping bucket, and
+the ride never gets crushed. The Bloom filter is the maybe-doorman — an
+unstamped box means *definitely not inside*, all-stamped means *go check
+properly*. Two postcard-sized guards, standing in front of every giant
+system you'll ever design.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the two gatekeepers story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 14: Company Case Studies — see all these patterns inside WhatsApp, Netflix, and Uber."
+    href="/docs/module-14"
+  />
+</Cards>

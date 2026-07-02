@@ -1,0 +1,284 @@
+---
+title: "Design Razorpay/Stripe"
+description: A payment system that never loses or duplicates money — idempotency keys, double-entry ledgers, webhooks, and reconciliation.
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+Stripe and Razorpay are **payment gateways**: the invisible layer between an online shop and the banking world. When you tap "Pay ₹499" in any app, the app doesn't talk to your bank — it talks to a gateway, which talks to card networks, banks, and UPI on the app's behalf, then tells the shop "paid!" and later actually moves the money to the shop's bank account. The whole product is one promise: **money is never lost, never duplicated, and every paisa can be accounted for.**
+
+**Class-2 analogy:** Think of the school fee counter clerk. You hand her ₹500 for the picnic. She does three things, always in the same order: takes the money, writes it in her big register ("Received ₹500 from Prince, picnic fee"), and gives you a numbered receipt. If the fire alarm rings halfway, the register tells everyone exactly what happened. And if you accidentally come twice with the same receipt slip, she checks the register and says "already paid, beta" — she never takes your money twice. A payment system is that clerk, made of software, handling millions of students at once. The **register** and the **"already paid" check** are the two heroes of this whole chapter.
+
+## 2. Requirements
+
+> **You:** Are we the gateway itself — merchants integrate our API, we talk to banks and card networks?
+> **Interviewer:** Yes. Merchant-facing API, bank-facing connectors.
+>
+> **You:** Which payment methods?
+> **Interviewer:** Cards and UPI are enough to design around. Others plug in similarly.
+>
+> **You:** Refunds and payouts — moving money *to* merchants — in scope?
+> **Interviewer:** Refunds yes. Payouts/settlement: cover the ledger side, skip the banking file formats.
+>
+> **You:** The classic question: a merchant retries a payment request because the network timed out. Can the customer be charged twice?
+> **Interviewer:** That must be impossible. Make it impossible, and show me how.
+>
+> **You:** Consistency vs availability — I'll assume we always choose consistency for money, even if it means failing a request.
+> **Interviewer:** Correct instinct. A failed payment is annoying; a doubled payment is a scandal.
+
+**Functional requirements:**
+
+- Merchant creates a **payment intent**; customer completes payment (card/UPI)
+- We route to bank/card-network, capture the result, notify the merchant (API + webhooks)
+- Refunds (full and partial)
+- An internal **ledger** recording every money movement, always balanced
+- Merchant dashboard: payments, balances, settlements
+
+**Non-functional requirements:**
+
+- **Exactly-once money movement** in effect: retries, crashes, and duplicate requests must never double-charge or double-refund
+- Strong consistency on all money state; durability is absolute
+- High availability (every minute down is merchants losing sales) — but when forced to choose, **fail closed**: reject rather than guess
+- Auditability: regulators and merchant disputes require reconstructing any transaction's full history
+- Latency: a card payment feels fine under ~2 s; banks are the slow part anyway
+
+## 3. Scale estimation
+
+- Merchants: 1 million; payments: 100 million/day (large-gateway scale)
+- Average TPS = 100,000,000 ÷ 100,000 s = **~1,000 payments/sec**; festival-sale peak 10× → **~10,000/sec**
+- Honest observation: 10K TPS is *not* a big-data problem. Each payment is a few KB. 100M/day × 5 KB ≈ 500 GB/day ≈ **~180 TB/year** — very storable, and finance data is kept for years (regulatory retention), so plan for cold archival tiers.
+- Every payment produces **multiple ledger entries** (2–6), webhook deliveries (with retries), and bank round-trips — so internal write volume is ~5–10× the payment TPS.
+- The hard part is not volume. It's that **every single one of those 100 million daily operations must be individually, provably correct.** Say this in the interview: it reframes everything that follows.
+
+## 4. API design
+
+Modeled on the real Stripe/Razorpay shape:
+
+```http title="API design"
+POST /v1/payment_intents        (Idempotency-Key: <merchant-generated-uuid>)
+     { amount: 49900, currency: "inr", order_ref: "ord_123" }
+     → { id: "pi_abc", status: "requires_payment", client_secret: ... }
+
+POST /v1/payment_intents/pi_abc/confirm     (Idempotency-Key: ...)
+     { method: "card", card_token: "tok_xyz" }
+     → { status: "processing" | "succeeded" | "failed" }
+
+GET  /v1/payment_intents/pi_abc             → current status (poll-safe)
+
+POST /v1/refunds                (Idempotency-Key: ...)
+     { payment_intent: "pi_abc", amount: 20000 }
+
+GET  /v1/balance                → merchant's available / pending balance
+
+POST <merchant's URL>  ← our webhook: payment.succeeded, payment.failed,
+                          refund.processed ... (signed, retried, at-least-once)
+```
+
+Three deliberate shapes to call out:
+
+1. **Every money-writing endpoint requires an `Idempotency-Key` header.** Not optional. This is the API-level foundation of "never charge twice."
+2. **Card numbers never touch the merchant's servers** — the customer's browser sends card details directly to us and gets back a one-time `card_token`. This is what keeps merchants out of heavy card-security compliance (PCI DSS — the card industry's security standard).
+3. **Webhooks, not just responses,** carry the final truth — because payments finish asynchronously (banks are slow, UPI waits for the user's approval) and merchant servers miss responses.
+
+## 5. Data model
+
+**`payment_intents`** — the customer-facing state machine
+
+| Field | Notes |
+|---|---|
+| id | pi_… |
+| merchant_id, amount, currency | amount in **minor units** (paise/cents, integers — never floats!) |
+| status | CREATED → PROCESSING → SUCCEEDED / FAILED |
+| method, bank_reference | |
+| created_at, updated_at | |
+
+**`idempotency_keys`**
+
+| Field | Notes |
+|---|---|
+| merchant_id + key | unique index — the whole trick |
+| request_hash | detect same-key-different-body misuse |
+| response_code, response_body | the stored reply to replay |
+| status | IN_PROGRESS / COMPLETED |
+| expires_at | keys kept ~24–48 h |
+
+**`ledger_accounts`** — merchant_available, merchant_pending, gateway_fees, bank_settlement, customer_funds_in_transit, …
+
+**`ledger_entries`** — ⭐ append-only, the register
+
+| Field | Notes |
+|---|---|
+| entry_id | |
+| transaction_id | groups the legs of one movement |
+| account_id | which account this leg touches |
+| direction + amount | DEBIT or CREDIT, positive integer |
+| created_at | |
+| **no UPDATE, no DELETE — ever** | corrections are new reversing entries |
+
+**`refunds`**, **`settlements`**, **`webhook_deliveries`** (endpoint, event, attempt count, next_retry_at, delivered_at).
+
+Storage: a relational, ACID database, sharded by `merchant_id` (a payment's intent, idempotency key, and ledger legs can commit in one local transaction). Ledger partitions by month for archival.
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    M[Merchant server] --> GW[API Gateway\nauth, rate limits]
+    CB[Customer browser\ncard fields] -- tokenize --> TK[Token Vault\nPCI zone]
+    GW --> ID[Idempotency Layer]
+    ID --> PS[Payment Service\nstate machine]
+    PS --> DB[(Payments DB\nACID, by merchant)]
+    PS --> LG[Ledger Service] --> LDB[(Append-only Ledger)]
+    PS --> RT[Bank Router]
+    RT --> B1[Card networks]
+    RT --> B2[UPI rails]
+    PS --> Q[Event Queue]
+    Q --> WH[Webhook Dispatcher] -.signed events, retries.-> M
+    REC[Reconciliation Jobs\nbank files vs ledger] --> LDB
+```
+
+**Walk through ₹499 on a card:**
+
+1. Merchant's server calls `POST /payment_intents` with an idempotency key → we create `pi_abc` (state CREATED) and store the key+response atomically.
+2. Customer's browser sends the card straight to our **token vault** (an isolated, high-security subsystem) and gets `tok_xyz`.
+3. Merchant confirms the intent. The **idempotency layer** checks the key; new key → proceed, and mark it IN_PROGRESS.
+4. Payment service moves the state machine to PROCESSING, writes ledger entries for "funds in flight," and asks the **bank router** to authorize via the card network. This external call takes 0.5–2 s and can time out — the state machine is built to absorb that.
+5. Bank says approved → transaction: intent → SUCCEEDED, ledger legs posted (deep dive 2), idempotency record completed with the final response.
+6. `payment.succeeded` event → queue → **webhook dispatcher** signs and delivers to the merchant, retrying with backoff until acknowledged.
+7. Days later, the **settlement** process pays the merchant's bank account, and **reconciliation** proves our ledger matches the bank's files to the paisa.
+
+## 7. Deep dives
+
+### Deep dive 1: Idempotency keys — making retries harmless
+
+**The problem:** merchant calls "charge ₹499," the network drops the *response*. Did it work? The merchant cannot know. If they don't retry, maybe nobody was charged and the order is lost. If they do retry, maybe the customer pays twice. Timeouts make "did my write happen?" fundamentally unknowable from the client side — so the *server* must make retries safe.
+
+**The mechanism:** the client generates a unique key per logical operation (one checkout = one key, reused across all its retries). Server-side:
+
+1. `INSERT` the key into `idempotency_keys` with a **unique constraint**. This insert is the atomic gate.
+2. Insert succeeded → you own the operation; execute it; store the response on the key row (same transaction as the state change).
+3. Insert hit the constraint → someone (an earlier attempt) owns it:
+   - status COMPLETED → **return the stored response**, byte-for-byte. Do nothing else.
+   - status IN_PROGRESS → the first attempt is still running → return `409 retry-later`. **Never run it concurrently.**
+
+```mermaid
+sequenceDiagram
+    participant M as Merchant
+    participant I as Idempotency Layer
+    participant P as Payment Service
+    M->>I: confirm pi_abc, key K1
+    I->>I: insert K1 — success, mine
+    I->>P: execute charge
+    Note over M: response lost in network!
+    M->>I: RETRY confirm, same key K1
+    I->>I: insert K1 — duplicate!
+    I->>M: replay stored response: succeeded
+    Note over M,P: one charge, two answers, zero drama
+```
+
+Sharp edges worth naming in an interview:
+
+- **Store the request hash** with the key; same key + different amount = merchant bug → reject loudly.
+- **The key row and the payment state must commit in the same DB transaction**, or a crash between them recreates the duplicate problem you were solving.
+- **Crash while IN_PROGRESS:** a janitor process re-drives stuck operations by *querying the bank* ("what happened to reference X?") — never by blindly re-charging.
+- The same discipline applies **downstream**: our calls to banks carry our own unique reference numbers, so *our* retries toward the bank are deduplicated too. Idempotency is turtles all the way down.
+
+### Deep dive 2: The double-entry ledger — money that always adds up
+
+A naive system stores a `balance` column and does `balance = balance + 499`. Six months later, a crashed process, a race, or a buggy refund makes balances subtly wrong — and there's **no way to know which number was right**. Finance solved this ~700 years ago: **double-entry bookkeeping.**
+
+Rules:
+
+- Money is never created or destroyed, only **moved between accounts**.
+- Every movement is recorded as at least one **debit** and one **credit**, and each transaction's debits must equal its credits — always.
+- Entries are **append-only**. A mistake is fixed by a new reversing entry, never by editing history.
+- A balance is not a stored fact; it's **the sum of an account's entries** (cached for speed, but recomputable — and therefore auditable — from scratch).
+
+Our ₹499 card payment (₹9 fee) posts as one balanced transaction:
+
+| Account | Debit | Credit |
+|---|---|---|
+| customer_funds_in_transit | ₹499 | |
+| merchant_pending | | ₹490 |
+| gateway_fee_revenue | | ₹9 |
+| **totals** | **₹499** | **₹499** |
+
+Settlement later moves ₹490 from `merchant_pending` → `merchant_bank_payout` (another balanced pair). A refund is a new balanced transaction in reverse — not a deletion.
+
+Why interviewers care so much: the ledger gives you a **global invariant** — sum of all debits = sum of all credits, at every instant. Any bug anywhere (double webhook, crashed worker, race) surfaces as an imbalance you can *detect mechanically*, hour by hour. Balance-column systems fail silently; ledger systems fail loudly. In payments, loud failure is a feature.
+
+<Callout type="warn">
+**Also: integers only.** Store amounts in the smallest unit (paise, cents) as integers. Floating-point money (`0.1 + 0.2 = 0.30000000000000004`) is an instant-fail answer in a payments interview.
+</Callout>
+
+### Deep dive 3: Talking to banks — the outside world is flaky and slow
+
+Banks and card networks time out, return "unknown," go down for maintenance at 2 AM, and answer some questions only via **end-of-day files**. Design for it:
+
+- **The three-outcome model:** every bank call returns success, failure, or **unknown** (timeout). Unknown is a real state — park the payment in PROCESSING and resolve it by *status inquiry* to the bank, or by reconciliation. Never map unknown to failure (customer might be charged!) or success.
+- **Circuit breakers per bank connector:** when a bank starts timing out, stop hammering it — fail fast or route around (for cards, retry via an alternate acquiring bank; smart routing is a genuine Razorpay/Stripe selling point).
+- **Reconciliation (the safety net):** every day, ingest the banks' settlement files and diff them against our ledger, transaction by transaction. Three diff cases: we say paid & bank says paid → ✅; bank says paid & we say failed/unknown → repair our state (and trigger the merchant webhook we owed); we say paid & bank silent → investigate, possibly refund. Public payment-engineering blogs are unanimous: **recon is where correctness is *proven*, not assumed.**
+
+### Deep dive 4: Webhooks — telling merchants the truth reliably
+
+The merchant's server missed our response, or the payment finished async. Webhooks carry the final word — and delivering them is its own mini-system:
+
+- **At-least-once delivery with exponential backoff** (retry over hours/days until the merchant returns 200). Merchants therefore may see duplicates → every event has a unique `event_id` and merchants must dedupe. We publish that contract loudly.
+- **Sign every payload** (HMAC with the merchant's secret) so merchants can verify it's really us — unsigned webhooks are a classic "fake payment confirmation" attack.
+- **Ordering isn't guaranteed** (retries reorder things). Events carry the full current object state, not just "something changed," so a stale event can be detected and ignored.
+- Merchant endpoints going down for a weekend must not clog the pipe: per-endpoint queues with independent backoff, plus a dashboard "redeliver" button.
+
+## 8. What breaks and how we handle it
+
+| Failure | Impact | Handling |
+|---|---|---|
+| Merchant retries after timeout | Double charge risk | Idempotency keys — stored response replayed; the flagship defense |
+| We time out waiting for the bank | Unknown money state | PROCESSING state + status-inquiry job + recon; never guess |
+| Crash after bank approved, before our commit | Bank charged, our DB ignorant | Recon repairs from bank files; status inquiry catches it sooner; ledger imbalance alarms fire |
+| Duplicate webhook processed by merchant | Merchant ships order twice | event_id dedupe contract + signed payloads |
+| Ledger service bug posts unbalanced entry | Corrupt books | DB constraint: transaction legs must sum to zero — reject at write time; hourly invariant checks as backstop |
+| One bank goes down | Payments via that bank fail | Circuit breaker + reroute to alternate acquirer; degrade that method, not the platform |
+| DB primary failover mid-payment | In-flight transactions | Synchronous replication (no acknowledged money-write can be lost); clients + internal jobs retry idempotently |
+| Insider/fraud tampering | Trust catastrophe | Append-only ledger + audit trails + separation of duties; history that can't be edited can't be quietly falsified |
+| Traffic 10× on sale day | Latency | Stateless services autoscale; per-merchant rate limits; the DB work per payment is small and indexed — protect it, don't bypass it |
+
+## 9. Tradeoffs and alternatives
+
+- **Consistency over availability, explicitly.** During a network partition we reject payments rather than risk doubles. This is the opposite of a social feed's choice — and interviewers want to hear you *choose differently because the domain demands it*.
+- **Sync response vs async webhook truth.** Purely synchronous APIs are simpler for merchants but lie under timeouts; webhook-driven truth is operationally heavier but honest. Real gateways do both: optimistic response + authoritative events.
+- **One ACID DB per shard vs distributed transactions.** Sharding by merchant keeps each payment's writes single-shard — deliberately avoiding cross-shard two-phase commit. Cross-merchant flows (marketplace splits) go through the ledger as multiple balanced transactions instead.
+- **Ledger as source of truth vs balance columns.** Ledger costs more writes and makes "current balance" a derived value needing caching. Worth every rupee: auditability, invariant checking, regulatory compliance. Balance columns are acceptable only as *caches of* the ledger.
+- **Build bank connectors vs aggregate through another gateway.** A startup should absolutely sit on Stripe/Razorpay rather than integrate banks; the moat of a gateway *is* those hundreds of connectors + recon machinery. Know which side of the API you're designing.
+
+## 10. Final architecture summary
+
+One breath: **an idempotency gate in front, a state machine in the middle, an append-only double-entry ledger underneath, and reconciliation behind everything.** Retries replay stored responses instead of re-charging; bank calls have three outcomes and "unknown" is handled, not feared; every money movement is balanced ledger legs that must sum to zero; webhooks deliver signed truth at-least-once; and daily recon against bank files proves — not hopes — that the books are right.
+
+```mermaid
+flowchart TB
+    M[Merchants] --> G[Gateway + Auth]
+    G --> I[Idempotency Gate\nunique key, replay]
+    I --> S[Payment State Machine]
+    S --> D[(ACID Payments DB)]
+    S --> L[(Double-entry Ledger\nappend-only, sums to zero)]
+    S --> R[Bank Router\ncircuit breakers] --> BK[Banks, Cards, UPI]
+    S --> E[Events] --> W[Webhooks\nsigned, retried] -.-> M
+    BK -- daily files --> RC[Reconciliation] --> L
+    V[Token Vault\nPCI isolated] --> S
+```
+
+## 11. Interview tips
+
+1. **Lead with the two pillars: idempotency keys and the double-entry ledger.** This exact question is usually a test of whether you know these two patterns; everything else is supporting cast.
+2. **Walk the timeout scenario unprompted:** "merchant retries after a lost response" → unique-constraint insert, stored response replay, IN_PROGRESS handling. Being fluent in the *mechanism* (not just the buzzword) is what separates levels.
+3. **Say "append-only" and "debits equal credits" out loud,** and show one concrete balanced transaction with a fee — the little table above is worth drawing.
+4. **Treat "unknown" as a first-class bank-call outcome.** Candidates who map timeout→failure get the follow-up hammer; candidates who say "status inquiry + reconciliation" pass it.
+5. **Integers in minor units.** Small detail, instant credibility (or instant loss of it).
+6. **Expected follow-ups:** "How do refunds avoid exceeding the original amount?" (sum refund legs against the payment inside a transaction), "Exactly-once webhooks?" (impossible — at-least-once + consumer dedupe), "How would you add subscriptions?" (a scheduler creating intents, same idempotent core), "Marketplace split payments?" (more ledger legs, same invariant), and the CAP question — consistency, and be proud of it.
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design a Notification System — push, email, SMS at massive fanout." href="/docs/module-14/13-notification-system" />
+</Cards>

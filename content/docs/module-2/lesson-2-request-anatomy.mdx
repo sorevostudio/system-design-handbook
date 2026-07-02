@@ -1,0 +1,303 @@
+---
+title: "Anatomy of an API Call"
+description: The envelope, the letter, and the reply slip — request body, headers, and status codes.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+Every API call is a **letter sent through the post**: the envelope carries
+delivery instructions (headers), the letter inside carries your actual
+message (body), and the reply always comes stamped with a standard result
+code (status code).
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine sending a **parcel through the post office**.
+
+There are three separate parts, and each has its own job:
+
+**The writing on the outside of the parcel** — the address, "FRAGILE,"
+"this side up," the sender's name, the stamp showing postage was paid.
+The postman reads *only* this. He never opens the parcel. Everything he
+needs to deliver it correctly is written on the outside.
+
+**The thing inside the parcel** — the actual gift, the actual letter. This
+is the real content. Only the person receiving it opens and reads this.
+
+**The reply slip** — when the post office delivers (or fails to deliver),
+you get a standard printed slip: "DELIVERED," "ADDRESS NOT FOUND,"
+"RECEIVER REFUSED," "POST OFFICE CLOSED — TRY AGAIN." Notice these are
+*standard phrases*. Every post office in the country uses the same ones,
+so you instantly understand what happened without reading a long story.
+
+Now the key insight: **the outside and the inside are separate on
+purpose.** The postman can route thousands of parcels per hour precisely
+*because* he never has to open any of them. And the standard reply slips
+mean even a machine could sort the results: "delivered" slips in one pile,
+"try again" slips in another.
+
+**An API call works exactly like this: headers on the outside for
+handling instructions, the body inside for actual content, and a standard
+status code stamped on every reply.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+Every HTTP request and response has the same three-part anatomy:
+
+| Post office piece | HTTP piece | What it does |
+|---|---|---|
+| Writing on the outside of the parcel | **Headers** | Small labeled notes like `Content-Type: application/json` ("the body is JSON"), `Authorization: Bearer abc123` ("here's proof of who I am"), `Accept-Language: hi` ("reply in Hindi if you can") |
+| The thing inside the parcel | **Body** | The actual data — the new user you're creating, the message you're sending, usually written as JSON. GET requests typically have no body (you're only asking, not sending) |
+| The standard reply slip | **Status code** | A 3-digit number with a fixed meaning, identical across every API on Earth |
+
+Status codes come in **families** — the first digit tells you who's happy
+and who's at fault:
+
+- **2xx — Success.** `200 OK` (here's what you asked for), `201 Created`
+  (I made the new thing), `204 No Content` (done, nothing to send back).
+- **3xx — Redirect.** `301 Moved Permanently` (that thing lives at a new
+  address now — go there).
+- **4xx — Client's fault.** `400 Bad Request` (your request made no
+  sense), `401 Unauthorized` (I don't know who you are), `403 Forbidden`
+  (I know who you are, and you're still not allowed), `404 Not Found`
+  (that thing doesn't exist), `429 Too Many Requests` (slow down!).
+- **5xx — Server's fault.** `500 Internal Server Error` (I broke),
+  `503 Service Unavailable` (I'm overloaded or down for maintenance —
+  try again later).
+
+The 4xx/5xx split is the single most useful thing here: **4xx means "fix
+your request," 5xx means "the request was fine, the server failed."** A
+client should *not* retry a 400 (it will fail identically forever), but it
+often *should* retry a 503 (the server may recover in seconds).
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why not just stuff everything into the body and let each API invent its own
+error messages?
+
+- **Middleboxes need the outside.** Load balancers, caches, and proxies
+  sit between client and server and make routing decisions in
+  microseconds. They read headers *without parsing the body* — exactly
+  like the postman who never opens parcels. Put routing info inside the
+  body and every middlebox must open every parcel: slow and fragile.
+- **Standard codes let machines react.** Because `429` means "too many
+  requests" *everywhere*, a client library can automatically back off and
+  retry — without understanding anything else about your specific API.
+  Monitoring tools can graph "rate of 5xx responses" for *any* service on
+  day one.
+- **Separation lets each part evolve.** You can add a new header (say, a
+  tracing ID for debugging) without touching the body format, and
+  vice versa.
+
+Without these conventions, every client-server pair would need custom
+error-handling code — the post office would need a personal conversation
+about every single parcel.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    subgraph REQ[The request - a parcel going out]
+        M[Method + URL\nPOST /orders]
+        H[Headers - the outside\nContent-Type: json\nAuthorization: token]
+        B[Body - the inside\norder details as JSON]
+    end
+    REQ --> S[Server]
+    S --> RESP
+    subgraph RESP[The response - the reply]
+        SC[Status code - the slip\n201 Created]
+        RH[Response headers\nContent-Type: json]
+        RB[Response body\nthe created order]
+    end
+```
+
+Every API call you will ever make or receive — from any language, any
+framework, any company — has exactly this shape.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's the anatomy in action when you place a food order in an app:
+
+1. **The app assembles the request.** Method `POST`, URL `/orders`.
+   Headers: `Content-Type: application/json` (so the server knows how to
+   read the body) and `Authorization: Bearer <your token>` (proof of who
+   you are — Lesson 5). Body: `{ "restaurantId": 12, "items": [4, 9] }`.
+2. **A load balancer receives it first** and routes it by reading only
+   headers and URL — it never parses your order items.
+3. **The server checks headers before touching the body.** Bad or missing
+   token? It stops immediately and replies `401 Unauthorized` — the body
+   was never even read. This ordering saves work.
+4. **The server validates the body.** Item 9 doesn't exist on that menu?
+   Reply `400 Bad Request` with a JSON body explaining which field is
+   wrong.
+5. **All good:** the order is saved, and the reply is `201 Created` with
+   the new order in the response body, plus a header like
+   `Location: /orders/5501` saying where the new thing now lives.
+6. **Failure case, server side:** the database is down. The server replies
+   `503 Service Unavailable`, ideally with a `Retry-After: 30` header —
+   "try again in 30 seconds." Your app shows "please retry" *instead of*
+   silently placing the order twice (that danger is Lesson 6,
+   idempotency).
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Stripe**, the payments company, is famous among developers for how
+strictly and clearly its public API uses this anatomy. Its documentation
+spells out exactly which status codes mean what: `402` when a card is
+declined, `429` when you're sending requests too fast, `4xx` codes always
+paired with a JSON error body that names the exact parameter at fault.
+
+Because the codes are used consistently, developers write payment code
+that reacts automatically: retry on `5xx`, back off on `429`, show the
+user a message on `402`, and page an engineer if `500`s spike. The
+standard slips make the whole ecosystem programmable.
+
+*This is a simplified, educational summary based on Stripe's own public
+API documentation — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Returning `200 OK` for errors.** `200` with a body of
+  `{ "success": false }` is the classic sin. Every monitoring tool,
+  cache, and client library now believes the request succeeded.
+- **Confusing `401` and `403`.** `401` = "I don't know who you are"
+  (missing/invalid login). `403` = "I know exactly who you are, and the
+  answer is no." Mixing them up sends users to the wrong fix.
+- **Leaking secrets into headers or URLs.** URLs get logged everywhere
+  (server logs, browser history, proxies). Passwords or tokens in a URL
+  are effectively public. Sensitive proof-of-identity belongs in the
+  `Authorization` header over an encrypted connection.
+- **Ignoring `Content-Type`.** Sending JSON but declaring nothing, or
+  declaring the wrong type, causes servers to misread or reject perfectly
+  good bodies.
+- **Unbounded request bodies.** Accepting a 2 GB JSON body because no
+  size limit was set is an open invitation to crash your own server.
+- **Vague error bodies.** `400 Bad Request` with no explanation forces
+  every developer to guess. Pair the code with a body naming the broken
+  field.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Status codes feel like pedantry. Everything is `200` or
+`500`, errors are read by a human (you) in the logs. Fine.
+
+**10,000 users:** You add a load balancer and a cache. Suddenly the
+anatomy starts *working for you*: the cache stores responses based on
+headers (`Cache-Control: max-age=60` = "this answer is reusable for 60
+seconds"), and the load balancer removes servers that return `5xx` on
+health checks. None of this is possible if your codes and headers are
+sloppy.
+
+**1,000,000 users:** The anatomy becomes your nervous system. Dashboards
+graph 4xx vs 5xx rates — a 4xx spike means a buggy client release, a 5xx
+spike means *your* system is failing: two totally different emergencies,
+distinguishable in one glance only because the codes are honest. `429` plus
+rate-limit headers protect you from abusive clients. Tracing headers follow
+one request across dozens of internal services. And at this scale, a
+single wrongly-cacheable header on a personalized response means showing
+one user's private data to another — headers are now a *correctness*
+problem, not a detail.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Standard codes vs precise meaning.** Only ~60 status codes exist for
+  infinite possible errors. `400` alone covers hundreds of situations —
+  which is why the convention is code-for-machines + body-for-humans.
+  Two channels, some duplication, but each audience gets what it needs.
+- **Rich headers vs request size.** Every header travels on *every*
+  request. Ten fat headers on millions of calls is real bandwidth. Keep
+  the envelope light.
+- **Strict validation vs forgiveness.** Rejecting any slightly-wrong body
+  with `400` keeps your data clean but frustrates integrators; accepting
+  sloppy input is friendly but corrupts data silently. Most mature APIs
+  choose strict, with excellent error messages as the consolation.
+- **Detailed errors vs security.** "Wrong password for user prince@x.com"
+  is helpful — and tells an attacker that the account exists. Public-facing
+  errors are often deliberately vaguer than internal ones.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Walk me through the parts of an HTTP request
+and how status codes should be used"* — here's a clean, spoken answer:
+
+> "Every HTTP request has three parts: the method and URL saying what
+> action on what resource; headers, which are metadata like content type,
+> auth tokens, and caching instructions — read by servers and middleboxes
+> without parsing the body; and the body, the actual payload, usually
+> JSON. The response mirrors this: a status code, headers, and a body.
+> Status codes are grouped by family — 2xx success, 3xx redirect, 4xx
+> client error, 5xx server error — and the 4xx/5xx split matters
+> operationally: 4xx means the client should fix the request and not
+> retry blindly, 5xx means the server failed and a retry with backoff is
+> reasonable. Using them correctly is what lets load balancers, caches,
+> retry logic, and monitoring work generically — a `200 OK` that actually
+> contains an error breaks all of that tooling silently."
+
+Interviewers are listening for: do you know headers exist **for the
+machines in the middle**, and do you understand codes as **operational
+signals**, not decoration?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Open the developer tools in your browser (right-click → Inspect → Network
+tab), then load any website and click on one request:
+
+1. Find the request **method** and **URL**.
+2. Read 3 request **headers** and write, in your own words, what each one
+   is telling the server.
+3. Find the **status code** of the response. Which family is it in, and
+   who does that family blame?
+4. Now design on paper: a user tries to delete someone *else's* comment in
+   your app. Which exact status code do you return, and what goes in the
+   error body? (Hint: you know who they are.)
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Headers outside, body inside, and the reply always comes stamped."**
+
+The postman never opens the parcel — that's headers. The receiver reads
+the letter — that's the body. And the standard reply slip — the status
+code — is what lets a million machines sort billions of results into
+"fine," "your fault," and "my fault" without reading a single letter.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the post office story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="GraphQL basics — asking for exactly the data you need."
+    href="/docs/module-2/lesson-3-graphql-basics"
+  />
+</Cards>

@@ -1,0 +1,354 @@
+---
+title: "Video Upload and Processing"
+description: A book printed in every size and language — chunked uploads, transcoding, and how a YouTube-style pipeline turns one video into hundreds of playable pieces.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+Video systems accept giant files **in small chunks**, then **transcode**
+each video — convert it into many qualities and formats, cut into
+few-second segments — so any device on any network can start playing it in
+under a second.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine an author finishes a **900-page handwritten manuscript** and brings
+it to a publisher.
+
+First problem: **getting it there.** The manuscript is too heavy to carry
+in one trip, and the author lives far away. So she mails it **one bundle of
+50 pages at a time**. If bundle 12 gets lost in the post, she re-sends
+*only bundle 12* — not the whole book. The publisher collects bundles in
+any order and assembles them at the end.
+
+Second problem: **one manuscript fits nobody.** Readers are all different:
+
+- Some want a big hardcover with large print.
+- Some want a small paperback for the train.
+- Some want a pocket edition that fits anywhere.
+- Some read in Hindi, some in Tamil, some in English.
+- Some are blind and need the audiobook.
+
+So the publisher's workshop takes the ONE manuscript and produces **many
+editions** — every size, every language. And cleverly, they don't print
+each edition as one glued block: they print it **chapter by chapter**, so a
+reader can start reading chapter 1 while chapter 30 is still on the press —
+and a train reader who suddenly gets a proper desk can switch from the
+pocket edition to the hardcover **at the exact chapter she reached**.
+
+- Mailing bundles = **chunked upload** (send a big file in resumable
+  pieces).
+- The workshop making every edition = **transcoding** (convert one video
+  into many qualities and formats).
+- Chapter-by-chapter printing = **segmentation** (cut video into small
+  pieces so playback can start immediately and switch quality mid-way).
+
+**Video systems are a publishing house: receive the manuscript in bundles,
+print every edition, ship it chapter by chapter.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+Video is just "image upload, but bigger," right? No — it's a different
+beast, and the vocabulary shows why:
+
+| Term | What it means in plain words |
+|---|---|
+| **Chunked / multipart upload** | Splitting a big file (a 2 GB video) into pieces of a few MB each and uploading them separately. Any piece that fails is retried alone. Object stores support this natively ("multipart upload"). |
+| **Resumable upload** | If the app closes or the network dies, the upload continues later from the last confirmed chunk instead of restarting from zero. |
+| **Codec** | The compression method used to squeeze video small — like H.264 (plays everywhere), or newer ones like VP9/AV1 (smaller files, but older devices can't play them). |
+| **Transcoding** | Decoding a video and re-encoding it into different codecs, resolutions (1080p, 720p, 480p, 360p...), and bitrates. Very CPU-heavy — often slower than the video's own length on one machine. |
+| **Bitrate** | How much data per second of video. Higher bitrate = better quality = needs a faster internet connection to watch smoothly. |
+| **Segment** | A small piece of the processed video, usually 2–10 seconds long — the "chapter." |
+| **Manifest** | A small text file (formats: **HLS** or **DASH**) that lists every available quality and every segment — the "catalog of editions and chapters." The player downloads this first. |
+| **Adaptive bitrate streaming — ABR** | The player watches your network speed and, segment by segment, picks the best quality you can handle — hardcover on Wi-Fi, pocket edition on 2G — switching seamlessly mid-video. |
+
+So "processing a video" really means: validate it → transcode it into a
+ladder of qualities → cut each quality into segments → generate the
+manifest → also make a **thumbnail** and preview images → store everything
+in the object store (Lesson 1) → update the metadata database.
+
+One more crucial idea: the transcoding work itself is **parallelized**. A
+one-hour video is split into small time-slices, hundreds of workers each
+transcode a few slices *at the same time*, and the results are stitched.
+That's how a platform can make a long video watchable within minutes of
+upload instead of many hours.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why can't we just store the uploaded video file and let people download it?
+
+- **Files are huge and networks are flaky.** A 2 GB upload over mobile
+  data *will* get interrupted. Without chunking and resume, users on slow
+  connections could literally never finish uploading. (This is also why
+  image-style "one PUT" uploads don't work here.)
+- **Devices disagree.** A phone from 2016, a smart TV, and a laptop
+  support different codecs and screen sizes. One file can't be right for
+  all of them.
+- **Networks vary second by second.** Your connection on a train swings
+  between great and terrible. Without adaptive bitrate, video would
+  constantly freeze to **buffer** (pause while downloading more). ABR
+  exists so playback degrades quality instead of stopping.
+- **Nobody waits for a download.** Users expect playback to start in
+  under a second. Small segments make that possible — the player grabs
+  segment 1 and starts playing while fetching segment 2.
+- **Transcoding is brutally expensive.** It's among the most CPU-hungry
+  things ordinary companies do. If it ran on your API servers, one viral
+  upload day would take your whole app down — so it *must* live in its own
+  worker fleet behind a queue (Module 6).
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    U[Creator uploads video] -->|chunks, resumable| OS[Object Store\nraw originals]
+    OS --> Q[Job Queue]
+    Q --> S[Splitter\ncuts video into time slices]
+    S --> W1[Worker 1\ntranscodes slices]
+    S --> W2[Worker 2\ntranscodes slices]
+    S --> W3[Worker N\ntranscodes slices]
+    W1 --> A[Assembler\nstitches and segments]
+    W2 --> A
+    W3 --> A
+    A --> OUT[Object Store\n1080p 720p 480p segments\nplus manifest and thumbnails]
+    A --> DB[(Metadata DB\nstatus, qualities, keys)]
+    OUT --> CDN[CDN\nnext lesson]
+    CDN --> V[Viewer's player\npicks quality per segment]
+```
+
+Read it top to bottom: one raw file in, a fan-out of parallel workers in
+the middle, and a whole *family* of files out — every quality, every
+segment, one manifest.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A YouTube-style upload, start to finish:
+
+1. **The creator's app starts a resumable upload session** with the
+   backend, then sends the video to object storage **chunk by chunk**
+   (say, 8 MB pieces). The app tracks which chunks are confirmed; if the
+   laptop sleeps overnight, tomorrow it resumes from chunk 214 of 250.
+2. **All chunks arrive; the store assembles them** into one raw object.
+   Metadata row status: `uploaded`. A job lands on the queue.
+3. **A validation worker inspects the file**: is it a real video? Which
+   codec, resolution, duration? Corrupt files are rejected *now*, with a
+   clear message to the creator — not discovered hours later.
+4. **The pipeline splits the video into time slices** and fans them out
+   to many transcoding workers in parallel. Each worker produces its
+   slices in every target quality (1080p, 720p, 480p, 360p...).
+5. **An assembler stitches the slices**, cuts each quality into 2–10
+   second **segments**, and writes the **manifest** listing everything.
+   It also grabs thumbnail frames.
+6. **Lower qualities finish first** (they're cheaper to compute), so the
+   video can go live in 480p within minutes, with 1080p and 4K appearing
+   later — you've seen exactly this on real platforms.
+7. **Metadata flips to `ready`**, segments flow out to the CDN
+   (Lesson 4), and a notification tells the creator "your video is live."
+8. **A viewer presses play:** the player fetches the manifest, checks the
+   network, starts with a modest quality for instant startup, then steps
+   up or down **per segment** as the connection changes.
+
+**Failure cases:**
+
+- *Chunk 214 fails:* retry chunk 214 alone. This is the whole point of
+  chunking.
+- *A transcoding worker dies mid-slice:* the queue re-issues just that
+  slice to another worker. Jobs are **idempotent** — re-running a slice
+  produces the same output.
+- *The viewer's network collapses mid-video:* the player drops to 240p
+  and keeps playing instead of freezing. Quality degrades; playback
+  survives.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**YouTube** receives hundreds of hours of video every minute — a number
+Google has cited publicly for years. Each upload is transcoded into a
+ladder of resolutions and multiple codecs (H.264 for universal
+compatibility; VP9 and AV1, codecs Google helped develop, for smaller
+files on supported devices). Google has publicly described splitting
+videos into chunks that are processed **in parallel across many
+machines** — and has even published details of building its own
+transcoding hardware chips (VCUs — Video Coding Units) because software
+transcoding at their scale cost too much CPU. It's also publicly
+observable that fresh uploads appear in low resolution first, with HD
+versions arriving minutes later — the "lower qualities finish first"
+pattern from our flow.
+
+*This is a simplified, educational summary based on Google/YouTube's
+public engineering publications and publicly observable behavior — not
+internal confidential detail.*
+
+The takeaway: at every scale, the shape is the same — **chunked in,
+parallel transcode, segmented out.** YouTube just runs it on custom
+silicon.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Single-shot uploads for big files.** A 2 GB upload as one request
+  will fail on real-world networks and restart from zero. Always chunk,
+  always resume.
+- **Transcoding synchronously or on API servers.** The most expensive CPU
+  work in your company does not belong anywhere near request handling.
+  Queue + dedicated workers, always.
+- **Storing and serving only the original file.** Half your users' devices
+  can't play it, and the other half buffer forever. Transcode into a
+  quality ladder.
+- **Skipping validation before transcoding.** Spending 30 minutes of
+  worker CPU on a corrupt or fake file — or worse, a malicious one crafted
+  to exploit video-processing libraries — before noticing. Validate first,
+  in a sandboxed worker.
+- **Segments too long or too short.** 60-second segments mean slow starts
+  and clumsy quality switching; 1-second segments mean huge per-request
+  overhead. The industry settles around 2–10 seconds for good reason.
+- **No progress feedback for creators.** Processing takes minutes. A
+  status field (`uploaded → processing → ready`, with percent done) turns
+  "is it broken?" into "it's working."
+- **Forgetting the audio.** Audio tracks are transcoded too (and often
+  stored separately so one audio file pairs with many video qualities).
+  Teams testing with muted clips discover this embarrassingly late.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** a handful of uploads a day. One worker machine running
+FFmpeg (the standard open-source transcoding tool) pulled from a queue is
+genuinely enough. Even here, keep it async — one 4K upload can pin a CPU
+for an hour.
+
+**10,000 users:** hundreds of uploads daily with evening spikes. Now you
+need a real worker *fleet* that autoscales on queue depth, priority lanes
+(a creator with a big audience shouldn't wait behind 500 hobby uploads),
+and parallel-slice transcoding so long videos don't take hours. Storage
+math gets real: every video stored in 5 qualities is roughly 2–3x the
+original's size, forever.
+
+**1,000,000 users:** thousands of uploads per hour. New realities:
+
+- **Cost dominates design.** Transcoding CPU and storage are now among
+  your biggest bills. You choose codecs by economics: AV1 costs far more
+  CPU to *encode* but produces ~30% smaller files — worth it only for
+  videos that will be watched millions of times. Popular videos get the
+  expensive treatment; long-tail videos get the cheap ladder.
+- **Per-title encoding.** Instead of one fixed quality ladder, analyze
+  each video: a static lecture slide deck needs far less bitrate than an
+  action scene at the same visual quality. Custom ladders per video save
+  huge bandwidth.
+- **Storage tiering.** Most videos get most of their views in the first
+  weeks. Old, rarely-watched qualities move to cold storage; some are
+  re-transcoded on demand if requested.
+- **Regional processing.** Creators upload to a nearby region to keep
+  chunk uploads fast, and processing runs where compute is cheapest.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **More qualities vs storage and CPU cost.** Every rung on the quality
+  ladder improves someone's experience and permanently increases storage
+  and transcode cost. Nobody stores every possible quality; everyone picks
+  a ladder.
+- **Better codecs vs device reach and encode cost.** AV1 saves bandwidth
+  forever but costs heavy CPU once and excludes old devices, so you keep
+  H.264 around too — meaning *more* copies, not fewer.
+- **Fast availability vs full quality.** Publishing at 480p in two minutes
+  beats publishing at 4K in two hours — but means early viewers get a
+  worse experience. Most platforms do both: go live low, upgrade quietly.
+- **Small segments vs overhead.** Shorter segments = faster startup and
+  nimbler quality switching, but more requests and more manifest
+  bookkeeping.
+- **Buy vs build.** Managed transcoding services cost more per minute but
+  zero engineering; your own FFmpeg fleet is cheaper at volume but is now
+  a system you operate at 3 AM. Start managed, build when the bill says
+  so.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asks, *"Design video upload and processing for a
+YouTube-like platform"* — here's a clean, spoken answer:
+
+> "Uploads go directly to object storage as resumable, chunked multipart
+> uploads, so multi-gigabyte files survive flaky networks and failed
+> chunks retry individually. A completed upload enqueues a processing
+> job. Workers first validate the file cheaply, then transcode it into an
+> adaptive-bitrate ladder — multiple resolutions and codecs — and I'd
+> parallelize by splitting the video into time slices processed across
+> many workers, so processing time doesn't scale with video length. Each
+> quality is segmented into a few-second pieces with an HLS or DASH
+> manifest, so players can start instantly and switch quality per segment
+> as bandwidth changes. Lower resolutions publish first for fast
+> availability, higher ones follow. Metadata — status, available
+> qualities, segment keys — lives in a database, and all segments are
+> served through a CDN. Everything is queued and idempotent, so worker
+> crashes just mean retried slices, and the transcoding fleet autoscales
+> on queue depth since it's by far the most CPU-intensive part of the
+> system."
+
+Interviewers are listening for: **resumable chunked upload, asynchronous
+parallel transcoding, adaptive bitrate with segments and a manifest, and
+cost awareness** — video questions are secretly cost questions.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design (on paper) the video pipeline for an **online course platform**
+where teachers upload 30–60 minute lectures:
+
+1. Sketch the pipeline stages from "teacher selects file" to "student
+   presses play," and mark which stages run in parallel.
+2. Pick a **quality ladder** (list 3–4 resolutions) and justify each rung:
+   who is it for? Would your ladder differ for slide-heavy lectures vs a
+   cooking course, and why?
+3. A teacher's upload dies at 80% on hotel Wi-Fi. Describe exactly what
+   your system does, chunk by chunk, when she reopens the laptop.
+4. Lectures older than 2 years get almost no views. Propose one rule to
+   cut their storage cost, and state what a student experiences if they
+   *do* open one.
+
+There's no single correct answer — the goal is to practice thinking in
+**chunks, ladders, segments, and cost**.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Mail it in bundles, print every edition, ship it chapter by chapter."**
+
+Chunked uploads get the manuscript in. Transcoding prints the hardcover,
+paperback, and pocket editions. Segments let readers start chapter 1
+immediately — and swap editions mid-book when their train reaches a
+tunnel. That's every video platform on Earth, in one sentence.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the publishing house story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the pipeline Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="CDN Delivery and Metadata — how Netflix gets those segments to your screen from around the corner."
+    href="/docs/module-7/lesson-4-cdn-delivery-and-metadata"
+  />
+</Cards>

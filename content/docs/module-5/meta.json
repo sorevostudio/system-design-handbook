@@ -1,0 +1,9 @@
+{
+  "title": "5. Load Balancing & Scaling",
+  "pages": [
+    "lesson-1-vertical-vs-horizontal-scaling",
+    "lesson-2-load-balancers-and-reverse-proxies",
+    "lesson-3-stateless-services-and-sticky-sessions",
+    "lesson-4-auto-scaling-and-health-checks"
+  ]
+}

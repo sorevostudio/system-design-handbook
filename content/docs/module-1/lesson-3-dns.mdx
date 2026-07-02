@@ -1,0 +1,332 @@
+---
+title: "DNS — The Internet's Phonebook"
+description: You remember names, not numbers — DNS is the system that turns instagram.com into a real server address.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+DNS (Domain Name System) is the internet's **phonebook** — it converts the
+names humans remember (`instagram.com`) into the IP addresses machines
+need (`157.240.23.174`).
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Think about how you **call your friend Aisha**.
+
+You don't remember Aisha's phone number. You remember her *name*. Your
+phone's **Contacts app** remembers the number for you:
+
+1. You tap "Aisha."
+2. The Contacts app looks up: Aisha → 98765 43210.
+3. The phone dials the *number* — because the phone network only
+   understands numbers, not names.
+
+Now imagine Aisha is famous and *everyone in the world* wants her number,
+and her number sometimes changes. One contacts app on one phone can't
+serve the whole planet. So imagine a smarter setup, like asking around in
+a big school:
+
+- First you check **your own diary** — did I write her number down
+  recently? If yes, done in one second.
+- If not, you ask the **class monitor**, who keeps the numbers everyone in
+  class asked for recently.
+- If the monitor doesn't know, the monitor asks the **school office**, and
+  the office knows exactly which *family* keeps Aisha's current number —
+  and asks them.
+- On the way back, **everyone writes the number down** in their own diary,
+  so the *next* person who asks gets it instantly, without disturbing the
+  family again.
+
+Two clever things are happening here:
+
+- **Nobody keeps the whole world's phonebook.** Each level only knows
+  where to ask next.
+- **Answers are remembered for a while** so the same question isn't asked
+  a million times.
+
+**DNS is exactly this: a worldwide, layered phonebook where your device
+asks upward until someone knows the answer, and everyone remembers the
+answer for a while on the way back.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+Mapping the pieces:
+
+| Phonebook piece | DNS piece | What it means |
+|---|---|---|
+| Aisha's name | **Domain name** | A human-friendly name for a service, like `instagram.com` |
+| Her phone number | **IP address** | The numeric address machines route to (Lesson 2) |
+| Your own diary | **Local cache** | Your device and browser remember recent lookups |
+| The class monitor | **Resolver** | A DNS server (usually run by your internet provider, or a public one like `8.8.8.8`) that does the hunting for you |
+| The school office | **Root and TLD servers** | Servers that don't know the final answer but know *who to ask next* — the root points to `.com`'s servers, `.com` points to Instagram's servers |
+| Aisha's family | **Authoritative server** | The server that holds the *official*, final answer for a domain — controlled by the domain's owner |
+| "Write it down for a while" | **TTL, Time To Live** | Every DNS answer comes with an expiry time — cache it this long, then ask again |
+
+Jargon, explained immediately:
+
+- **Domain name**: the name you buy and own, like `hyperbrain.ai`. Read it
+  right to left: `.ai` is the **TLD** (*top-level domain* — the last part,
+  like `.com`, `.in`, `.org`), `hyperbrain` is the name within it, and
+  `www` or `api` in front are **subdomains** — different doors into the
+  same property.
+- **Resolver**: the DNS server that does the multi-step hunt *on your
+  behalf* so your phone only has to ask one question.
+- **Cache** (pronounced "cash"): a temporary copy kept close by so you
+  don't have to fetch the same thing repeatedly. You'll meet caching
+  everywhere in this course (all of Module 4). DNS is the internet's
+  biggest caching success story.
+- **TTL (Time To Live)**: the "best before" time on a DNS answer, set by
+  the domain owner. Short TTL (60 seconds) = changes spread fast but
+  servers get asked more. Long TTL (24 hours) = fewer questions but slow
+  to change.
+
+Compare with what you already know: DNS answers *"what is the address for
+this name?"* while IP/routing (Lesson 2) answers *"how do packets reach
+that address?"*. DNS happens **once, before** the conversation; routing
+happens **for every packet during** it.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why not just share IP addresses directly?
+
+- **Humans are terrible at numbers.** `instagram.com` sticks;
+  `157.240.23.174` doesn't. Imagine TV ads saying "visit
+  142.250.183.14 today!"
+- **Addresses change; names shouldn't.** Companies move servers, switch
+  hosting providers, add regions. With DNS, they update the phonebook
+  entry, and the name everyone knows keeps working. Without it, every
+  address change would break the world's bookmarks.
+- **One name can map to many addresses.** DNS can hand different users
+  different IPs — sending Indian users to a Mumbai server and German users
+  to a Frankfurt one, or spreading users across many servers. The name
+  becomes a *flexible pointer*, not a fixed wire.
+- **No single phonebook could survive.** A single central name-server for
+  the whole internet would be one giant point of failure and one giant
+  bottleneck. The layered, cached, delegated design is what lets DNS
+  answer trillions of lookups a day.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The full hunt, when nothing is cached (the slow path that makes every
+later lookup fast):
+
+```mermaid
+flowchart TB
+    You[Your phone:\nwhat is instagram.com?] --> Cache{In local\ncache?}
+    Cache -- yes --> Done[Use saved IP\ninstantly]
+    Cache -- no --> Resolver[Resolver:\nthe class monitor]
+    Resolver --> Root[Root server:\nask the dot-com servers]
+    Root --> TLD[Dot-com TLD server:\nask Instagram's own servers]
+    TLD --> Auth[Authoritative server:\nofficial answer 157.240.23.174]
+    Auth --> Resolver2[Resolver caches it\nfor TTL seconds]
+    Resolver2 --> You2[Your phone gets the IP\nand caches it too]
+```
+
+The first person to ask pays for the whole hunt (often 20–120
+milliseconds). Everyone after them, until the TTL expires, gets the answer
+from a nearby cache in about 1 millisecond.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+You type `instagram.com` and press Enter:
+
+1. **Browser and phone check their own caches.** Looked this up recently?
+   Use the saved IP. Done. (This is the overwhelmingly common case.)
+2. **If not cached, your phone asks its resolver** — usually your internet
+   provider's DNS server, or a public one like `8.8.8.8` if you configured
+   it. One question: "IP for instagram.com, please."
+3. **The resolver checks *its* cache.** Thousands of other users probably
+   asked recently. If cached and not expired, answer immediately.
+4. **On a full miss, the resolver hunts top-down:** asks a **root server**
+   ("who handles `.com`?"), then the **`.com` TLD server** ("who handles
+   `instagram.com`?"), then Instagram's **authoritative server**, which
+   returns the official IP.
+5. **The answer travels back and gets cached at every step** — resolver,
+   phone, browser — each honoring the TTL.
+6. **Your browser now connects to the IP** and everything from Lesson 2
+   takes over. DNS's job is done.
+7. **Failure case — and it's a famous one:** if DNS fails, the app is
+   *unreachable even though every server is perfectly healthy*. The
+   restaurant is open, the food is ready — but the phonebook is missing,
+   so nobody can find it. This is why engineers joke: *"It's always
+   DNS."*
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Facebook's outage on October 4, 2021** is the most famous DNS story in
+recent memory. During routine maintenance, a faulty command disconnected
+Facebook's data centers from the internet — and as a side effect,
+Facebook's own DNS servers stopped announcing themselves. Suddenly, the
+phonebook entries for `facebook.com`, `instagram.com`, and `whatsapp.com`
+couldn't be looked up *anywhere*.
+
+For about six hours, billions of users got errors. The servers holding
+everyone's photos and messages were running fine — but no device on Earth
+could translate the names into addresses, so nothing could reach them. A
+bonus lesson from Facebook's own public postmortem: their *internal* tools
+and even door-badge systems reportedly depended on the same infrastructure,
+making the fix itself harder.
+
+*This is a simplified, educational summary based on Facebook's (Meta's)
+own public engineering postmortem and widespread public reporting — not
+internal confidential detail.*
+
+The takeaway for system design: DNS is a dependency **in front of**
+everything you build. If it fails, your uptime is zero, no matter how
+well-designed the rest is.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Forgetting DNS is cached when making changes.** You move your app to a
+  new server, update DNS, and half your users still hit the old server for
+  hours — because caches worldwide are honoring your old TTL. Pros lower
+  the TTL *in advance* of a planned move, then raise it after.
+- **Setting TTLs at extremes without thinking.** TTL of 10 seconds =
+  constant re-lookups, slower users, heavier load on your DNS. TTL of 48
+  hours = any emergency change takes two days to fully reach everyone.
+- **Treating DNS as instant.** A cold lookup can add 20–120 ms *before
+  your server even hears about the request*. On pages that pull from many
+  domains, that stacks up.
+- **Putting all name servers in one basket.** If all your authoritative
+  DNS lives on one provider and it goes down, your app vanishes (this has
+  happened publicly to major providers). Serious systems use redundant DNS.
+- **Assuming a DNS change "isn't a real deploy."** Some of the biggest
+  outages in history — including Facebook's — were triggered by network
+  and DNS-level changes. Phonebook edits deserve the same care as code.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** You buy a domain, point it at your one server's IP, and
+never think about DNS again. Any default settings work.
+
+**10,000 users:** Your users are spread across the country. You start
+caring about TTL: you want the freedom to switch servers quickly (shorter
+TTL) without making every user pay for constant lookups (longer TTL). You
+add a second name server for redundancy — losing DNS now means losing
+everything.
+
+**1,000,000 users:** DNS becomes an active **traffic-steering tool**, not
+just a phonebook:
+
+- **Geo-DNS:** users in India get the IP of your Mumbai servers; users in
+  Europe get Frankfurt. Same name, different answers by location.
+- **Health-aware answers:** if the Mumbai region dies, DNS stops handing
+  out Mumbai's IP and sends everyone elsewhere — DNS as an automatic
+  failover switch (within TTL limits — this is why failover-critical
+  records use short TTLs).
+- **Load distribution:** one name returning several IPs spreads users
+  across servers before a load balancer even gets involved.
+
+The humble phonebook grew into the **first decision point of your entire
+architecture** — the place where you choose *which* of your many front
+doors each user walks toward.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Long TTL vs short TTL.** Long = fast lookups, low DNS load, but slow,
+  painful changes and slow failover. Short = agile changes and fast
+  failover, but more lookups, more latency, more load. There is no
+  "correct" number — only a fit for how often you expect to change.
+- **Caching everywhere vs freshness.** The layered caching is *the reason*
+  DNS scales to the whole planet — and the same caching is the reason you
+  can never change an answer everywhere instantly. Speed and staleness
+  arrive together. (Remember this feeling: it returns in Module 4,
+  Caching.)
+- **Delegation vs trust.** No central phonebook means no central point of
+  failure — but it means trusting a chain of servers. Classic DNS answers
+  aren't verified, enabling spoofing attacks; fixes like DNSSEC (signed,
+  verifiable answers) add security at the cost of complexity.
+- **DNS-based routing vs precision.** Steering traffic with DNS is cheap
+  and global, but blunt — cached answers mean users move *eventually*, not
+  instantly, when you change your mind.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Walk me through how DNS works,"* — here's a
+clean, spoken answer:
+
+> "DNS translates human-readable domain names into IP addresses. When a
+> client needs to resolve a name, it first checks local caches — browser
+> and OS. On a miss, it asks a recursive resolver, which also checks its
+> cache, and on a full miss walks the hierarchy: a root server points it
+> to the TLD servers for `.com`, those point to the domain's authoritative
+> name servers, which return the actual record. Every answer carries a
+> TTL, and it's cached at each layer for that duration — that caching is
+> what lets DNS serve global traffic, and it's also why DNS changes
+> propagate gradually rather than instantly. At scale, DNS doubles as a
+> traffic-steering layer: geo-aware answers route users to nearby regions,
+> and health-checked records give you failover. And it's a critical
+> dependency — if DNS is down, your service is effectively down even if
+> every server is healthy, which is exactly what happened in Facebook's
+> 2021 outage."
+
+Interviewers are listening for: do you know **the resolution hierarchy and
+caching/TTL**, and do you see DNS as **both a dependency and a
+traffic-steering tool**?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+All of these are safe, read-only explorations:
+
+1. On a laptop, run `nslookup google.com` (works on Windows, Mac, Linux).
+   Run it three times — do you always get the same IP? Try
+   `nslookup facebook.com` too.
+2. Run `nslookup google.com` and then `nslookup google.com 8.8.8.8` (the
+   second asks Google's public resolver directly). Compare the answers.
+3. Pick any big site and imagine you're its engineer, about to move it to
+   new servers next Friday. Write a 3-line plan: what do you do to the TTL
+   *before* the move, *during*, and *after* — and why?
+4. Bonus thought: your app's login page loads fine, but only for users
+   whose resolver cached it before your DNS provider went down. What do
+   users see, in what order, as caches expire around the world?
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"DNS is the phonebook: nobody holds all of it, everybody remembers a
+page of it, and when it's lost, the whole city goes quiet."**
+
+Names for humans, addresses for machines, caches everywhere in between —
+and when something on the internet mysteriously breaks, say it with every
+engineer who came before you: *it's always DNS.*
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the contacts app and class monitor story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the DNS resolution diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="HTTP and HTTPS — the language of requests and responses."
+    href="/docs/module-1/lesson-4-http-https-request-response"
+  />
+</Cards>

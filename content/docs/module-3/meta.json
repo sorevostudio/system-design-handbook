@@ -1,0 +1,11 @@
+{
+  "title": "3. Databases",
+  "pages": [
+    "lesson-1-sql-vs-nosql",
+    "lesson-2-keys-indexes-joins",
+    "lesson-3-transactions-and-acid",
+    "lesson-4-replication-read-write-patterns",
+    "lesson-5-sharding-and-partitioning",
+    "lesson-6-choosing-the-right-database"
+  ]
+}

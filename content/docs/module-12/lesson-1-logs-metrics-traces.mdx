@@ -1,0 +1,340 @@
+---
+title: "Logs, Metrics & Traces"
+description: The three ways a system writes down what it is doing, so you can find problems without guessing.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+Logs, metrics, and traces are the **three ways a running system records what
+it is doing**, so that when something breaks in production, engineers can
+find the problem instead of guessing.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine a big school with 2,000 students. The principal sits in her office.
+She cannot personally watch every classroom, every corridor, and every
+student at once. So the school keeps **three kinds of records**:
+
+**The class register (= logs).** Every classroom has a register. Every
+event gets written down as one line: *"9:05 AM — Ravi arrived late."*
+*"10:30 AM — Class 4B went to the science lab."* Each line says **what
+happened and when**. If you want to know why Ravi missed the math test,
+you read the register lines around that time.
+
+**The thermometer chart at the nurse's office (= metrics).** The nurse
+doesn't write a story about every student. She just records **numbers over
+time**: how many students visited today, the average temperature of sick
+kids, how many bandages are left. One glance at the chart tells her,
+"Fevers are going up this week — something is spreading."
+
+**The CCTV cameras (= traces).** One day a lunchbox goes missing. The
+register says it existed at 9 AM and was gone at 1 PM — but not *where* it
+went. The CCTV lets the principal **follow one specific student's full
+journey** through the school: classroom → corridor → canteen → playground.
+Now she can see exactly where along the path things went wrong.
+
+Notice how the three records answer **different questions**:
+
+- Register (logs): *"What exactly happened, event by event?"*
+- Thermometer chart (metrics): *"How much? How many? Is it getting worse?"*
+- CCTV (traces): *"Where along the journey did this one case go wrong?"*
+
+A school with only a register drowns in pages. A school with only a
+thermometer chart knows fevers are rising but not who is sick. A school
+with only CCTV has hours of footage and no idea when to look. **You need
+all three, each doing its own job.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+First, one jargon word: **observability**. It simply means *"how easily can
+you understand what is happening inside a system by looking at what it
+outputs?"* Logs, metrics, and traces are often called the **three pillars
+of observability**.
+
+| School record | Software piece | What it really is |
+|---|---|---|
+| The class register | **Logs** | Lines of text the code writes as it runs: *"2026-07-02 21:14:03 — payment failed for order 8812, card declined."* Each line has a timestamp and describes one event. |
+| The thermometer chart | **Metrics** | Numbers measured over time: requests per second, error rate, CPU usage, response time. Cheap to store, perfect for graphs and alarms. |
+| The CCTV footage | **Traces** | A record of **one request's full journey** across all the servers it touched, with the time spent at each stop. |
+
+A few more words you'll hear, explained immediately:
+
+- **Structured logs**: instead of a free-text sentence, the log line is
+  written in a fixed format (usually JSON — a simple key-value text
+  format), like `{"time": "...", "level": "error", "orderId": 8812}`. This
+  lets machines search millions of lines instantly.
+- **Trace ID**: a unique random ID stamped onto a request when it first
+  arrives, and passed along to every server that handles it. Every log
+  line and every timing measurement carries this ID — that's how the
+  "CCTV footage" of one request gets stitched together.
+- **Span**: one segment of a trace — "the 40 milliseconds this request
+  spent inside the payment service" is one span. A trace is a chain of
+  spans.
+
+In a modern app, one user action (say, tapping "Place Order") might touch
+five different services: the API gateway, the order service, the payment
+service, the inventory service, and the notification service. Logs tell you
+what each one did. Metrics tell you how all orders are doing on average.
+The trace tells you where *this specific slow order* spent its time.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Because **production is not your laptop**. On your laptop, when something
+breaks, you can pause the program and inspect it line by line (this is
+called *debugging with a debugger*). In production:
+
+- The system is running on dozens of machines you can't pause — pausing
+  would stop the app for real users.
+- The bug may have happened **three hours ago**, for **one user out of a
+  million**, and left no visible mark except an angry tweet.
+- Users don't file useful bug reports. They say "the app is slow" — not
+  "the payment service's database connection pool was exhausted at
+  21:14:03."
+
+Without logs, metrics, and traces, fixing a production problem is like
+finding the missing lunchbox in a school with no register, no nurse's
+chart, and no cameras — pure guesswork. The running theme of this whole
+module: **good teams find out about failures from their own systems, not
+from their users' complaints.**
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+One user request flows through three services. Each service continuously
+sends its records to three collectors, and the engineer looks at all three:
+
+```mermaid
+flowchart TB
+    U[User taps\nPlace Order] --> A[Order Service]
+    A --> B[Payment Service]
+    B --> C[Inventory Service]
+    A -. writes .-> L[Log Store:\nevery event, line by line]
+    B -. writes .-> L
+    C -. writes .-> L
+    A -. numbers .-> M[Metrics Store:\ncounts and timings over time]
+    B -. numbers .-> M
+    C -. numbers .-> M
+    A -. trace ID 7f3a .-> T[Trace Store:\none request's full journey]
+    B -. trace ID 7f3a .-> T
+    C -. trace ID 7f3a .-> T
+    L --> E[Engineer]
+    M --> E
+    T --> E
+```
+
+Notice the dotted lines: recording happens **on the side**, constantly,
+whether or not anything is broken. That's the point — when trouble comes,
+the evidence already exists.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's how an engineer actually uses all three pillars, in order, when
+"checkout feels slow" reports start coming in:
+
+1. **Metrics first — is it real, and how big?** The engineer opens the
+   response-time graph. Yes: checkout time jumped from 300 milliseconds to
+   4 seconds at 9:12 PM. Metrics confirmed the problem and told them
+   *when* it started.
+2. **Metrics narrow it down.** Per-service graphs show the order service
+   and inventory service look normal, but the **payment service's**
+   response time exploded at exactly 9:12 PM. Now they know *which
+   service*.
+3. **Traces show where the time goes.** They pull up a trace of one slow
+   checkout. The trace shows the request spent 3.8 of its 4 seconds inside
+   one span: the payment service waiting on its database. Now they know
+   *which step inside the service*.
+4. **Logs explain why.** They search the payment service's logs around
+   9:12 PM for that trace ID and see hundreds of lines: *"connection pool
+   exhausted — waiting for a free database connection."* A deploy at 9:10
+   PM had accidentally lowered the pool size. Now they know *the cause*.
+5. **Fix and verify.** They roll back the deploy, then watch the same
+   metrics graph fall back to 300 milliseconds. The same tools that found
+   the problem confirm the fix.
+
+Metrics told them **that** and **when**. Traces told them **where**. Logs
+told them **why**. That's the standard investigation order, and it works
+because each pillar answers the question the previous one raised.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Google** faced this exact "where did this one request go?" problem at
+enormous scale, and in 2010 published a famous paper about its internal
+tracing system called **Dapper**. The core idea was simple: stamp every
+incoming request with a trace ID, pass the ID along to every service the
+request touches, and record a timed span at each stop — so any single slow
+request could be reconstructed end to end across thousands of machines.
+
+That public paper directly inspired the open-source tracing tools most
+companies use today — Twitter built **Zipkin** based on it, and the ideas
+eventually merged into **OpenTelemetry**, the open standard for emitting
+logs, metrics, and traces that much of the industry now shares.
+
+*This is a simplified, educational summary based on Google's publicly
+published Dapper research paper and the public history of open-source
+tracing tools — not internal confidential detail.*
+
+The lesson: even the biggest company in the world could not debug a
+distributed system by reading raw logs alone. They needed the third
+pillar — traces — badly enough to build it and tell the world how.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Logging everything at maximum detail, forever.** Logs cost money to
+  store and become impossible to search. Log meaningful events, not every
+  loop iteration.
+- **Logging nothing useful.** The opposite failure: a log line that says
+  *"Error occurred"* with no timestamp, no user ID, no request ID is
+  almost worthless at 3 AM.
+- **Unstructured logs.** Free-text sentences that a human can read but a
+  machine can't search. Use structured (key-value) logs so you can query
+  "all errors for order 8812" in one second.
+- **No trace ID passed between services.** Then each service's logs are an
+  island, and you can never follow one request across them. Stamp the ID
+  at the front door and pass it everywhere.
+- **Logging secrets.** Passwords, card numbers, and personal data must
+  never appear in logs — logs are widely readable inside a company and are
+  a classic source of data leaks.
+- **Collecting data nobody looks at.** Terabytes of logs with no habit of
+  reading them is just an expensive diary. Observability only counts if it
+  changes what you do.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One server. Logs go to a single file on that machine. When
+something breaks, you open the file and read it. Metrics are "I looked at
+the CPU graph my cloud provider gives me." Traces are unnecessary — there's
+only one service, so there's no journey to follow. This is genuinely fine.
+
+**10,000 users:** Now you have 5 servers. A user reports a bug — but which
+server handled their request? You can't open 5 files and guess. You need
+**centralized logging**: every server ships its logs to one searchable
+store. You start recording your own metrics (error rate, response time)
+instead of only CPU graphs.
+
+**1,000,000 users:** Fifty services, hundreds of machines, and new
+problems:
+
+- **Log volume explodes.** You may generate more gigabytes of logs per
+  hour than you can afford to keep. Teams set **retention rules** (keep
+  detailed logs 7 days, summaries 90 days) and log less at lower detail.
+- **Traces must be sampled.** Recording the full journey of *every* one of
+  a billion daily requests is too expensive. **Sampling** means keeping,
+  say, 1 in 100 traces — plus every trace that was slow or had an error.
+- **Metrics get a cardinality problem.** *Cardinality* means "how many
+  distinct label combinations you track." A metric split per-user for a
+  million users becomes a million separate time-series and melts the
+  metrics store. Track per-service and per-endpoint, not per-user.
+
+The tools change completely between 100 and 1,000,000 users, but the three
+questions never change: what happened, how much, and where.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Detail vs cost.** More logs and more traces mean faster debugging but a
+  bigger storage and processing bill. Every team ends up choosing a
+  sampling rate and a retention period — that's a budget decision, not
+  just a technical one.
+- **Sampling vs completeness.** Keeping 1 in 100 traces is cheap, but the
+  one weird request a user complains about may be in the 99 you threw
+  away. Many teams sample normal requests heavily but keep 100% of errors.
+- **Structured vs quick-and-dirty.** Structured logs are searchable and
+  machine-friendly but take discipline to write. Free-text logs are easy
+  today and painful forever after.
+- **Performance overhead.** Recording all this data slows the app itself —
+  usually by a tiny amount, but tracing every request with full detail can
+  measurably hurt latency. Observability is never free; it's just far
+  cheaper than being blind.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"What are logs, metrics, and traces, and when do
+you use each?"* — here's a clean, spoken answer:
+
+> "They're the three pillars of observability, and each answers a
+> different question. Logs are timestamped records of individual events —
+> they answer *what exactly happened* and are what you read to find a root
+> cause. Metrics are numeric measurements aggregated over time — request
+> rate, error rate, latency percentiles — they're cheap to store, ideal
+> for dashboards and alerting, and answer *how much and since when*.
+> Traces follow a single request across every service it touches using a
+> propagated trace ID, breaking the journey into timed spans — they answer
+> *where in a distributed path the time or failure occurred*. In practice
+> you investigate in that order: metrics tell you something's wrong and
+> when it started, traces localize it to a service and operation, and logs
+> from that service explain why. At scale you have to manage cost:
+> structured logs with retention limits, sampled traces, and controlled
+> metric cardinality."
+
+Interviewers are listening for: do you know the three answer **different
+questions**, and do you understand the **cost and sampling** realities at
+scale?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Take any small project you've built (even a to-do app), or imagine one, and
+on paper design its observability:
+
+1. Write **three log lines** you would emit for the action "user creates a
+   task" — one for success, one for a validation failure, one for a
+   database error. Give each a timestamp, a level (info/error), and a
+   request ID.
+2. List **four metrics** you'd record for the whole app (hint: how many
+   requests, how many fail, how long they take, and one resource number
+   like memory).
+3. Describe the **trace** of one "create task" request as a list of spans:
+   which components does it pass through, and which span do you predict
+   would be slowest?
+
+Then the key question: if users said "creating tasks is slow today," write
+down — in order — which of your three records you'd open first, second,
+and third, and why.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"The register, the thermometer, the CCTV."**
+
+Logs tell you **what happened**. Metrics tell you **how much and when**.
+Traces tell you **where along the journey**. One school, three records,
+three different questions — and a production system needs all three,
+because you can't debug what you never wrote down.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the school register, thermometer, and CCTV story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Dashboards & Alerts — turning all that data into a screen worth watching and an alarm worth waking up for."
+    href="/docs/module-12/lesson-2-dashboards-and-alerts"
+  />
+</Cards>

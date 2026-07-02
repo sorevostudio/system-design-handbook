@@ -1,0 +1,612 @@
+---
+title: "Design a Rate Limiter"
+description: "Token bucket, sliding windows, and distributed counting — how APIs politely say slow down."
+---
+
+A rate limiter is the part of a system that counts how many requests each
+caller makes, and blocks the ones who ask too much, too fast.
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+We are building a service that sits in front of an API and enforces rules
+like "each user may make at most 100 requests per minute." When someone
+crosses the limit, we don't crash, we don't slow the whole system down for
+everyone — we politely refuse that one caller with a clear message: "too
+many requests, try again in 20 seconds." This protects the API from abuse
+(bots hammering it), from accidents (a buggy script stuck in a loop), and
+from one noisy customer starving everyone else.
+
+**Class 2 version:** Imagine a teacher with a simple classroom rule — every
+student may ask **3 questions per class**. Ramu asks his first question,
+the teacher answers. Second question, answered. Third, answered. Fourth
+question? The teacher smiles and says, "Ramu, you've used your 3 questions.
+Ask me again in the next class." The teacher isn't being mean. If she
+answered Ramu's 50 questions, the other 39 students would get nothing.
+
+That teacher is a rate limiter. The rule "3 questions per class" is the
+**limit**. The small notebook where she tick-marks each student's questions
+is the **counter**. And "ask again next class" is the **Retry-After**
+message. Everything in this lesson is just that notebook, done at the speed
+and scale of millions of requests per second.
+
+## 2. Requirements
+
+A quick clarification exchange, the way it would go in an interview:
+
+**You:** Are we limiting a single API server, or many servers behind a load
+balancer?
+
+**Interviewer:** Many servers. The limit must hold across all of them — a
+user shouldn't get 100 requests per server just by being spread around.
+
+**You:** What do we limit by — user ID, IP address, or API key?
+
+**Interviewer:** Support all three. Different endpoints may use different
+keys and different limits.
+
+**You:** When someone is over the limit, do we queue their request or
+reject it?
+
+**Interviewer:** Reject it, but tell them clearly when they can retry.
+
+**You:** How much extra latency can the limiter add to each request?
+
+**Interviewer:** Very little — single-digit milliseconds. It runs on the
+hot path of every request.
+
+**You:** If the limiter itself breaks, should the API keep serving or stop?
+
+**Interviewer:** Good question. Let's discuss that as a design decision.
+
+Summary of what we agreed:
+
+- **Functional:**
+  - Enforce limits like "N requests per time window" per user / IP / API key.
+  - Different rules per endpoint (e.g., login gets a stricter limit than search).
+  - Reject over-limit requests with HTTP 429 and a Retry-After hint.
+  - Limits must hold **globally** across all gateway servers, not per server.
+- **Non-functional:**
+  - Very low latency added per request (a few milliseconds at most).
+  - Highly available — the limiter must not become the outage.
+  - Memory-efficient — millions of active keys, small state per key.
+  - A clear, deliberate answer for "what happens when the limiter's storage is down."
+
+## 3. Scale estimation
+
+Round numbers, worked step by step.
+
+**Users and requests:**
+
+- 10 million daily users × 20 API requests/day = **200 million requests/day**.
+- 200 million ÷ 86,400 seconds ≈ **2,300 requests/second average**.
+- Peak is usually 3–5x average → plan for roughly **10,000 requests/second**.
+- Every single one of those requests must pass through the limiter, so the
+  limiter itself must handle 10,000 checks/second.
+
+**Storage per key:**
+
+- The simplest scheme stores one counter + one expiry timestamp per key.
+- Counter (8 bytes) + timestamp (8 bytes) + key string (~40 bytes) ≈ **~60
+  bytes per key** — call it 100 bytes with overhead.
+- 10 million active users × 100 bytes = **~1 GB**. That comfortably fits in
+  one Redis (an in-memory data store — data lives in RAM, so reads and
+  writes take well under a millisecond) instance.
+- A sliding window **log** (storing every request's timestamp — we'll meet
+  it soon) is far heavier: 100 requests/min × 8 bytes = 800 bytes per busy
+  key, roughly 10x the memory. This is why the algorithm choice matters.
+
+**Bandwidth:** each check is a tiny Redis command — say ~100 bytes each
+way. 10,000/sec × 200 bytes = **2 MB/second**. Trivial for a network,
+which tells us the real constraints are **latency and atomicity**
+(correctness when many servers update the same counter at once), not
+bandwidth.
+
+## 4. API design
+
+A rate limiter has two faces: the **internal check interface** other
+services call, and the **HTTP response shape** end users see.
+
+**Internal check (what the gateway calls):**
+
+```text title="Internal API"
+isAllowed(key, ruleId) -> { allowed: true/false, remaining, retryAfterSeconds }
+```
+
+- `key` — who is being counted: `"user:9182"`, `"ip:203.0.113.7"`, or `"apikey:ak_live_x8h2"`.
+- `ruleId` — which rule applies: `"login"` (5/min), `"search"` (100/min), etc.
+
+**Rule management (admin-only):**
+
+```http title="Admin API"
+PUT  /admin/rules/{ruleId}      body: { limit: 100, windowSeconds: 60, algorithm: "sliding_window" }
+GET  /admin/rules/{ruleId}
+GET  /admin/usage/{key}          -> current count, for debugging "why am I blocked?"
+```
+
+**What the blocked caller receives — HTTP 429 (the standard status code
+that means "Too Many Requests"):**
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 23
+X-RateLimit-Limit: 100
+X-RateLimit-Remaining: 0
+X-RateLimit-Reset: 1751462400
+
+{ "error": "rate_limited", "message": "Limit is 100 requests per minute. Retry in 23 seconds." }
+```
+
+- `Retry-After: 23` — "come back in 23 seconds." Well-behaved clients wait
+  exactly this long instead of retrying instantly and making things worse.
+- `X-RateLimit-Remaining` — how many requests are left in the current
+  window. Good clients slow themselves down *before* hitting zero.
+- `X-RateLimit-Reset` — the Unix timestamp when the window refreshes.
+
+<Callout type="info">
+GitHub's public REST API documents exactly these headers — check any
+response from `api.github.com` and you'll see `X-RateLimit-Limit`,
+`X-RateLimit-Remaining`, and `X-RateLimit-Reset`. Sending these headers on
+**every** response, not just the 429, is what lets clients behave well.
+</Callout>
+
+## 5. Data model
+
+Everything lives in Redis, because the state is tiny, must be read and
+written in under a millisecond, and can be rebuilt from nothing (losing a
+counter just means one user briefly gets a fresh allowance — annoying, not
+catastrophic).
+
+**Fixed window counter — one integer per key per window:**
+
+```text title="Redis keys"
+Key:    rl:{ruleId}:{key}:{windowStart}     e.g.  rl:search:user:9182:1751462400
+Value:  17                                   (requests so far in this window)
+TTL:    windowSeconds + small buffer         (Redis auto-deletes it — no cleanup job)
+```
+
+TTL means "time to live" — Redis deletes the key by itself when the time
+runs out, so old windows clean themselves up for free.
+
+**Token bucket — two small fields per key:**
+
+```text title="Redis keys"
+Key:    rl:tb:{ruleId}:{key}
+Value:  hash { tokens: 42.5, lastRefillMs: 1751462381000 }
+TTL:    a few windows of idle time
+```
+
+We don't need a background job adding tokens every second. On each request
+we compute: `tokens = min(capacity, tokens + elapsedSeconds × refillRate)`.
+Lazy refill — the math happens only when someone actually shows up.
+
+**Sliding window log — a sorted set of timestamps (heavy, rarely worth it):**
+
+```text title="Redis keys"
+Key:    rl:log:{ruleId}:{key}
+Value:  ZSET of request timestamps in milliseconds
+Ops:    remove entries older than now - window, count the rest, add now
+```
+
+**Rules themselves** (limit, window, algorithm per ruleId) are a handful of
+rows — keep them in a config store or database, cache them in each
+gateway's memory, refresh every ~30 seconds. They change rarely.
+
+## 6. High-level design
+
+```mermaid
+flowchart LR
+    C[Client] --> GW[API Gateway\nwith limiter middleware]
+    GW -->|1. isAllowed?| R[(Redis\ncounters per key)]
+    R -->|2. allowed + remaining| GW
+    GW -->|3a. allowed| API[API Servers]
+    GW -->|3b. blocked: 429\nRetry-After| C
+    API --> DB[(App Database)]
+    Rules[(Rules Config)] -.->|cached, refresh 30s| GW
+```
+
+Walking through one request:
+
+1. A client sends a request. It lands on one of many **API gateway**
+   servers (the shared front door for all API traffic — it already handles
+   auth and routing, so it's the natural place to also count requests).
+2. The limiter middleware builds the key. It prefers the most specific
+   identity available: authenticated user ID first, else API key, else the
+   IP address as a last resort (IPs are shared — one office or mobile
+   network can put thousands of people behind a single IP).
+3. The gateway asks Redis: "increment the counter for this key — what's
+   the new value?" One round trip, about a millisecond.
+4. If the count is within the limit, the request continues to the API
+   servers as normal, with `X-RateLimit-Remaining` stamped on the response.
+5. If the count is over the limit, the gateway immediately returns **429**
+   with `Retry-After` — the request never touches the API servers or the
+   database. That's the whole point: the expensive parts of the system are
+   shielded by a cheap check at the door.
+
+Where should the limiter sit? Three common answers, each a tradeoff:
+
+| Placement | How it works | Good | Bad |
+|---|---|---|---|
+| **API gateway** | Built into the shared front door | One place to manage; blocks bad traffic earliest; app teams do nothing | Gateway team owns everyone's limits; less app-specific context |
+| **App middleware** | A library inside each service | Full business context — can limit "per workspace" or "per plan" | Every team wires it themselves; inconsistent; bad traffic travels deeper before being stopped |
+| **Sidecar** | A small proxy process next to each service, e.g. Envoy in a service mesh | Uniform policy without touching app code; language-agnostic | Extra hop and extra ops complexity |
+
+Most real systems do gateway-level for blunt protection (per-IP,
+per-API-key) plus app-level for business rules ("free plan: 10 exports per
+day"). It's not either/or.
+
+## 7. Deep dives
+
+### 7a. Which algorithm? The five contenders
+
+Every algorithm answers the same question — "has this key made too many
+requests recently?" — with a different memory/accuracy tradeoff.
+
+**Fixed window counter.** Chop time into blocks (12:00:00–12:00:59,
+12:01:00–12:01:59, ...). One counter per block, reset each block. Dead
+simple, one integer of memory. Flaw: the **boundary burst**. With a limit
+of 100/minute, a client can send 100 requests at 12:00:59 and 100 more at
+12:01:01 — 200 requests in 2 seconds, all "legal" because they fell in
+different windows.
+
+**Sliding window log.** Store the timestamp of *every* request. To check,
+count how many timestamps fall in the last 60 seconds. Perfectly accurate —
+and expensive: memory grows with request rate, which means the busiest
+(most abusive) keys cost you the most memory. Usually reserved for
+low-volume, high-stakes limits like login attempts.
+
+**Sliding window counter.** The clever compromise. Keep fixed-window
+counters but *estimate* the sliding count by blending the previous window
+proportionally: if we're 25% into the current minute, count
+`current + 0.75 × previous`. Two integers of memory, and the boundary-burst
+hole is closed. Cloudflare wrote publicly about using this approach across
+their edge; their analysis found the estimate stayed impressively close to
+the true rate for real traffic. The tradeoff: it *assumes* requests were
+spread evenly across the previous window, so it's an approximation — a very
+good one in practice.
+
+**Token bucket.** A bucket holds up to `capacity` tokens and refills at a
+steady `rate` (say 10 tokens/second). Each request takes one token; empty
+bucket means rejected. The special power: **bursts are allowed by design**.
+A quiet client saves up tokens and can legitimately fire 100 requests at
+once, then is throttled (slowed or blocked) to the steady refill rate.
+Stripe published a blog post describing their rate limiting as token
+buckets implemented in Redis — a natural fit for payment APIs where clients
+often batch work in short bursts.
+
+**Leaky bucket.** Picture a bucket with a small hole: requests pour in at
+any speed, but drip out to the backend at one fixed, constant rate; when
+the bucket (a queue) is full, new requests spill over and are dropped. It's
+the only one here that **smooths** traffic rather than just capping it —
+the backend sees a perfectly even stream. The cost: bursty-but-legitimate
+traffic sits waiting in the queue, adding latency. Great for protecting a
+fragile downstream (a payment processor that truly can't exceed 50/sec);
+usually wrong for a general public API.
+
+<CompareDiagrams>
+<CompareCol label="Token bucket — allows saved-up bursts">
+
+```mermaid
+flowchart TB
+    Refill[Refill: +10 tokens\nper second] --> B[Bucket\nmax 100 tokens]
+    Req[Request arrives] --> Check{Token\navailable?}
+    B --> Check
+    Check -->|yes, take 1| OK[Allow request]
+    Check -->|no, bucket empty| Rej[Reject with 429]
+```
+
+</CompareCol>
+<CompareCol label="Sliding window — smooth cap, no boundary burst">
+
+```mermaid
+flowchart TB
+    Req[Request arrives] --> Est[Estimate count:\ncurrent + weighted previous]
+    Prev[Previous window\ncount: 80] --> Est
+    Curr[Current window\ncount: 30] --> Est
+    Est --> Check{Estimate\nunder limit?}
+    Check -->|yes| OK[Allow, increment current]
+    Check -->|no| Rej[Reject with 429]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Rule of thumb: **token bucket** when short bursts are legitimate and
+welcome (developer APIs — Stripe's published choice), **sliding window
+counter** when you want a smooth cap with tiny memory (edge/CDN scale —
+Cloudflare's published choice), **fixed window** when rough enforcement is
+fine and simplicity wins, **log** only for small, critical limits, **leaky
+bucket** when the downstream needs a constant arrival rate.
+
+### 7b. Making the check atomic — the GET-then-SET race
+
+Here's the naive implementation, and it is quietly broken:
+
+```text title="Naive check (broken)"
+count = redis.GET(key)        // read: 99
+if count < 100:               // decide: allowed!
+    redis.INCR(key)           // write: 100
+```
+
+The problem: read, decide, and write are **three separate steps**. Two
+gateway servers can both read 99 at the same instant, both decide
+"allowed," and both increment — the key ends at 101. This is a **race
+condition**: the outcome depends on the accidental timing of two machines,
+and under real load with hundreds of gateways it happens constantly.
+
+```mermaid
+sequenceDiagram
+    participant A as Gateway A
+    participant R as Redis
+    participant B as Gateway B
+    A->>R: GET rl:user:9182  -> 99
+    B->>R: GET rl:user:9182  -> 99
+    Note over A,B: both see 99, both decide "under 100, allow"
+    A->>R: INCR -> 100
+    B->>R: INCR -> 101
+    Note over R: limit of 100 breached — race condition
+```
+
+The fix is to make check-and-update **atomic** — one indivisible operation
+that no other server can slip into the middle of. Redis gives us two tools:
+
+**Tool 1: INCR-first.** `INCR` is atomic by itself (Redis executes
+commands one at a time, single-threaded). So flip the order: increment
+*first*, then look at the returned value.
+
+```text title="Atomic increment"
+count = redis.INCR(key)                 // atomic: returns MY value, unique per caller
+if count == 1: redis.EXPIRE(key, 60)    // first request starts the window TTL
+if count > 100: reject with 429
+```
+
+Two servers calling INCR simultaneously get 100 and 101 — no confusion
+about who crossed the line. Remaining wrinkle: INCR and EXPIRE are still
+two commands, and if the server crashes between them, the key has no expiry
+and the user is rate-limited forever. Which brings us to:
+
+**Tool 2: Lua scripts.** Redis runs a Lua script (a small program shipped
+to Redis and executed *inside* it) as one atomic unit — nothing else runs
+mid-script. This handles token bucket cleanly, where the logic (refill
+math + check + deduct) is too rich for a single built-in command:
+
+```lua
+-- KEYS[1] = bucket key; ARGV = capacity, refill_rate, now_ms
+local tokens = tonumber(redis.call('HGET', KEYS[1], 'tokens') or ARGV[1])
+local last   = tonumber(redis.call('HGET', KEYS[1], 'last') or ARGV[3])
+tokens = math.min(tonumber(ARGV[1]), tokens + (ARGV[3] - last) / 1000 * tonumber(ARGV[2]))
+if tokens < 1 then return 0 end          -- rejected
+redis.call('HSET', KEYS[1], 'tokens', tokens - 1, 'last', ARGV[3])
+redis.call('EXPIRE', KEYS[1], 120)
+return 1                                  -- allowed
+```
+
+One network round trip, fully atomic, and the clock used is the one passed
+in (or Redis's own), so a thousand gateways with slightly different clocks
+still agree. This is the same shape Stripe described publicly: token bucket
+state in Redis, updated by Lua for atomicity.
+
+<Callout type="warn">
+Never implement the check as GET → decide in app code → SET. Any
+read-decide-write split across the network is a race condition factory.
+The decision must happen inside Redis — via INCR's return value or a Lua
+script.
+</Callout>
+
+### 7c. Distributed counting — many gateways, one truth
+
+With 50 gateway servers, where does the count live?
+
+**Option A — every check hits central Redis (the default).** One Redis
+holds all counters; every gateway does one round trip per request.
+Perfectly accurate, and at ~1 ms per check plus 100k+ ops/sec per Redis
+node, it carries our 10k/sec scale easily. When one Redis isn't enough,
+shard by key (user 9182's counter always lives on the same shard, so no
+counter is ever split — each shard is still the single truth for its keys).
+
+**Option B — count locally, sync in the background.** Each gateway keeps
+counters in its own memory and pushes deltas to Redis every ~50–100 ms,
+pulling back the global total. Zero added latency on the request path —
+and the count is now slightly stale everywhere. A user hitting all 50
+gateways in one sync interval can briefly overshoot the limit before the
+totals converge. Cloudflare has written publicly about accepting exactly
+this style of tradeoff at their edge: with data centers worldwide, a
+synchronous global counter check per request is a non-starter, so counts
+converge asynchronously and enforcement is slightly approximate.
+
+```mermaid
+flowchart TB
+    subgraph Local["Option B: local + async sync"]
+        G1[Gateway 1\nlocal count 3] -.->|push deltas\nevery 100ms| RS[(Redis\nglobal total)]
+        G2[Gateway 2\nlocal count 5] -.-> RS
+        RS -.->|pull global total| G1
+        RS -.->|pull global total| G2
+    end
+    subgraph Central["Option A: central check"]
+        GA[Gateway 1] -->|every request| RC[(Redis\nexact count)]
+        GB[Gateway 2] -->|every request| RC
+    end
+```
+
+The honest framing for an interview: this is an **accuracy vs latency**
+dial, and the right setting depends on what the limit protects.
+
+| | Central check | Local + async sync |
+|---|---|---|
+| Accuracy | Exact | Approximate — can overshoot by roughly one sync interval x gateway count |
+| Added latency | ~1 ms per request | ~0 on the hot path |
+| Failure blast radius | Redis down = every check affected | Gateways degrade independently |
+| Good for | Billing quotas, login attempts, payments | Coarse abuse/DDoS limits at massive edge scale |
+
+A pragmatic hybrid many teams land on: central checks for
+correctness-critical limits, plus a tiny local in-memory pre-filter that
+instantly rejects keys *already known* to be blocked — the abusive client
+hammering you at 10k/sec gets rejected from gateway memory without touching
+Redis at all.
+
+## 8. What breaks and how we handle it
+
+**Redis goes down.** The defining failure. Every request now asks a
+question nobody can answer, and you must pre-decide the policy:
+
+- **Fail-open** — if the limiter errors, allow the request. The API stays
+  up for everyone; you're temporarily unprotected against abuse.
+- **Fail-closed** — if the limiter errors, reject the request. Protection
+  is airtight; but your limiter outage just became a full API outage.
+
+Most public APIs fail-open: the limiter is a shield, and a broken shield
+shouldn't kill the patient. But it's genuinely per-limit: a login
+brute-force limit or a "free plan: 100 requests/day" billing quota may
+deserve fail-closed, because unlimited password guessing is worse than
+some 429s. Either way: set aggressive timeouts (a few ms) on the Redis
+call so a *slow* Redis doesn't stall every request, add a circuit breaker
+(after repeated failures, stop calling Redis for a while and apply the
+fallback immediately), and alert loudly — "we are silently not rate
+limiting" must never be a quiet state.
+
+**Hot keys.** One key gets hammered — a huge customer, or an attacker.
+All its traffic lands on one Redis shard. Handle it in layers: a local
+in-memory block-cache on each gateway (once a key is over limit, reject it
+locally for a second or two without asking Redis), and remember the deeper
+point — the rate limiter's job is precisely to make hot keys cheap, since
+a rejected request costs almost nothing.
+
+**Clock skew.** Window and refill math uses timestamps; fifty gateways
+have fifty slightly-different clocks. Fix: let **Redis's clock be the only
+clock** — Lua scripts can call Redis's own `TIME` command, so every
+gateway computes windows from the same source. (This is a quiet bonus of
+doing the logic in Lua.)
+
+**Thundering herd at window reset.** With fixed windows, every blocked
+client learns the same reset time (`X-RateLimit-Reset`) and returns at the
+same instant — a synchronized stampede every minute, caused by your own
+headers. Mitigations: add small random jitter (a few seconds of randomness)
+to the Retry-After you hand out so retries spread out, or use token bucket
+/ sliding window, which have no shared cliff-edge moment in the first place.
+
+**Counter loss on Redis restart.** Counters vanish; every user briefly
+gets a fresh window. Accept it — this state is cheap, self-rebuilding, and
+wrong for at most one window. Durable storage for rate-limit counters is
+almost never worth the latency.
+
+<Callout type="success">
+A pattern worth remembering across all these failures: rate-limit state is
+**disposable**. When in doubt, lose it and move on. Design the limiter so
+that losing its memory causes a brief over-allowance, never an outage.
+</Callout>
+
+## 9. Tradeoffs and alternatives
+
+**Algorithm choice, in one table:**
+
+| Algorithm | Memory per key | Accuracy | Allows bursts? | Best for |
+|---|---|---|---|---|
+| Fixed window | 1 counter | Weak at boundaries — up to 2x limit | Accidentally, at edges | Simple internal limits |
+| Sliding window log | 1 entry per request | Perfect | No | Small critical limits: logins, OTPs |
+| Sliding window counter | 2 counters | Very good estimate | No | General APIs at scale — Cloudflare's published approach |
+| Token bucket | 2 numbers | Exact on average rate | **Yes, by design** | Developer APIs with bursty clients — Stripe's published approach |
+| Leaky bucket | Queue | Exact output rate | No — smooths them out | Protecting fragile fixed-rate downstreams |
+
+**Memory vs accuracy:** the log is perfectly accurate and 10x the memory;
+the sliding counter is 99%-accurate for two integers. At millions of keys,
+that estimate wins almost every time — pay for perfection only where a
+single wrongly-allowed request is genuinely costly.
+
+**Gateway vs app-level:** blunt, identity-based limits (per-IP,
+per-API-key) belong at the gateway where they block junk earliest;
+business-rule limits ("Pro plan: 1,000 exports/month") belong in the app,
+which is the only layer that knows what a "plan" is. Real systems run both.
+
+**Buy vs build:** before building any of this, note what you can get off
+the shelf — Cloudflare and other CDNs offer rate limiting at their edge
+(the attack traffic never even reaches your servers); AWS API Gateway,
+Kong, and Envoy have built-in or plugin-based limiters; nginx ships a
+leaky-bucket-style `limit_req` module. Build your own when you need
+business-aware rules, custom keys, or tight integration with billing.
+Buy or configure when you need standard per-IP/per-key protection —
+which is most of the time.
+
+**Beyond blocking:** a 429 is not the only response. Alternatives include
+**throttling** (serving the request but slower), **load shedding**
+(dropping only low-priority work when the whole system is stressed), and
+**degrading** (returning a cached or simpler response). A mature system
+mixes these; the rate limiter is one instrument, not the whole orchestra.
+
+## 10. Final architecture summary
+
+- Limiter lives as **middleware in the API gateway**, checking every
+  request before it reaches the API servers; app-level limits handle
+  business rules deeper in.
+- Keys are built from the most specific identity available: **user ID,
+  then API key, then IP**.
+- State lives in **Redis**: token bucket hashes or window counters, ~100
+  bytes per key, TTL-based self-cleanup, sharded by key when one node
+  isn't enough.
+- Every check is **atomic** — INCR-with-EXPIRE for windows, a **Lua
+  script** for token buckets — never GET-then-SET.
+- Algorithm per rule: **token bucket** where bursts are welcome, **sliding
+  window counter** for smooth caps at scale, **log** for small critical
+  limits like logins.
+- Blocked callers get **429 + Retry-After** (with jitter) and
+  `X-RateLimit-*` headers on every response so good clients self-regulate.
+- Redis failure policy is explicit per rule: **fail-open** for general
+  traffic, **fail-closed** where over-allowing is dangerous — with tight
+  timeouts, a circuit breaker, and loud alerts either way.
+
+```mermaid
+flowchart TB
+    C1[Clients] --> LB[Load Balancer]
+    LB --> G1[Gateway 1\nlimiter middleware]
+    LB --> G2[Gateway 2\nlimiter middleware]
+    LB --> G3[Gateway 3\nlimiter middleware]
+    G1 -->|atomic Lua / INCR| R1[(Redis Shard A\nkeys a-m)]
+    G2 --> R1
+    G2 --> R2[(Redis Shard B\nkeys n-z)]
+    G3 --> R2
+    G1 -->|allowed| S[API Servers]
+    G2 -->|allowed| S
+    G3 -->|allowed| S
+    G3 -->|blocked: 429\nRetry-After + jitter| C1
+    Rules[(Rules Config)] -.->|cached 30s| G1
+    Rules -.-> G2
+    Rules -.-> G3
+```
+
+## 11. Interview tips
+
+This is one of the most common system design warm-ups, and interviewers
+probe the same five spots every time:
+
+1. **"Which algorithm, and why?"** Never name just one. Show you know the
+   tradeoff table, then commit with a reason: "Token bucket, because API
+   clients batch work and bursts are legitimate — this is what Stripe
+   described publicly. If bursts were a problem, I'd switch to a sliding
+   window counter, which is what Cloudflare wrote about using." Naming the
+   fixed-window boundary-burst flaw unprompted is an easy signal of depth.
+2. **"How do you avoid the race condition?"** The expected answer is
+   atomicity in Redis: INCR's return value, or a Lua script for anything
+   richer. If you say "GET, check, then SET," expect the interviewer to
+   pounce — walk through the two-servers-read-99 scenario yourself before
+   they do.
+3. **"Does the limit hold across many servers?"** Show the dial: central
+   Redis check (exact, +1 ms) vs local counting with async sync (fast,
+   approximate), and match the choice to the stakes — billing quotas need
+   exact, DDoS shields can be approximate.
+4. **"What does the client actually receive?"** Say the specifics: HTTP
+   **429**, `Retry-After`, and `X-RateLimit-Limit/Remaining/Reset` on every
+   response. Knowing the headers by name — GitHub's API is the canonical
+   public example — is a small detail that lands well.
+5. **"What if Redis dies?"** Say "fail-open or fail-closed" *before*
+   they ask, explain that it's a per-rule decision (open for general
+   traffic, closed for logins/billing), and mention timeouts + circuit
+   breaker + alerting so a slow Redis doesn't become a slow API.
+
+One closing line that ties it together nicely: "the rate limiter is the
+cheapest component in the system, and its whole job is to make sure the
+expensive ones never meet traffic they can't afford."
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design a Logging System — ingest, store, search massive log volumes." href="/docs/module-14/16-logging-system" />
+</Cards>

@@ -1,0 +1,85 @@
+---
+title: "Module 14: Company Case Studies"
+description: Simple-to-advanced design breakdowns of real products — WhatsApp, Netflix, Uber, Amazon, payment systems, and more.
+---
+
+## How to use this module
+
+Each case study walks the same path an interviewer expects: requirements →
+scale estimation → APIs → data model → high-level design → deep dives →
+failure handling → tradeoffs → final architecture. Every one starts simple
+and layers up.
+
+All case studies are simplified educational versions inspired by public
+architecture patterns and engineering blogs — never confidential internals.
+
+## Case studies
+
+<Cards>
+  <Card title="Design WhatsApp" description="Messaging, delivery receipts, encryption, presence." href="/docs/module-14/01-whatsapp" />
+  <Card title="Design Instagram" description="Photo feed, fanout, likes at scale." href="/docs/module-14/02-instagram" />
+  <Card title="Design YouTube" description="Video upload, transcoding, serving at planet scale." href="/docs/module-14/03-youtube" />
+  <Card title="Design Netflix" description="Streaming, CDN strategy, recommendations." href="/docs/module-14/04-netflix" />
+  <Card title="Design Uber" description="Matching riders and drivers, live location, surge." href="/docs/module-14/05-uber" />
+  <Card title="Design Amazon" description="Catalog, cart, checkout, inventory at scale." href="/docs/module-14/06-amazon" />
+  <Card title="Design Twitter/X" description="Timelines, fanout, celebrity problem." href="/docs/module-14/07-twitter" />
+  <Card title="Design Google Drive" description="File sync, sharing, conflict resolution." href="/docs/module-14/08-google-drive" />
+  <Card title="Design Dropbox" description="Chunked upload, dedup, sync engine." href="/docs/module-14/09-dropbox" />
+  <Card title="Design Zomato/Swiggy" description="Restaurant discovery, ordering, delivery tracking." href="/docs/module-14/10-zomato-swiggy" />
+  <Card title="Design BookMyShow" description="Seat locking, high-demand on-sale events." href="/docs/module-14/11-bookmyshow" />
+  <Card title="Design Razorpay/Stripe" description="Payment processing, idempotency, ledgers." href="/docs/module-14/12-payments-stripe-razorpay" />
+  <Card title="Design a Notification System" description="Push, email, SMS, fanout, preferences." href="/docs/module-14/13-notification-system" />
+  <Card title="Design a URL Shortener" description="The classic warm-up: hashing, redirects, analytics." href="/docs/module-14/14-url-shortener" />
+  <Card title="Design a Rate Limiter" description="Token bucket, sliding window, distributed counting." href="/docs/module-14/15-rate-limiter" />
+  <Card title="Design a Logging System" description="Ingest, store, and search massive log volumes." href="/docs/module-14/16-logging-system" />
+  <Card title="Design a Chat App" description="1:1 and group chat, ordering, offline delivery." href="/docs/module-14/17-chat-app" />
+  <Card title="Design Live Location Tracking" description="High-frequency location updates at scale." href="/docs/module-14/18-live-location" />
+  <Card title="Design a Ticket Booking System" description="Inventory, holds, payments, oversell prevention." href="/docs/module-14/19-ticket-booking" />
+  <Card title="Design a Wallet System" description="Balances, double-entry ledgers, exactly-once money." href="/docs/module-14/20-wallet-system" />
+  <Card title="Design an Event Platform" description="Event creation, RSVPs, feeds, reminders." href="/docs/module-14/21-event-platform" />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="Twitter copies each new tweet into every follower's timeline (fanout-on-write). Why does this break for an account with 100 million followers?"
+  options={[
+    "The tweet itself becomes too large to store 100 million times",
+    "One tweet triggers 100 million timeline writes — like photocopying a note for every student — so celebrities need the pull model instead: pin one copy everyone reads",
+    "Followers of celebrities refresh too often for any design to keep up",
+    "Fanout-on-write only works for accounts with verified badges"
+  ]}
+  answer={1}
+  explanation="The cubbyhole trick is cheap for a kid with 30 friends and ruinous for the principal. The real fix is hybrid: fan out writes for regular accounts, and merge in celebrity tweets at read time from one shared copy."
+/>
+
+<Quiz
+  question="In a ticket booking system, two users tap the same seat at the same moment. What stops it from being sold twice?"
+  options={[
+    "Showing a live seat map that updates fast enough that clashes never happen",
+    "Processing all bookings on a single server so requests arrive one at a time",
+    "Letting both pay and refunding whoever confirmed second",
+    "An atomic hold on the seat with a TTL — first request locks it for a few minutes, the second is refused, and abandoned holds expire on their own"
+  ]}
+  answer={3}
+  explanation="A fast seat map only narrows the race, it never closes it — the database-level hold is what decides the winner. And every hold needs an expiry, or a fan who closes the app locks the seat forever."
+/>
+
+<Quiz
+  question="Interview judgment call: Netflix leans on CDN edge caching as the heart of its design, but WhatsApp cannot do the same for messages. Why?"
+  options={[
+    "Messages are text, and CDNs can only cache images and video",
+    "WhatsApp's traffic is too small to justify the cost of a CDN",
+    "A movie is the same file for millions of viewers, so copies near users pay off — a chat message goes to one person, once, so there is nothing shared to cache",
+    "CDNs are too slow for real-time delivery, which needs under one second"
+  ]}
+  answer={2}
+  explanation="Caching wins when many people read the same thing. Netflix serves identical video segments to millions, perfect for branch libraries at the edge; a chat message is unique, personal, and consumed once, so WhatsApp's heart is persistent connections and store-and-forward instead."
+/>
+
+<Cards>
+  <Card title="← Back to Module 13" description="Core System Design Patterns." href="/docs/module-13" />
+  <Card title="Next: Module 15 →" description="The Interview Framework." href="/docs/module-15" />
+</Cards>

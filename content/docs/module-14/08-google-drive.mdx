@@ -1,0 +1,313 @@
+---
+title: "Design Google Drive"
+description: File storage, sync across devices, sharing, and conflict resolution — explained from a school locker to a global system.
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+Google Drive is a place on the internet where you keep your files — documents, photos, videos — so you can open them from any device: your phone, your laptop, a friend's computer. You can also share a file with someone else, and if you edit a file on one device, the change quietly appears on all your other devices.
+
+**Class-2 analogy:** Imagine a magic school locker. You put your drawing in the locker at school, and a copy of that drawing instantly appears in the locker at home too. If you fix the drawing at home, the school copy fixes itself. And if you tell the locker "let my friend Riya see this drawing," Riya's locker gets a copy too. Google Drive is that magic locker for computer files.
+
+## 2. Requirements
+
+Let's clarify like a real interview conversation:
+
+> **You:** Should users be able to upload any type of file?
+> **Interviewer:** Yes, any file type. Assume files up to 10 GB.
+>
+> **You:** Do we need sync — meaning if I edit a file on my laptop, it updates on my phone automatically?
+> **Interviewer:** Yes, that's core. Sync across devices.
+>
+> **You:** Sharing? View-only and edit access?
+> **Interviewer:** Yes, share with specific people, with view or edit permission.
+>
+> **You:** Do we need real-time collaborative editing like Google Docs, where two people type in the same document at once?
+> **Interviewer:** Good question — no. Treat that as out of scope. Just file storage and sync.
+>
+> **You:** Version history? If I mess up a file, can I go back?
+> **Interviewer:** Yes, keep old versions.
+
+**Functional requirements** (what the system must do):
+
+- Upload and download files (up to 10 GB)
+- Sync files automatically across all of a user's devices
+- Share files/folders with specific people (view or edit)
+- Keep version history of files
+- Notify devices when a shared file changes
+
+**Non-functional requirements** (how well it must do it):
+
+- **Durability above everything.** A user's file must NEVER be lost. Losing data is the one unforgivable sin for a storage product.
+- **High availability** — users should be able to reach their files almost always (target ~99.99%).
+- **Sync should feel fast** — a change on one device shows up on others within seconds.
+- **Bandwidth-efficient** — don't re-upload a whole 2 GB file when only one page changed.
+
+<Callout type="info">
+**Jargon check — durability vs availability.** *Durability* means "your data still exists" (nothing was lost). *Availability* means "you can reach it right now." A system can be temporarily unavailable (down for 5 minutes) but still durable (no file was lost). For Drive, durability is the harder promise.
+</Callout>
+
+## 3. Scale estimation
+
+Let's do the math slowly, step by step.
+
+**Users:**
+- Total registered users: 1 billion
+- Daily active users (DAU): 100 million (about 10% of total — a common rule of thumb)
+
+**Storage:**
+- Say each user gets 15 GB free, but on average actually uses 1 GB
+- Total storage = 1 billion users × 1 GB = 1 billion GB = **1 exabyte** (1 EB)
+- That's roughly 1 million hard drives of 1 TB each. This alone tells us: we need a distributed object store, not a normal database.
+
+**Uploads per second:**
+- Assume each active user uploads 2 files per day
+- Uploads per day = 100 million × 2 = 200 million uploads/day
+- Seconds in a day ≈ 86,400 (round to 100,000 for easy math)
+- Average uploads/sec = 200,000,000 ÷ 100,000 = **~2,000 uploads/sec**
+- Peak is usually 2–3× average → plan for **~5,000 uploads/sec**
+
+**Bandwidth:**
+- Average file size: 500 KB (most files are small documents and photos)
+- Upload bandwidth = 2,000 files/sec × 500 KB = 1,000,000 KB/sec = **~1 GB/sec** incoming, sustained
+- Reads (downloads/sync) are usually higher — assume 2–3× that going out.
+
+**Metadata:**
+- Each file needs a metadata record (name, owner, size, version) of ~1 KB
+- If users have 200 files each on average: 1 billion × 200 × 1 KB = **200 TB of metadata**
+- 200 TB is too big for one database machine → metadata must be **sharded** (split across many database servers).
+
+## 4. API design
+
+Core endpoints, kept simple:
+
+```http title="API design"
+POST   /files/upload          → start an upload; body: file name, size, parent folder
+                                 returns: uploadId + presigned URLs for chunks
+
+POST   /files/upload/complete → tell the server all chunks arrived; finalize the file
+
+GET    /files/{fileId}        → get file metadata or a download URL
+
+GET    /changes?cursor=xyz    → "what changed since I last asked?"
+                                 the heart of sync — returns a list of changes + a new cursor
+
+POST   /files/{fileId}/share  → share with { email, permission: "view" | "edit" }
+
+GET    /files/{fileId}/versions → list old versions of a file
+```
+
+<Callout type="info">
+**Jargon check — presigned URL.** A temporary, special web link that lets the client upload a file *directly* to the storage system (like Amazon S3) without the file passing through our application servers. This keeps our servers free — they only handle small metadata, while huge file bytes go straight to storage.
+</Callout>
+
+## 5. Data model
+
+Two very different kinds of data live here — **file contents** (huge blobs of bytes) and **metadata** (small structured records). They go to completely different storage systems.
+
+**`users`**
+
+| Field | Notes |
+|---|---|
+| user_id | primary key |
+| email, name | |
+| storage_used, storage_quota | for the "15 GB used" bar |
+
+**`files`** (metadata only — NOT the actual bytes)
+
+| Field | Notes |
+|---|---|
+| file_id | primary key |
+| owner_id | who owns it |
+| parent_folder_id | folders are just files with type=folder |
+| name, size, mime_type | |
+| latest_version | current version number |
+| checksum | fingerprint of the content |
+| is_deleted | soft delete for trash/restore |
+
+**`file_versions`**
+
+| Field | Notes |
+|---|---|
+| file_id + version | composite key |
+| chunk_list | ordered list of chunk IDs that make up this version |
+| created_at, created_by | |
+
+**`chunks`**
+
+| Field | Notes |
+|---|---|
+| chunk_id | hash of the chunk's content |
+| storage_url | where the bytes live in object storage |
+| size | typically 4–8 MB per chunk |
+
+**`shares`**
+
+| Field | Notes |
+|---|---|
+| file_id + user_id | composite key |
+| permission | view / edit |
+
+**`changes`** (the sync log — an append-only diary of everything that happened)
+
+| Field | Notes |
+|---|---|
+| change_id | monotonically increasing per user |
+| user_id, file_id | |
+| change_type | created / modified / deleted / shared |
+| timestamp | |
+
+The actual file bytes live in an **object store** (like Amazon S3 or Google Cloud Storage), addressed by chunk ID.
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    C1[Laptop client] --> LB[Load Balancer]
+    C2[Phone client] --> LB
+    LB --> API[API Servers\nmetadata + auth]
+    API --> MDB[(Metadata DB\nsharded by user)]
+    API --> Cache[(Redis Cache\nhot metadata)]
+    C1 -. upload chunks directly .-> OS[(Object Store\nfile chunks, replicated 3x)]
+    API --> Q[Message Queue]
+    Q --> NS[Notification Service]
+    NS -. long-lived connection .-> C2
+    API --> OS
+```
+
+**Walk through an upload:**
+
+1. Your laptop's Drive client notices you saved a new file.
+2. The client splits the file into **chunks** (fixed pieces, say 4 MB each) and computes a hash (fingerprint) of each chunk.
+3. The client calls `POST /files/upload` with the chunk hashes. The API server checks: "have I seen any of these chunks before?" Already-known chunks are skipped (this is **deduplication** — more in the deep dive).
+4. For new chunks, the API returns presigned URLs, and the client uploads those chunks **directly to the object store** — the bytes never touch our API servers.
+5. Client calls `/upload/complete`. The API server writes the metadata (new file record, version 1, chunk list) to the metadata DB, and appends an entry to the `changes` log.
+6. The change event goes onto a message queue. The **notification service** sees it and pokes your phone over its long-lived connection: "something changed!"
+7. Your phone calls `GET /changes?cursor=...`, learns about the new file, and downloads the chunks it doesn't have.
+
+## 7. Deep dives
+
+### Deep dive 1: Sync — how devices stay in agreement
+
+The naive approach — every device re-scans everything every minute — would melt the servers. Instead we use a **cursor-based change log**:
+
+- Every change for a user gets an increasing number (change 101, 102, 103…).
+- Each device remembers "the last change number I've seen" — its **cursor**.
+- When notified (or reconnecting after being offline), the device asks: "give me everything after change 101."
+- The server replies with changes 102–107 and the new cursor, 107.
+
+This makes offline devices trivial to handle: a laptop that was off for a week just asks from its old cursor and catches up.
+
+```mermaid
+sequenceDiagram
+    participant P as Phone
+    participant N as Notifier
+    participant A as API Server
+    P->>N: open long-lived connection
+    Note over A: Laptop uploads a file → change 102 logged
+    A->>N: change happened for user U
+    N->>P: ping - something changed
+    P->>A: GET /changes?cursor=101
+    A->>P: changes 102..102, new cursor 102
+    P->>P: download missing chunks
+```
+
+How does the server "poke" the phone? Through a **long-lived connection** — either WebSocket or **long polling** (the client asks "anything new?" and the server holds the request open until there IS something new, then answers). Dropbox famously used long polling for this.
+
+### Deep dive 2: Chunking and deduplication — never store the same bytes twice
+
+Splitting files into chunks gives us three superpowers:
+
+1. **Resumable uploads.** If your 2 GB upload dies at 80%, you only re-send the missing chunks, not the whole file.
+2. **Delta sync.** You edit page 3 of a 500-page document. Only the chunks containing page 3 changed — only those get uploaded. A new *version* is just a new chunk list that reuses most old chunks.
+3. **Deduplication.** Chunks are named by the **hash of their content** (e.g., SHA-256). If 10,000 users upload the same viral PDF, the chunks hash to the same IDs — we store the bytes **once** and just add 10,000 metadata pointers. Huge storage savings.
+
+```mermaid
+flowchart LR
+    F[File v1\nchunks A B C] --> E[User edits\nmiddle part]
+    E --> G[File v2\nchunks A B2 C]
+    G --> U[Upload only B2\nA and C reused]
+```
+
+<Callout type="warn">
+**Tradeoff hiding here:** content-hash chunking means we can never blindly delete a chunk — some other file version (or another user!) may still point to it. Chunk deletion needs **reference counting** or periodic garbage collection: only delete a chunk when nothing references it anymore.
+</Callout>
+
+### Deep dive 3: Conflict resolution — two devices edit the same file
+
+Your laptop (offline on a plane) and your phone both edit `notes.txt`. Both come online. Who wins?
+
+The standard, honest answer: **first writer wins, second writer's copy is preserved as a conflict file.**
+
+- Every file version carries a version number. An upload says "I'm updating version 5 → 6."
+- Laptop syncs first: server accepts, file is now version 6.
+- Phone tries "update version 5 → 6" — but the server sees the file is already at 6. **Conflict detected.**
+- The server does NOT overwrite. It saves the phone's copy as `notes (conflicted copy from Prince's phone).txt` and syncs *both* files everywhere.
+
+Why not merge the two edits automatically? Because for arbitrary binary files (images, zips, spreadsheets) automatic merging is impossible to do safely. Only a human knows which edit matters. **Never silently lose a user's edit — surface the conflict instead.** (Real-time merged editing, like Google Docs, uses a different technique entirely — Operational Transforms / CRDTs — and that's why we scoped it out.)
+
+### Deep dive 4: Metadata DB scaling
+
+200 TB of metadata and heavy read traffic means:
+
+- **Shard by `user_id`** — all of one user's files, versions, and change log live on the same shard, so a sync request touches exactly one shard. (Shared files are the exception; the share record points across shards.)
+- **Cache hot metadata in Redis** — folder listings and recently accessed file records.
+- Use a database that gives strong consistency per user — a sync system built on stale reads produces ghost files and phantom conflicts.
+
+## 8. What breaks and how we handle it
+
+| Failure | What the user would see | How we handle it |
+|---|---|---|
+| Upload dies mid-way (bad Wi-Fi) | Stuck upload | Chunked, resumable uploads — client retries only missing chunks; the object store confirms which chunks arrived |
+| A storage disk dies | Lost files — unacceptable | Every chunk is replicated 3× across different machines/data centers (or erasure-coded); one dead disk changes nothing |
+| Notification service is down | Sync feels slow | Devices also poll `/changes` on a slow timer as a fallback — sync degrades from "seconds" to "minutes," never to "broken" |
+| Metadata written but client crashed before finishing | Half-uploaded ghost file | Uploads are two-phase: chunks first, metadata commit last. Orphan chunks with no committed metadata are garbage-collected later |
+| A whole data center goes down | Regional outage | Chunks replicated across regions; metadata DB has cross-region replicas; traffic fails over |
+| User deletes a file by accident | Panic | Soft delete — trash for 30 days, plus version history. Hard delete only after the retention window |
+
+## 9. Tradeoffs and alternatives
+
+- **Client-side chunking vs simple whole-file upload.** Chunking adds real client complexity (hashing, chunk bookkeeping). For a small product, whole-file upload to S3 is fine. At Drive scale, chunking pays for itself in bandwidth and resumability.
+- **Upload through API servers vs direct-to-object-store.** Routing bytes through your servers is simpler and lets you scan/validate inline — but your servers become a bandwidth bottleneck. Presigned direct upload scales far better; validation moves to async processing.
+- **Push notifications vs pure polling.** Pure polling is dead simple but wastes enormous traffic ("anything new?" × 100M devices × every 10 seconds = mostly "no"). Long-lived connections cost server memory (millions of open connections) but make sync feel instant. Most real systems do push + slow-poll fallback.
+- **Strong vs eventual consistency for metadata.** Eventual consistency is cheaper and more available, but a sync product built on it shows users stale file lists — confusing and trust-destroying. Pay for strong consistency on the metadata path.
+- **Dedup granularity.** File-level dedup is simpler; chunk-level dedup saves much more space but requires reference counting and careful garbage collection.
+
+## 10. Final architecture summary
+
+The whole design in one breath: **small metadata and huge file bytes travel on separate paths.** Clients chunk files, upload chunks directly to a replicated object store, then commit small metadata records to a sharded database. A per-user change log plus cursors drives sync; a notification service makes it feel instant; version numbers detect conflicts, and conflicts create a second file rather than silently losing an edit.
+
+```mermaid
+flowchart TB
+    subgraph Clients
+        L[Laptop] 
+        P[Phone]
+    end
+    L --> LB[Load Balancer]
+    P --> LB
+    LB --> API[API Servers]
+    API --> MDB[(Sharded Metadata DB\nfiles, versions, shares)]
+    API --> CL[(Change Log\nper-user cursor sync)]
+    API --> R[(Redis Cache)]
+    L -. chunks via presigned URLs .-> OS[(Object Store\ndedup chunks, 3x replicas)]
+    P -. chunk downloads .-> OS
+    API --> MQ[Queue] --> NF[Notifier] -.push.-> P
+```
+
+## 11. Interview tips
+
+Interviewers asking "Design Google Drive" are usually probing for:
+
+1. **Do you separate metadata from blob storage?** Putting file bytes in a database is the classic beginner mistake. Say "object store for bytes, database for metadata" early.
+2. **Chunking.** They want to hear resumable uploads, delta sync, and dedup — and that chunks are content-addressed by hash.
+3. **How sync actually works.** Hand-waving "it syncs" fails. Describe the change log + cursor + push notification loop concretely.
+4. **Conflict resolution.** The expected answer is version-number conflict detection + "conflicted copy," and knowing *why* auto-merge is unsafe for arbitrary files.
+5. **Durability story.** Ask yourself out loud: "what if a disk dies mid-upload?" Replication, two-phase commit of chunks-then-metadata, and garbage collection of orphans show senior thinking.
+6. **A favorite follow-up:** "How would you add Google-Docs-style real-time co-editing?" Know that it's a different problem (OT/CRDTs) and say so — recognizing scope boundaries scores points.
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design Dropbox — chunked upload, dedup, sync engine." href="/docs/module-14/09-dropbox" />
+</Cards>

@@ -1,0 +1,376 @@
+---
+title: "Stateless Services and Sticky Sessions"
+description: Why servers should keep nothing in their pockets — and the one workaround for when they must remember you.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A **stateless service** keeps no memory of you between requests — all
+memory lives in a shared store — so **any** server can handle **any**
+request, which is the secret ingredient that makes horizontal scaling
+actually work.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Back to the railway station with its 10 counters and the queue manager.
+
+Imagine each clerk keeps customer files **in their own personal drawer**.
+You visit counter 4, and clerk Meena writes your details — name, the
+train you want, the seats you're holding — on a paper and puts it in *her*
+drawer.
+
+Next time you come, the queue manager sends you to counter 7. Clerk Ravi
+opens his drawer and... nothing. He has never heard of you. You must
+explain everything again. Worse: Meena is still *holding* two seats for
+you in her drawer that Ravi can't see or release.
+
+The station has two ways to fix this:
+
+**Fix 1 — the sticky rule:** the queue manager remembers "this customer
+belongs to Meena" and always sends you back to counter 4.
+
+- It works... until Meena goes on leave. Then your file is locked in her
+  drawer and your booking is stuck.
+- And if 500 regulars all "belong" to Meena, her queue is enormous while
+  Ravi sits idle. So much for even queues.
+
+**Fix 2 — the shared filing cabinet:** clerks keep **nothing** in their
+drawers. Every customer file goes into one big filing cabinet in the
+middle of the station, indexed by your customer number. You carry a token
+with your number on it.
+
+- Any clerk, at any counter, pulls your file from the cabinet in seconds.
+- Meena on leave? Doesn't matter. New clerk hired this morning? She can
+  serve you immediately.
+- The queue manager is free to send you *anywhere*, so queues stay even.
+
+Fix 2 is a **stateless service**: clerks (servers) remember nothing;
+memory lives in the shared cabinet. Fix 1 is a **sticky session**: gluing
+each customer to one clerk. Fix 2 is almost always better — but Fix 1
+still exists, and we'll see why.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+The jargon, in plain words:
+
+- **State** — any information the system must remember between two
+  requests. Who is logged in, what's in your cart, which seats you're
+  holding.
+- **Session** — the bundle of state tied to one user's current visit.
+  "Prince is logged in, has 2 tickets held, expires in 10 minutes."
+- **Stateful server** — a server that keeps session data in **its own
+  memory or disk** (the personal drawer). Only *that* server can serve
+  *that* user correctly.
+- **Stateless service** — servers keep **no** session data locally. Every
+  request carries identification (a token), and all shared state lives in
+  an external store — typically **Redis** (a very fast shared memory
+  store — the filing cabinet) or the database.
+- **Sticky session** (a.k.a. session affinity) — a load balancer setting
+  that routes all of one user's requests to the same server, usually via
+  a cookie or by hashing the user's network address. It's how stateful
+  servers survive behind a load balancer.
+
+In the **ticket on-sale**, statelessness looks like this:
+
+1. Fan logs in. Instead of the server memorizing "this connection is
+   Prince," it hands the fan a signed **token** (like a JWT — a tamper
+   proof note saying "this is Prince, valid till 11 AM"). The fan's app
+   attaches this token to every request.
+2. Fan holds seats E5 and E6. The hold is **not** stored in server memory
+   — it's written to Redis: `hold:E5 → prince, expires 10:10`.
+3. Every one of the 50 servers can now serve Prince's next request:
+   verify the token, look up the hold in Redis, done. The servers are
+   interchangeable, like identical clerks with an empty drawer.
+
+| Station piece | System piece |
+|---|---|
+| Clerk's personal drawer | Server's local memory — the thing to avoid |
+| Shared filing cabinet | Redis / database — shared session store |
+| Your customer-number token | Auth token sent with every request |
+| "Always go to Meena" rule | Sticky session on the load balancer |
+
+## 4. Why this exists
+
+<a id="why" />
+
+Statelessness exists because **every superpower of horizontal scaling
+quietly assumes it**:
+
+- **"Any server can take any request"** — only true if servers hold no
+  private memory of users.
+- **"A crashed server hurts nobody"** — if server 23 held 2,000 fans'
+  seat holds in local memory and dies, those 2,000 fans lose their seats
+  mid-purchase. If holds live in Redis, another server picks up
+  seamlessly.
+- **"Add 40 servers before Friday"** — a brand-new server is useful in
+  the first second only because it needs no accumulated memory to serve
+  anyone.
+- **"Deploy at noon with zero downtime"** — draining a stateful server
+  means waiting for (or destroying) every session it holds. Draining a
+  stateless server means waiting a few seconds for in-flight requests.
+
+So why do sticky sessions exist at all? Three honest reasons:
+
+1. **Legacy apps.** Lots of older software was written to keep sessions
+   in server memory. Sticky sessions let you put a load balancer in front
+   of it *today* without rewriting it first. It's a bridge, not a
+   destination.
+2. **Genuinely connection-bound work.** Live chat over WebSockets (a
+   long-lived open connection), multiplayer game sessions, live
+   auctions — the open connection physically lives on one server, so
+   "the same server" isn't a choice, it's a fact. (Even then, good
+   designs keep the *data* in a shared store so a reconnect to another
+   server recovers cleanly.)
+3. **Local cache warmth.** If a server has already cached a user's data
+   in its memory, sending them back to it is faster. A nice-to-have
+   optimization, not a correctness requirement.
+
+The rule of thumb: **stateless by design, sticky only by necessity.**
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+<CompareDiagrams>
+<CompareCol label="Stateful + sticky — user glued to Server 1">
+
+```mermaid
+flowchart TB
+    Fan[Fan holding seats E5, E6] --> LB[Load Balancer\nsticky: always Server 1]
+    LB --> S1[Server 1\nmemory: E5, E6 held]
+    LB -.-> S2[Server 2\nknows nothing]
+    S1 -. crashes .-> X[Seat holds lost\nfan starts over]
+```
+
+</CompareCol>
+<CompareCol label="Stateless — memory in a shared store">
+
+```mermaid
+flowchart TB
+    Fan[Fan with auth token] --> LB[Load Balancer\nany server is fine]
+    LB --> S1[Server 1\nno local memory]
+    LB --> S2[Server 2\nno local memory]
+    S1 --> R[(Redis\nhold E5, E6 -> fan\nexpires 10:10)]
+    S2 --> R
+    S1 -. crashes .-> OK[Server 2 reads Redis\nholds survive]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Left: the seat holds die with Server 1. Right: the holds outlive any
+server, because no server ever owned them.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A fan buying tickets through a fully stateless system on Friday morning:
+
+1. **10:00:30 — Login.** The fan signs in. A server verifies the password
+   and returns a signed token. The server then *forgets the fan
+   completely* — the token is the fan's proof of identity from now on.
+2. **10:01:10 — Select seats.** Request lands on Server 12 (the load
+   balancer picked it freely). Server 12 verifies the token, then writes
+   to Redis: `hold:E5 → fan123, expires in 10 min`. Redis's atomic
+   operations guarantee two fans can't hold E5 at once, even via two
+   different servers.
+3. **10:03:45 — Enter payment.** This request lands on Server 31 — a
+   *different* machine. No problem: token checks out, Redis says fan123
+   holds E5 and E6. Server 31 has everything it needs.
+4. **10:04:00 — Server 31 crashes** mid-request. The load balancer
+   retries on Server 8. Server 8 reads the same Redis hold and completes
+   the payment. The fan saw a half-second hiccup, nothing more.
+5. **10:04:02 — Purchase confirmed.** The permanent record (order, seats,
+   payment) is written to the **database** — long-term truth belongs in
+   the database; Redis held only the short-lived in-between state.
+6. **The failure that statelessness can't fix:** if *Redis itself* goes
+   down, all servers lose the shared memory at once. That's why serious
+   systems run Redis with replicas — you've centralized state, so you
+   must protect the center.
+
+Compare with sticky sessions: steps 3 and 4 would have been impossible —
+the fan was welded to Server 31, and its crash would have vaporized the
+holds.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Netflix** has publicly described its cloud architecture as built on
+stateless services wherever possible: any instance of a service can
+answer any request, with shared state pushed out to data stores and to
+**EVCache**, their open-sourced distributed memory cache. They've
+explained that this is precisely what lets them kill instances at random
+(their famous Chaos Monkey testing tool) without users noticing —
+instances are disposable *because* they're stateless.
+
+Early **Instagram** engineering posts similarly described storing web
+sessions in a shared memory store (memcached) rather than on individual
+Django servers, so their app tier could grow by simply adding machines.
+
+*This is a simplified, educational summary based on these companies'
+public engineering blogs and open-source projects — not internal
+confidential detail.*
+
+The shared lesson: companies that scale fastest treat servers as
+**cattle, not pets** — interchangeable and disposable — and
+statelessness is what makes that possible.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **"It works with one server" hiding statefulness.** In-memory sessions
+  work perfectly in development (one server = one drawer). The bug only
+  appears when you add server #2 and users get randomly logged out. Test
+  with two instances early.
+- **Using sticky sessions as the permanent fix for that bug.** Stickiness
+  makes the symptom disappear while keeping the disease: uneven load,
+  lost sessions on crash, painful deploys. It's a bridge for legacy code,
+  not an architecture.
+- **Storing files on a server's local disk.** User uploads a profile
+  photo to Server 5's disk; every request routed to another server finds
+  no photo. Files belong in shared object storage, not on app servers.
+- **Confusing "stateless" with "stores nothing anywhere."** Stateless
+  doesn't mean your app has no memory — it means the memory doesn't live
+  *inside app servers*. The state moved to Redis and the database; it
+  didn't disappear.
+- **Forgetting that the shared store is now critical.** You concentrated
+  all session state in Redis and ran a single unreplicated instance. One
+  Redis crash now logs out *every* user at once. Replicate it.
+- **Seat holds with no expiry.** A fan holds E5, closes the app, and E5
+  is locked forever. Every hold in a ticket system needs a TTL — an
+  automatic expiry time.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One server. In-memory sessions genuinely work fine.
+But here's the cheapest insurance in System Design: use token-based auth
+and put sessions in Redis *anyway*. It costs almost nothing now and
+removes the biggest landmine on the road to multiple servers.
+
+**10,000 users:** Three servers behind a load balancer. If you built
+stateless, this step is boring — you just added machines. If you built
+stateful, this is the week you discover random logouts, reach for sticky
+sessions as a quick fix, and start noticing one server always runs hotter
+than the others.
+
+**1,000,000 users, on-sale spikes:** Statelessness is no longer a nice
+practice — it's the *enabler* of everything: auto-scaling (Lesson 4) only
+helps if fresh servers are instantly useful; spot/preemptible cheap
+servers only work if losing one loses nothing; deploys during peak only
+work if draining a server is free. Meanwhile the shared state layer
+becomes its own scaling project: replicated Redis, holds with strict
+TTLs, and the database as the single source of truth for completed
+orders.
+
+The arc: **state doesn't vanish as you scale — it migrates** from server
+memory, to a shared store, to a carefully engineered state tier.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Interchangeability vs an extra lookup.** Stateless servers must fetch
+  session data from Redis on (almost) every request — a ~1 ms cost that
+  buys you interchangeable, disposable servers. Nearly always worth it.
+- **Centralized state: easier to reason about, scarier to lose.** One
+  shared store means one consistent view — and one thing whose failure
+  affects everyone. It demands replication and monitoring.
+- **Sticky sessions: fastest path for legacy, worst path for resilience.**
+  Zero rewrite cost today; uneven load, session loss on crashes, and hard
+  deploys forever after.
+- **Tokens (like JWTs) vs server-side sessions.** Self-contained tokens
+  need no lookup at all — maximum statelessness — but are hard to revoke
+  before they expire ("logout everywhere" gets tricky). Many systems use
+  short-lived tokens plus a Redis check for the best of both.
+- **Where each kind of state belongs.** Short-lived (seat holds, carts):
+  Redis with TTL. Permanent (orders, payments): database. Files: object
+  storage. Statelessness is really the discipline of *sorting state into
+  the right home*.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asks, *"What is a stateless service, and when would you
+use sticky sessions?"*:
+
+> "A stateless service keeps no client state on individual servers —
+> every request carries authentication, typically a token, and any shared
+> state like sessions or seat holds lives in an external store such as
+> Redis or the database. That makes every server interchangeable, which
+> is what horizontal scaling really depends on: the load balancer can
+> route freely, a crashed instance loses nothing, new instances are
+> useful immediately, and deploys don't destroy sessions. Sticky sessions
+> are the alternative — the load balancer pins each user to one server —
+> and I'd only use them as a bridge for legacy apps that keep sessions in
+> memory, or for inherently connection-bound workloads like WebSockets.
+> The costs of stickiness are uneven load distribution and losing user
+> state when a pinned server dies. One caveat I'd mention: going
+> stateless concentrates state in the shared store, so that store — Redis
+> for example — must be replicated, because it's now the thing whose
+> failure hurts everyone."
+
+Interviewers are listening for: **why** statelessness enables horizontal
+scaling (interchangeability), where the state *goes* (it moves, it
+doesn't vanish), and a nuanced take on stickiness (legit uses, real
+costs) rather than "sticky sessions are bad."
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the state layer for the ticket app, on paper:
+
+1. List every piece of information the system must remember between a
+   fan's requests during checkout (login, held seats, timer, cart total…).
+2. For each item, assign a home: **app server memory** (allowed only if
+   losing it is harmless), **Redis with a TTL**, or the **database**.
+   Justify each in one line.
+3. Trace the failure: fan holds 2 seats, the server that created the hold
+   crashes, next request lands elsewhere. Walk through what happens in
+   your design. Does the fan keep the seats?
+4. Now add a live "seats remaining" counter that updates on the fan's
+   screen every second over a WebSocket. Which part of your system, if
+   any, now has a fair claim to sticky-style routing — and what data
+   would you still keep in the shared store so reconnects are painless?
+
+Goal: practice the real skill — not memorizing "stateless good," but
+**sorting each piece of state into its correct home**.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Empty drawers, one big filing cabinet."**
+
+A scalable service is a clerk with an empty drawer: anyone can serve
+anyone, because every file lives in the shared cabinet. Sticky sessions
+are the "always go to Meena" rule — fine until Meena goes on leave. Keep
+the drawers empty, and guard the cabinet with your life.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the clerk's drawer vs filing cabinet story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the stateful vs stateless diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Auto-scaling and health checks — servers that hire and fire themselves."
+    href="/docs/module-5/lesson-4-auto-scaling-and-health-checks"
+  />
+</Cards>

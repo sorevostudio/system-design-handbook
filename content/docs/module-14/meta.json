@@ -1,0 +1,26 @@
+{
+  "title": "14. Case Studies",
+  "pages": [
+    "01-whatsapp",
+    "02-instagram",
+    "03-youtube",
+    "04-netflix",
+    "05-uber",
+    "06-amazon",
+    "07-twitter",
+    "08-google-drive",
+    "09-dropbox",
+    "10-zomato-swiggy",
+    "11-bookmyshow",
+    "12-payments-stripe-razorpay",
+    "13-notification-system",
+    "14-url-shortener",
+    "15-rate-limiter",
+    "16-logging-system",
+    "17-chat-app",
+    "18-live-location",
+    "19-ticket-booking",
+    "20-wallet-system",
+    "21-event-platform"
+  ]
+}

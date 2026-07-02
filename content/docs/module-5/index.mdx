@@ -1,0 +1,91 @@
+---
+title: "Module 5: Load Balancing and Scaling"
+description: Vertical vs horizontal scaling, load balancers, reverse proxies, stateless services, auto-scaling, and health checks.
+---
+
+One app. One server. Then a superstar announces a concert, tickets go on
+sale Friday at 10 AM, and 500,000 fans hit "Book Now" in the same second.
+
+This module is about surviving that moment. The running example throughout
+is a **ticket booking app during a high-traffic on-sale**, and the four
+lessons build on each other:
+
+1. **Grow up or grow out?** Vertical scaling (a bigger machine) vs
+   horizontal scaling (more machines) — and why big spikes force the
+   horizontal choice.
+2. **The front door.** Load balancers and reverse proxies — the "queue
+   manager" that spreads traffic across many servers and hides failures.
+3. **Servers that forget you.** Stateless services (memory in a shared
+   store, not in servers) vs sticky sessions (gluing a user to one
+   server) — the prerequisite that makes horizontal scaling actually work.
+4. **A fleet that runs itself.** Health checks that eject sick servers and
+   auto-scaling that adds and removes machines automatically — even at
+   3 AM.
+
+<Cards>
+  <Card
+    title="Lesson 1: Vertical vs Horizontal Scaling"
+    description="A taller water tank or more water tanks — the two ways every system grows."
+    href="/docs/module-5/lesson-1-vertical-vs-horizontal-scaling"
+  />
+  <Card
+    title="Lesson 2: Load Balancers and Reverse Proxies"
+    description="The queue manager at the railway station — one smart front door for many servers."
+    href="/docs/module-5/lesson-2-load-balancers-and-reverse-proxies"
+  />
+  <Card
+    title="Lesson 3: Stateless Services and Sticky Sessions"
+    description="Empty drawers, one big filing cabinet — why servers should keep nothing in their pockets."
+    href="/docs/module-5/lesson-3-stateless-services-and-sticky-sessions"
+  />
+  <Card
+    title="Lesson 4: Auto-Scaling and Health Checks"
+    description="The station master who opens counters when queues grow and sends sick clerks home."
+    href="/docs/module-5/lesson-4-auto-scaling-and-health-checks"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="Interview judgment call: your app already runs on the biggest server money can buy, and a concert on-sale hits Friday at 10 AM. What is your move?"
+  options={[
+    "Rent an even bigger machine from another cloud provider for that weekend",
+    "Go horizontal — add more servers behind a load balancer, because vertical scaling has hit its ceiling",
+    "Optimize the code, since a well-written app should handle any spike on one machine",
+    "Queue all booking requests and process them slowly after the rush"
+  ]}
+  answer={1}
+  explanation="A taller water tank eventually cannot get taller — that hard ceiling is exactly why big spikes force the horizontal choice: more tanks, with a load balancer spreading the flow across them."
+/>
+
+<Quiz
+  question="Everything worked with one server. You add a second one behind the load balancer, and users start getting randomly logged out. What is the real cause?"
+  options={[
+    "The load balancer is dropping the login cookies as it forwards requests",
+    "The second server has a slightly different code version deployed",
+    "Sessions live in each server's own memory, so a user bounced to the other server is a stranger there",
+    "Two servers cannot share one database, so logins conflict"
+  ]}
+  answer={2}
+  explanation="Each server kept memory in its own drawer, and the bug hid while there was only one drawer. The fix is stateless services: move session state to a shared store like Redis so any server can handle any request."
+/>
+
+<Quiz
+  question="A server starts failing its health checks during the ticket rush. What should the system do with it?"
+  options={[
+    "Keep sending it a reduced share of traffic so no capacity is wasted",
+    "Stop routing traffic to it immediately, and let auto-scaling replace it if needed",
+    "Show affected users an error page asking them to retry in a few minutes",
+    "Pause the entire fleet until an engineer inspects the sick server"
+  ]}
+  answer={1}
+  explanation="The station master sends sick clerks home: the load balancer ejects a failing server from rotation so users never feel it, while auto-scaling brings up a replacement. Even reduced traffic to a sick server means failed requests."
+/>
+
+<Cards>
+  <Card title="← Back to Module 4" description="Caching." href="/docs/module-4" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

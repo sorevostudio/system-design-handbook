@@ -1,0 +1,321 @@
+---
+title: "Transactions and ACID"
+description: The chocolate-for-pencil swap — how databases make several steps succeed or fail as one.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A **transaction** bundles several database steps into one all-or-nothing
+unit, and **ACID** is the four-letter promise that the bundle completes
+fully, follows the rules, doesn't tangle with other bundles, and survives
+a crash.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+You and your friend Bala agree on a trade: **your chocolate for his
+pencil.** The swap has two steps — you hand over the chocolate, he hands
+over the pencil.
+
+Now imagine the swap goes wrong halfway. You hand over your chocolate...
+and right then the bell rings, Bala runs to class, and you never get the
+pencil. You've lost your chocolate and gained nothing. The trade happened
+*half-way* — and a half-done trade is worse than no trade at all.
+
+So smart kids do the swap **both hands at once**: each grabs the other's
+item at the same moment. Either the whole trade happens, or nobody lets
+go and nothing happens. There is no in-between state where one kid has
+both items.
+
+**That both-hands-at-once rule is a transaction.**
+
+Now the four promises — imagine the school's official rules for trades:
+
+1. **All or nothing.** A trade either fully happens or fully doesn't.
+   Half-trades are undone: if the bell rings mid-swap, everyone takes
+   their own item back.
+2. **Rules are never broken.** No trade may leave anyone with a negative
+   number of pencils. If a trade would break a rule, it's cancelled.
+3. **One trade at a time (as far as anyone can tell).** If two friends
+   both try to trade for Bala's *one* pencil at the same instant, the
+   rules make it behave as if one trade finished before the other began —
+   so the same pencil is never promised to two people.
+4. **Once done, it stays done.** After a trade completes, even if the
+   school loses power or the teacher's notebook falls in a puddle, the
+   trade is still recorded. Nobody can pretend it never happened.
+
+Those four are exactly **A, C, I, D**.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+The classic real example is **moving ₹500 from Account A to Account B**.
+It's two steps: subtract 500 from A, add 500 to B. If the server crashes
+between the steps, ₹500 has vanished from the universe. A transaction
+wraps both steps so that can never be observed.
+
+| Letter | Name | Promise | Chocolate-swap version |
+|---|---|---|---|
+| **A** | Atomicity | All steps in the transaction happen, or none do — partial results are rolled back | Both hands at once; half-trades undone |
+| **C** | Consistency | The database moves from one valid state to another; defined rules (balances ≥ 0, keys unique) are never violated | No trade may leave anyone with negative pencils |
+| **I** | Isolation | Concurrent transactions don't see each other's half-done work; the result is as if they ran one at a time | One pencil is never promised to two friends |
+| **D** | Durability | Once the database says "committed," the change survives crashes and power loss | Done trades stay recorded, even if the notebook gets wet |
+
+Jargon, immediately explained:
+
+- **Commit** — the moment the database makes the transaction permanent
+  ("both hands released, trade done").
+- **Rollback** — undoing every step of an unfinished transaction, as if
+  it never started.
+- **Concurrency** — many transactions running at the same time. Isolation
+  is the art of letting them overlap for speed while *behaving* like a
+  queue.
+- How Durability actually works: before changing the real data, the
+  database first writes the change to an append-only log on disk — the
+  **write-ahead log (WAL)**. After a crash, it replays the log. Think of
+  it as the teacher writing the trade in the register *before* the swap
+  is announced.
+
+SQL databases (PostgreSQL, MySQL) give full ACID transactions across many
+tables by default. Many NoSQL systems historically guaranteed atomicity
+only for a *single document* — one folder at a time — and some (like
+MongoDB and DynamoDB) added multi-record transactions later, with limits
+and costs. This difference is one of the biggest real reasons teams pick
+SQL for money-related data.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Because real-world actions are almost never one database write:
+
+- Placing an order = create the order + reduce stock + charge the wallet.
+- Booking a seat = mark the seat taken + create the ticket + record payment.
+- Sending money = subtract here + add there.
+
+And because two kinds of disaster constantly threaten multi-step work:
+
+1. **Crashes mid-way.** Servers die, processes get killed, networks drop —
+   *between* any two steps. Without atomicity, every crash leaves the data
+   half-changed: stock reduced but no order, seat blocked but no ticket.
+2. **Overlapping users.** Two people click "buy the last ticket" in the
+   same millisecond. Without isolation, both reads see "1 seat left," both
+   writes succeed, and two strangers hold the same seat 14B.
+
+Transactions exist so programmers can write multi-step logic as if the
+world were calm — no crashes, no rivals — and let the database absorb the
+chaos. That is an enormous gift, and it's why giving it up (as some
+distributed systems must) is a serious decision, not a default.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The money transfer, with and without a crash:
+
+```mermaid
+flowchart TB
+    S[Begin transaction] --> D1[Step 1: subtract 500\nfrom Account A]
+    D1 --> D2[Step 2: add 500\nto Account B]
+    D2 --> C[Commit:\nboth changes permanent]
+    D1 -. server crashes\nbefore step 2 .-> R[Rollback:\nAccount A restored\nas if nothing happened]
+    C --> OK[Money moved exactly once]
+    R --> OK2[Money not moved at all\nno rupee lost]
+```
+
+Notice what's *impossible* in this picture: an ending where A lost ₹500
+and B never gained it. Atomicity deletes that ending from reality.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Two users, one concert ticket left — how isolation saves the day:
+
+1. **User 1's transaction begins.** It reads the seat row: `status =
+   available`. To prepare an update, the database **locks** that row —
+   places a "being handled, please wait" marker on it.
+2. **User 2's transaction begins** a few milliseconds later and tries to
+   read-and-update the same row. It hits the lock and **waits in line**.
+3. **User 1's transaction updates** the seat to `sold`, creates the
+   ticket, records the payment — three writes, one transaction.
+4. **Commit.** The database writes to its log, makes everything
+   permanent, and releases the lock.
+5. **User 2's transaction now proceeds** — and sees the *committed*
+   truth: `status = sold`. Its own logic says "seat unavailable," and it
+   rolls back gracefully. User 2 gets a polite "seat just sold" message,
+   not a duplicate ticket.
+6. **If the server had crashed** at step 3, the write-ahead log has no
+   commit record for User 1 — on restart, the database rolls the
+   half-done work back, the seat returns to `available`, and User 2 (on
+   retry) can buy it.
+
+The programmer wrote simple code. The database quietly handled the race,
+the queue, and the crash.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**GitHub** has publicly written about running its core platform on MySQL —
+repositories, pull requests, issues, permissions all depend on relational
+data staying mutually consistent. Actions like merging a pull request
+touch several records that must change together, and GitHub's engineering
+posts about their MySQL infrastructure show how much operational effort
+goes into keeping transactional storage fast and highly available, rather
+than giving up its guarantees.
+
+*This is a simplified, educational summary based on GitHub's own public
+engineering blog posts — not internal confidential detail.*
+
+The broader public pattern: nearly every company that handles money,
+inventory, or bookings anchors that data in an ACID store — and adds
+other databases *around* it for speed — because "roughly correct" is fine
+for a like-count and catastrophic for a balance.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Not using transactions at all.** Writing "subtract, then add" as two
+  independent statements and assuming the server won't crash in between.
+  It will, eventually — and at the worst time.
+- **Check-then-act outside a transaction.** Reading "1 seat left" and
+  *then* starting the purchase as separate operations. Between your read
+  and your write, someone else bought it. The check and the act must live
+  in one transaction (or one atomic statement).
+- **Holding transactions open too long.** Starting a transaction, calling
+  a slow external payment API in the middle, then committing. The locks
+  are held for seconds, everyone else queues, and the database appears
+  frozen. Keep transactions short; talk to the outside world *before or
+  after*.
+- **Assuming your NoSQL store is transactional.** Updating three documents
+  and expecting all-or-nothing behavior a document store never promised.
+  Read your database's actual guarantees.
+- **Ignoring deadlocks.** Transaction 1 locks row A then wants B;
+  transaction 2 locks B then wants A; both wait forever. The database
+  kills one — your code must be ready to **retry** it, not crash.
+- **Treating "committed on one machine" as "safe everywhere."** Durability
+  is per machine; if the disk itself dies, you need replication —
+  which is exactly Lesson 4.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Transactions are effortless. Conflicts are rare, locks are
+held for microseconds, and you can wrap generous amounts of logic in a
+transaction without anyone noticing. Enjoy it.
+
+**10,000 users:** Hot spots appear — many transactions want the *same*
+rows (the day's deal item, a popular event's seats). Lock waiting becomes
+measurable. Fixes are craft-level: shorter transactions, updating counters
+with single atomic statements instead of read-then-write, and retry logic
+for deadlocks.
+
+**1,000,000 users:** The hard wall: ACID across **multiple machines**.
+Once data is split across servers (Lesson 5), a transaction spanning two
+machines needs both to agree to commit — a slow, fragile dance called
+**two-phase commit**, where a coordinator asks every machine "ready?"
+before telling all of them "commit." Many large systems avoid it entirely:
+they design data so each transaction stays on one machine, or relax to
+**eventual consistency** — accepting that different parts of the system
+agree a moment later rather than instantly. This tension is the doorway to
+the famous CAP theorem, coming later in the course.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Safety vs speed.** Every ACID promise costs work — logging for
+  durability, locking for isolation. Relaxing them (batched log flushes,
+  weaker isolation levels) buys speed and risks anomalies. Databases
+  expose these as dials, not absolutes.
+- **Strict isolation vs throughput.** Perfect isolation (serializable)
+  behaves like a single queue — safest, slowest. Weaker levels (read
+  committed) allow more overlap and more subtle surprises. Most apps run
+  in the middle, often without their developers knowing.
+- **One-machine transactions vs distributed scale.** Full ACID is cheap
+  on one machine and expensive across many. Systems that must scale out
+  either shape data to keep transactions local or trade consistency for
+  availability.
+- **Transactions vs idempotency.** Where transactions can't reach (calls
+  to payment gateways, emails), engineers use **idempotency** — designing
+  operations so doing them twice equals doing them once — as the
+  complementary safety net.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Explain ACID — and when would you relax it?"* —
+here's a clean, spoken answer:
+
+> "A transaction groups multiple operations into an all-or-nothing unit,
+> and ACID describes its four guarantees. Atomicity: all steps commit or
+> all roll back — a crash mid-transfer can't lose money. Consistency: the
+> database only moves between valid states, enforcing constraints like
+> non-negative balances. Isolation: concurrent transactions behave as if
+> serialized, so two users can't both buy the last seat. Durability: once
+> committed, data survives crashes, typically via a write-ahead log.
+> These guarantees cost locking and logging overhead, and they get much
+> more expensive across multiple machines — distributed transactions need
+> coordination like two-phase commit. So I keep strictly ACID what truly
+> needs it — payments, inventory, bookings — design shards so
+> transactions stay on one machine, and relax to eventual consistency for
+> data that tolerates it, like feeds, likes, or analytics."
+
+Interviewers are listening for: can you name **what each letter protects
+against**, and do you know ACID is **easy on one machine, expensive across
+many**?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Take a movie-ticket booking app. The "book seat" action does three
+things: mark the seat sold, create the ticket, deduct wallet balance.
+
+1. Write the three steps in order, then mark the two points *between*
+   steps where a crash would be most damaging. What does the user see in
+   each half-done state if there's no transaction?
+2. Two friends tap "book" on seat 14B in the same second. Walk through
+   what happens **with** isolation and **without** it.
+3. One step — charging a card via a payment gateway — can't be inside the
+   database transaction. Where would you put it, and what do you do if
+   the charge succeeds but your commit then fails? (Hint: this is why
+   real systems keep payment records with idempotency keys.)
+
+Question 3 has no perfect answer — that's the point. It's where database
+guarantees end and system design begins.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Both hands at once — or nobody lets go."**
+
+A transaction is the playground swap done safely: complete fully or not
+at all (A), never break the rules (C), one trade at a time as far as
+anyone can tell (I), and once done, done forever (D). Anywhere money or
+seats or stock can be half-changed, you need both hands.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the chocolate-for-pencil swap story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="See the commit vs crash-and-rollback diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Replication and Read/Write Patterns — copies of your data for safety and speed."
+    href="/docs/module-3/lesson-4-replication-read-write-patterns"
+  />
+</Cards>

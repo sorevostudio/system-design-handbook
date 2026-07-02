@@ -1,0 +1,248 @@
+---
+title: "Red Flags and Power Moves"
+description: The behaviors that make candidates fail, the behaviors that make them shine, and a checklist you can memorize.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+Interviewers rarely reject candidates for picking the "wrong" database —
+they reject them for **how they behave while designing**. This lesson is
+the behavior list: what sinks candidates, what makes them shine.
+
+## 2. The driving-test explanation
+
+<a id="simple" />
+
+A System Design interview is like a **driving test**, not a written exam.
+
+In a written exam, only the final answer matters. In a driving test, the
+examiner watches *how you drive*: do you check the mirrors, signal before
+turning, stay calm at a surprise roundabout? You can reach the destination
+and still fail — because you drove through a red light on the way.
+
+Interviewers work the same way. They already know several good designs for
+the question. What they're watching is: do you check requirements before
+accelerating, do you signal your thinking out loud, do you handle
+surprises without panicking, and do you know *why* you turned left instead
+of right?
+
+The good news: driving habits are learnable. So are these.
+
+## 3. The red flags — how candidates fail
+
+<a id="red-flags" />
+
+These are the behaviors interviewers write down in the "concerns" column.
+Each one is fixable once you can see it.
+
+### Red flag 1 — Jumping to tech buzzwords
+
+The question is barely finished and the candidate says: *"So I'll use
+Kafka for streaming, Redis for caching, Cassandra for storage, and
+microservices for everything."*
+
+No requirements, no numbers — just brand names. The interviewer's very
+next move is *"why Kafka?"*, and a buzzword candidate has no answer,
+because the choice wasn't reasoned, it was recited. Naming a technology
+you can't defend is **worse** than naming a plain concept you can: "a
+message queue" that you can explain beats "Kafka" that you can't.
+
+### Red flag 2 — Ignoring requirements
+
+The interviewer says "let's keep it to photos, no video" — and five
+minutes later the candidate is designing video transcoding. Or the
+candidate never asks anything and designs some *other* app that happened
+to be in their head. This reads as: **this person will build the wrong
+thing at work, expensively.** Requirements aren't a warm-up ritual; they
+are the contract everything else is graded against.
+
+### Red flag 3 — No tradeoffs, no alternatives
+
+Every question gets one answer, delivered as fact: "We'll use NoSQL."
+Why? "Because it scales." Would anything else work? Silence. A candidate
+who has never *considered* an alternative hasn't made a decision — they've
+made a guess. Interviewers probe choices ("what would you lose with SQL
+here?") precisely to find out whether there's reasoning underneath.
+
+### Red flag 4 — Silence
+
+The candidate stares at the diagram for two minutes, saying nothing.
+Maybe brilliant thoughts are happening — the interviewer can't grade
+thoughts they can't hear. Long silence also takes away the interviewer's
+ability to help: most interviewers *want* to nudge you back on track, but
+they can't redirect a train they can't see. Silence converts a
+collaborative session into a mystery.
+
+### Red flag 5 — The supporting cast
+
+Quicker fails worth naming:
+
+- **The clock victim** — 30 minutes on requirements and math, no design.
+- **The steamroller** — ignores every hint and redirect from the
+  interviewer. Hints are the interviewer literally telling you what they
+  need to see; steamrolling them fails the "can I work with this person?"
+  test.
+- **The magician** — boxes appear with no job: "and there's a queue
+  here." For what? "…scaling."
+- **The perfectionist** — designs multi-region, auto-scaling, globally
+  consistent infrastructure for an app with a thousand users.
+- **The collapser** — treats the first challenge ("would that really
+  work?") as an attack and abandons a correct design. Sometimes the
+  challenge is just a test of confidence.
+
+## 4. The power moves — how candidates shine
+
+<a id="power-moves" />
+
+Each power move is the mirror image of a red flag. Same interview, same
+knowledge — different behavior, different outcome.
+
+### Power move 1 — Think out loud, always
+
+Narrate the search, not just the answer: *"I'm deciding between two ways
+to build the feed — computing it when someone posts, or when someone
+reads. Our read-to-write ratio is 100 to 1, so I'm leaning toward
+computing on write. Let me check the celebrity case before committing."*
+
+Now the interviewer can grade your reasoning, correct a wrong turn early,
+and give you partial credit even if the final choice is imperfect.
+Thinking out loud is the single highest-leverage habit in this entire
+module.
+
+### Power move 2 — Quantify everything
+
+Attach a number to every claim. Not "lots of traffic" — "about 20,000
+reads per second." Not "the database might struggle" — "300 writes per
+second is fine; 50,000 reads per second is not, so reads go to cache and
+replicas." Numbers turn opinions into engineering, and they make your
+later choices *provable* instead of arguable.
+
+### Power move 3 — Propose, then evaluate alternatives
+
+For every significant choice, show a fork in the road: *"Option A is
+simpler but breaks at the celebrity case; Option B handles it but adds
+merge logic on read. Given our scale, I'd take B — and here's the point
+where I'd switch."* One considered alternative per big decision is enough.
+This is the exact behavior Red flag 3 lacks, and it's the strongest
+seniority signal available in 45 minutes.
+
+### Power move 4 — Drive the conversation
+
+Own the structure. Announce where you are: *"That's requirements — let me
+put numbers on it."* Offer choices: *"I could go deep on feeds or on
+storage — which interests you?"* Park distractions politely: *"Good
+question — can I take that in the deep dive?"* Attack your own design
+before they do: *"The weak point here is the cache going cold — here's
+the fallback."* Driving doesn't mean ignoring the interviewer — it means
+the interview always has a pilot, and it's you.
+
+### Power move 5 — Cash in earlier steps
+
+Refer back to things you established: "as we agreed, a few seconds of
+delay is fine, so…", "since we said read-heavy, …". This proves the steps
+were one connected design, not nine disconnected performances — and it
+quietly reminds the interviewer that you *listened*.
+
+<CompareDiagrams>
+<CompareCol label="Red-flag interview — same knowledge, bad behavior">
+
+```mermaid
+flowchart TB
+    Q[Vague question] --> B[Buzzwords\nno requirements]
+    B --> S[Silent drawing\nno narration]
+    S --> C[Challenged: why X?]
+    C --> P[No reason\npanic or collapse]
+    P --> F[Fail: cannot judge\nhow they think]
+```
+
+</CompareCol>
+<CompareCol label="Power-move interview — same knowledge, good behavior">
+
+```mermaid
+flowchart TB
+    Q[Vague question] --> R[Clarify and agree scope]
+    R --> N[Numbers drive choices]
+    N --> A[Option A vs Option B\nout loud]
+    A --> C[Challenged: why X?]
+    C --> D[Reasoned defense\nwith numbers]
+    D --> W[Pass: thinking was\nvisible the whole time]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+<Callout type="info">
+  Notice both interviews contain a challenge from the interviewer. Being
+  challenged is not a bad sign — it's the interview *working*. The only
+  thing that differs is what happens next.
+</Callout>
+
+## 5. The memorizable checklist
+
+<a id="checklist" />
+
+Memorize this. Run it in your head before and during every interview.
+
+**Before I start:**
+
+- [ ] I will follow the 9 steps in order — *Clarify, Count, Contract,
+      Content, Canvas, Core, Crashes, Costs, Close.*
+- [ ] I will watch the clock at every step boundary.
+
+**Every 5 minutes, am I…**
+
+- [ ] **Talking?** No silence longer than ~10 seconds without narrating.
+- [ ] **On-scope?** Only building what we agreed in Step 1.
+- [ ] **Quantifying?** My last big claim had a number attached.
+- [ ] **Forking?** My last big choice came with one alternative and a
+      reason to reject it.
+- [ ] **Listening?** If the interviewer hinted or redirected, I followed.
+
+**Before I finish:**
+
+- [ ] I attacked my own design — named a weakness before they did.
+- [ ] I stated my top 2–3 tradeoffs using *"chose A over B because…"*
+- [ ] I saved 2 minutes for the summary and ended with *"given more time,
+      I'd…"*
+
+Nine steps, five habits, three closers. That's the whole game.
+
+<Callout type="warn">
+  A checklist is not a script. If you robotically recite steps while
+  ignoring what the interviewer actually says, you've traded one failure
+  mode for another. The framework tells you **what to do next** — the
+  conversation tells you **how much of it to do**.
+</Callout>
+
+## 6. Final memory hook
+
+<a id="memory-hook" />
+
+**"They're not grading your architecture. They're grading your driving."**
+
+Any decent candidate can reach a workable design. Offers go to the ones
+who checked the mirrors (requirements), read the speedometer (numbers),
+signaled every turn (thinking out loud), knew the roads they didn't take
+(tradeoffs), and stayed calm when a truck pulled out (challenges and
+failures).
+
+You now have the full framework, a worked example, and the behavior list.
+Go practice — out loud, with a timer, exactly like the real thing.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① The red flags again" description="Re-read the five ways candidates fail." href="#red-flags" />
+  <Card title="② The power moves" description="The five behaviors that win offers." href="#power-moves" />
+  <Card title="③ The checklist" description="The memorizable pre-flight list." href="#checklist" />
+  <Card title="④ Back to the framework" description="Re-read the 9 steps with timings." href="/docs/module-15/lesson-1-the-9-step-framework" />
+  <Card
+    title="🎉 Back to the full roadmap"
+    description="You've finished the Interview Framework module. Return to the course home."
+    href="/docs"
+  />
+</Cards>

@@ -1,0 +1,243 @@
+---
+title: "Design a Notification System"
+description: One platform that sends push, email, and SMS for every team in the company — queues, fanout, rate limits, preferences, and dedup.
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+A **notification system** is a shared internal platform that every other team in a company uses to reach users: "your order is delivered" (push), "your OTP is 482913" (SMS), "your monthly statement" (email), "flash sale starts now!" (push to 50 million people). Product teams shouldn't each build their own connection to Apple, Google, email providers, and SMS carriers — they just tell one platform *what* to say and *who* to say it to, and the platform handles *how*.
+
+**Class-2 analogy:** Think of the school announcement office. Teachers don't run around shouting messages themselves. A teacher fills out a slip — "tell Class 4B swimming is cancelled" — and drops it in the office tray. The office decides how to deliver it: loudspeaker for urgent things, a note in the diary for parents, the notice board for everyone. It keeps a checklist so no class is told twice, doesn't disturb classes during exams (quiet hours!), and if the loudspeaker breaks, it sends a runner instead. We're building that office, for a billion slips a day.
+
+## 2. Requirements
+
+> **You:** Which channels — push notifications, SMS, email? In-app inbox?
+> **Interviewer:** Push, SMS, email for sure. In-app inbox is a bonus mention.
+>
+> **You:** Two shapes of traffic, right? Transactional ("your OTP", "order shipped") and bulk campaigns ("sale starts!")?
+> **Interviewer:** Yes — and they have very different urgency. Handle both without one starving the other.
+>
+> **You:** Do we deliver to devices ourselves, or via Apple/Google/telecom providers?
+> **Interviewer:** Via third parties — APNs for iOS, FCM for Android, providers like Twilio/SES for SMS/email. You orchestrate; they deliver the last mile.
+>
+> **You:** User preferences and opt-outs — legally required for marketing?
+> **Interviewer:** Yes. Respecting them is a hard requirement, not a feature.
+>
+> **You:** Delivery guarantee?
+> **Interviewer:** An OTP must not be lost. A duplicate push is annoying but tolerable. Draw your own conclusion.
+
+That last answer is the interviewer handing you the phrase **at-least-once delivery with best-effort dedup** — lost is worse than duplicated, so retry freely and suppress duplicates where you can.
+
+**Functional requirements:**
+
+- One API for all internal teams: send(user, template, data, channel(s), priority)
+- Channels: push (iOS/Android), SMS, email; template rendering with per-user data
+- Bulk campaigns to millions, and low-latency transactional sends — simultaneously
+- User preferences: channel opt-in/out per category, quiet hours, frequency caps
+- Track status: queued → sent → delivered → opened; retries on failure
+- Scheduling ("send at 9 AM local time")
+
+**Non-functional requirements:**
+
+- Transactional latency: OTP within ~2–5 seconds, end to end
+- Campaign throughput: 50M pushes within tens of minutes
+- **No message lost** once accepted (durable queues); duplicates minimized
+- Provider outages must not lose messages — buffer and retry
+- Respect third-party rate limits (providers will throttle or ban abusers)
+
+## 3. Scale estimation
+
+- Users: 100 million, average 2 devices each → **200M device tokens** to store
+- Transactional sends: 50M/day → 50M ÷ 100K s = **~500/sec average**, peak ~2,000/sec
+- Campaigns: one 50M-recipient campaign, target finish in 30 minutes → 50,000,000 ÷ 1,800 s ≈ **~28,000 sends/sec** during the burst — 10–50× the transactional rate. **Bursty bulk + steady urgent = the core tension of this design.**
+- Storage: notification log ~1 KB each; (50M + campaign volume) ≈ 150M/day → **~150 GB/day** → keep 30–90 days hot, archive the rest. Time-partitioned, append-mostly — cheap.
+- Device tokens: 200M × 200 B = **40 GB** — fits in a modest DB + cache, but *freshness* (deleting dead tokens) matters more than size.
+
+## 4. API design
+
+```http title="API design"
+POST /v1/notifications
+     { user_id, template_id: "order_delivered",
+       data: { order: "123" },
+       channels: ["push", "sms"],        // or "auto" → smart channel choice
+       priority: "high" | "normal" | "bulk",
+       idempotency_key: "order-123-delivered",
+       send_at: null | timestamp }
+     → { notification_id, status: "accepted" }      // 202 — queued, not sent
+
+POST /v1/campaigns
+     { template_id, segment_id: "cart_abandoners", channels: ["push"],
+       schedule: "2026-07-03T09:00 local" }
+
+GET  /v1/notifications/{id}         → status timeline per channel
+PUT  /v1/users/{id}/preferences     → opt-outs, quiet hours, channel prefs
+POST /v1/devices                    → register/refresh a push token
+POST /providers/callbacks/{provider} ← delivery receipts, bounces, opens
+```
+
+Key shape: the send API returns **202 Accepted immediately** — acceptance means "durably queued," never "delivered." All real work is asynchronous. And yes, an **idempotency key** again: the order service will retry its call when its own request times out, and the user should still get exactly one "order delivered" ping.
+
+## 5. Data model
+
+**`templates`** — template_id, channel variants (push title/body, email HTML, SMS text), locale versions, placeholders
+
+**`user_preferences`** — user_id, per-category × per-channel opt flags, quiet hours + timezone, frequency cap
+
+**`devices`** — user_id, device_token, platform (APNS/FCM), app version, last_seen_at, is_valid
+
+**`notifications`** — the log
+
+| Field | Notes |
+|---|---|
+| notification_id | |
+| idempotency_key | unique per sender — dedup gate |
+| user_id, template_id, data | |
+| priority, channels | |
+| created_at | partition key by day |
+
+**`deliveries`** — one row per (notification × channel × attempt)
+
+| Field | Notes |
+|---|---|
+| delivery_id, notification_id, channel | |
+| provider, provider_message_id | to match callbacks |
+| status | QUEUED → SENT → DELIVERED / FAILED / BOUNCED / OPENED |
+| attempt, next_retry_at | |
+
+**`campaigns`** — campaign_id, segment, template, schedule, progress counters
+
+Store choice: notifications/deliveries are high-volume, append-mostly, time-partitioned — a wide-column or document store (e.g., Cassandra-style) fits nicely; preferences and devices fit relational + Redis cache (they're read on *every* send, so cache hard).
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    T1[Order Service] --> API[Notification API\nvalidate + dedupe]
+    T2[Marketing Tool] --> API
+    API --> NDB[(Notification Log)]
+    API --> HQ[High-priority Queue]
+    API --> NQ[Normal Queue]
+    API --> BQ[Bulk Queue]
+    HQ --> PROC[Processors\nprefs, template, route]
+    NQ --> PROC
+    BQ --> PROC
+    PROC --> PREF[(Prefs + Devices\ncached in Redis)]
+    PROC --> PC1[Push Workers] --> APNS[APNs / FCM]
+    PROC --> PC2[Email Workers] --> SES[Email provider]
+    PROC --> PC3[SMS Workers] --> TW[SMS providers]
+    APNS -. receipts .-> CB[Callback Service] --> DDB[(Delivery Status)]
+    SES -.-> CB
+    TW -.-> CB
+```
+
+**Walk through "your order is delivered":**
+
+1. The order service calls the API with an idempotency key. We check the key (seen? return the earlier accept), write the notification record, and drop a message onto the **high-priority queue**. Reply 202. Total: a few milliseconds.
+2. A **processor** picks it up and runs the pipeline: load user preferences (opted in to order updates on push? inside quiet hours? over frequency cap?) → pick channels → render the template with the order data in the user's language → look up device tokens → emit one **delivery task per channel/device** onto channel queues.
+3. **Channel workers** — push, email, SMS — batch tasks and call the third-party providers, obeying each provider's rate limits, recording SENT + provider message ID.
+4. Providers **call back** with receipts: delivered, bounced, token invalid. The callback service updates delivery status, and crucially **prunes dead device tokens** so we stop wasting sends on uninstalled apps.
+5. A campaign is just step 1 at scale: a campaign runner streams the segment's 50M user IDs into the **bulk queue** in chunks — where they *cannot* jump ahead of anyone's OTP, because priority is enforced by separate queues with separate worker pools.
+
+## 7. Deep dives
+
+### Deep dive 1: Priority isolation — OTPs must never wait behind a sale blast
+
+The single most important design decision. If one queue carries everything, a 50M-message campaign enqueued at 9:00:00 delays the OTP enqueued at 9:00:01 by half an hour. Login breaks company-wide.
+
+Fix: **separate queues AND separate worker pools per priority** (not merely priority flags in one queue — a flag doesn't help when 50M bulk messages are already buffered ahead of you):
+
+```mermaid
+flowchart LR
+    subgraph Queues
+        H[high: OTP, alerts]
+        N[normal: order updates]
+        B[bulk: campaigns]
+    end
+    H --> WH[Reserved workers\nnever shared]
+    N --> WN[Workers]
+    B --> WB[Workers\nthrottled + preemptible]
+    WH --> P[Providers]
+    WN --> P
+    WB --> P
+```
+
+Plus two guards at the *provider* edge, because the bottleneck moves there: reserve a slice of each provider's rate limit for high priority, and throttle bulk workers to a ceiling (e.g., 70% of provider capacity) so urgent traffic always has headroom. Campaign speed is a business preference; OTP latency is a hard promise.
+
+### Deep dive 2: At-least-once + dedup — don't lose, try not to annoy
+
+Losses happen at handoffs; kill each one:
+
+- **Producer→platform:** synchronous durable enqueue before the 202. If the queue write fails, the caller gets an error and retries — with the same idempotency key, so accepted-then-retried duplicates collapse.
+- **Queue→worker:** consume with **acknowledgements** — a worker that crashes mid-send never acked, so the message is redelivered to another worker. This is exactly what creates duplicates: worker sent the push, died before acking, replacement sends again.
+- **Dedup layers to soften that:** (1) idempotency key at intake; (2) a short-lived Redis set of recently-sent `(user, notification)` pairs checked before the provider call — closes most of the crash window; (3) for stateful channels like in-app inboxes, upsert by notification_id so replays are invisible.
+
+Be honest in the interview: **exactly-once to a phone is impossible** (the provider call itself can time out ambiguously — same problem as the payments chapter). At-least-once with layered dedup is the grown-up answer; for OTPs, a duplicate SMS is harmless anyway.
+
+### Deep dive 3: Rate limiting in both directions
+
+Two different problems wearing one name:
+
+- **Outbound (protect providers & users):** every provider has caps (per-second API limits, SMS carrier throughput, email reputation limits). Workers enforce **token-bucket rate limiters per provider** (and per sender identity for email). Exceeding email limits doesn't just fail — it trashes your sender reputation and lands future mail in spam, which is much worse than being slow.
+- **Per-user frequency caps (protect the relationship):** "max 2 marketing pushes/day" — checked in the processor against a Redis counter per user per category. Marketing teams will happily notify users into uninstalling the app; the *platform* enforcing caps is what makes the rule real.
+- **Quiet hours with timezones:** "no promos 10 PM–8 AM *user local time*." Scheduled bulk sends get bucketed by timezone and released as each region's morning arrives — this also conveniently smears the campaign burst across hours.
+
+### Deep dive 4: Device tokens go stale — the silent delivery killer
+
+A push token is an address issued by APNs/FCM for one app-install on one device. Users uninstall, switch phones, reinstall — tokens die constantly, silently. Real-world platforms report a huge share of stored tokens are dead within months. Consequences if ignored: wasted provider quota, skewed delivery metrics, and providers penalizing you for high invalid-token rates.
+
+Hygiene loop: register/refresh the token on every app launch (update `last_seen_at`); when APNs/FCM returns "unregistered" for a token, **delete it immediately**; periodically expire tokens not seen for ~60–90 days; and when a user has several tokens, prefer the freshest — or send to all and let dedup-by-collapse-key (a provider feature that replaces an undelivered push rather than stacking a duplicate) tidy up.
+
+## 8. What breaks and how we handle it
+
+| Failure | Impact | Handling |
+|---|---|---|
+| Provider outage (FCM down) | Pushes undeliverable | Messages wait durably in queue; **circuit breaker** stops the hammering; retry with exponential backoff + jitter when it recovers; for SMS/email, fail over to a second provider |
+| Worker crashes mid-batch | Unacked messages | Redelivered to another worker (at-least-once); Redis dedup set suppresses most repeats |
+| Campaign floods the system | OTPs delayed | Separate queues + reserved workers + reserved provider capacity — isolation by construction |
+| Poison message (bad template data crashes workers) | Queue jam | Per-message retry count → after N failures, shunt to a **dead-letter queue** for humans; the line keeps moving |
+| Preferences service/cache down | Can't check opt-outs | Fail *closed* for marketing (skip send — legal risk), fail *open* for transactional/OTP (send — user need outweighs) — a policy split worth stating explicitly |
+| Duplicate provider callbacks | Status flapping | Callbacks are idempotent updates keyed by provider_message_id; status transitions only move forward |
+| Email reputation drops (spam flagging) | Silent mass non-delivery | Monitor bounce/complaint rates, auto-slow sending, warm up new sending domains gradually |
+| Queue broker node fails | Message loss risk | Replicated, persisted queues (e.g., Kafka-style replication factor 3); acceptance = durably written |
+
+## 9. Tradeoffs and alternatives
+
+- **Central platform vs each team sends its own.** The platform costs a team to build/run but buys consistent opt-out compliance, shared rate limiting, dedup, and one integration per provider. At small scale, teams calling Twilio directly is genuinely fine — say when the platform becomes worth it (≥ a few teams, ≥ millions of sends).
+- **Kafka-style log vs classic broker (RabbitMQ/SQS).** Log-based queues give huge throughput, replay, and consumer groups (great for campaign bursts and reprocessing); classic brokers give simpler per-message ack/retry/DLQ semantics (great for the delivery workers). Mixed fleets are common; naming *why* is the point.
+- **Prebuilt fanout vs on-the-fly segmentation.** Materializing a campaign's 50M recipients upfront gives exact counts and resumability; streaming the segment query is fresher and cheaper on storage. Big senders materialize (auditability wins).
+- **Push-through-provider vs own persistent connections.** You basically cannot bypass APNs (Apple's platform requirement); for in-app real-time you might add your own WebSocket channel — worth mentioning, not building here.
+- **How much status to store.** Per-attempt delivery rows are gold for debugging ("why didn't user X get the OTP?") but triple the write volume. Sample or shorten retention for bulk; keep full detail for transactional.
+
+## 10. Final architecture summary
+
+One breath: **accept fast and durably, then do everything async through priority-isolated queues.** Processors apply preferences, caps, quiet hours, and templates, then fan out per channel/device; channel workers respect provider rate limits behind circuit breakers; callbacks close the loop and prune dead tokens; idempotency keys, ack-based redelivery, and a dedup cache deliver at-least-once with few duplicates — and no sale campaign can ever stand between a user and their OTP.
+
+```mermaid
+flowchart TB
+    S[All internal services] --> A[API: validate,\nidempotency, 202]
+    A --> Q1[High Q] & Q2[Normal Q] & Q3[Bulk Q]
+    Q1 --> W1[Reserved processors]
+    Q2 --> W2[Processors]
+    Q3 --> W3[Throttled processors]
+    W1 & W2 & W3 --> PL[Prefs, caps,\nquiet hours, template]
+    PL --> CW[Channel workers\ntoken buckets + breakers]
+    CW --> EXT[APNs FCM Email SMS]
+    EXT -. receipts .-> CB[Callbacks] --> ST[(Status + token hygiene)]
+    Q1 -. failures xN .-> DLQ[Dead-letter queue]
+```
+
+## 11. Interview tips
+
+1. **Say "202 accepted, everything async" in the first minutes.** A synchronous send API is the beginner tell in this question.
+2. **Priority isolation is the deep dive interviewers are fishing for** — separate queues *and* worker pools *and* reserved provider capacity. "A priority flag in one shared queue" is the trap; explain why buffered bulk still blocks it.
+3. **Delivery semantics fluency:** at-least-once, why exactly-once is impossible at the provider edge, and your dedup layers. Bonus: contrast with the payments chapter — same ambiguity, different tolerance.
+4. **Mention token hygiene unprompted.** Almost nobody does; it signals you've run a real system, not just drawn one.
+5. **Preferences are a compliance system, not a feature** — and the fail-open (OTP) vs fail-closed (marketing) split when the prefs store is down is a lovely nuance to volunteer.
+6. **Expected follow-ups:** "How do you send 50M pushes in 30 minutes?" (parallel workers × provider batching endpoints — FCM accepts multicast batches — bounded by provider limits), "How do you handle a provider outage?" (buffer + breaker + failover provider), "How would you A/B test notification copy?" (variant field on template, split at processor, measure via open callbacks), "In-app inbox?" (a store-and-read channel — writes an inbox row instead of calling a provider).
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design a URL Shortener — the classic warm-up, done properly." href="/docs/module-14/14-url-shortener" />
+</Cards>

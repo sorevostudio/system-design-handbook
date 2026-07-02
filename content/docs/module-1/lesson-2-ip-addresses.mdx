@@ -1,0 +1,316 @@
+---
+title: "IP Addresses"
+description: Every device on the internet has a postal address — here's how letters find houses and packets find servers.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+An IP address is a **unique number that identifies a device on a network**
+— it's the "house address" that lets data find its way to exactly the
+right computer among billions.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Think about how a **letter** reaches your home.
+
+Your friend in Delhi wants to send you a birthday card in Bengaluru. She
+can't just write *"To Prince"* on the envelope — there are thousands of
+Princes! She writes your **full address**:
+
+> Prince, House No. 42, 3rd Cross, Jayanagar, Bengaluru, Karnataka, 560041
+
+Now watch what makes this address work:
+
+- **It's unique.** No other house in the country has this exact address.
+  The card can only end up at one door.
+- **It's structured.** State → city → area → street → house number. The
+  postal system reads it from big to small: first get the card to
+  Karnataka, then to Bengaluru, then to Jayanagar, then to your street,
+  then to house 42.
+- **No post office knows the whole route.** The Delhi post office doesn't
+  know where 3rd Cross is. It just knows "Karnataka goes south" and hands
+  the card to the next hub. Each hop gets the card a bit closer.
+
+Now the important twist: what if your friend only knows your **name**, not
+your address? The card can't be delivered. Names are for humans; the
+postal system runs on **addresses**.
+
+**The internet works exactly the same way. Every device — your phone, a
+Google server, your WiFi router — has a numeric address. Data is chopped
+into little "envelopes" and each one is delivered hop by hop, address by
+address, until it reaches the right machine.**
+
+(And "how do we turn a *name* like google.com into an *address*?" — that's
+the next lesson: DNS.)
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+Let's map the pieces:
+
+| Postal piece | Internet piece | What it means |
+|---|---|---|
+| Your house address | **IP address** | A unique number identifying a device on a network, like `142.250.183.14` |
+| The envelope with a chunk of the letter | **Packet** | A small chunk of data with the destination address written on it — big messages are split into many packets |
+| Post offices and sorting hubs | **Routers** | Devices that read a packet's destination address and pass it one hop closer |
+| Flat number inside an apartment building | **Port** | A number *inside* a device that says which program should get the data — web traffic uses port 443, for example |
+
+Jargon words, explained immediately:
+
+- **IP** stands for *Internet Protocol* — a **protocol** is just an
+  agreed-upon set of rules for how to talk, like everyone agreeing to
+  write addresses in the same format on envelopes.
+- **IPv4** is the older address format: four numbers from 0–255 separated
+  by dots, like `172.217.160.238`. It allows about **4.3 billion**
+  addresses — which sounded huge in the 1980s and is not enough today.
+- **IPv6** is the newer, longer format (like
+  `2404:6800:4009:80b::200e`) with more addresses than there are grains
+  of sand on Earth. The world is slowly migrating to it.
+- **Public IP** is your address on the internet — like your real postal
+  address. **Private IP** is your address *inside* your home WiFi (usually
+  starting with `192.168...`) — like "the second bedroom" inside your
+  house: meaningful at home, meaningless to the outside world.
+- **NAT** (*Network Address Translation*) is the trick your WiFi router
+  uses: all devices in your home **share one public IP**, and the router
+  keeps track of which reply belongs to which device — like an apartment
+  building with one street address and a watchman who sorts incoming
+  letters to the right flat.
+
+One key comparison: an IP address identifies a **machine on the network**,
+while a port identifies a **program on that machine**. Address gets you to
+the building; port gets you to the right flat.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why does every device need a numeric address at all?
+
+- **Delivery needs a destination.** A network is just wires and radio
+  waves; without a unique address per device, there is no way to say
+  *this* data goes to *that* machine and nowhere else.
+- **Routing needs structure.** Because IP addresses are allocated in
+  structured blocks (like PIN codes group houses by area), routers don't
+  need a map of every device on Earth — they only need to know which
+  direction each *block* of addresses lives in. That's the only reason a
+  network of billions of devices is navigable at all.
+- **Names are for humans, numbers are for machines.** Machines route on
+  compact numbers at blinding speed. Humans get a naming layer on top
+  (DNS, next lesson) so nobody has to memorize `142.250.183.14`.
+
+Without IP addresses, the internet would be a room where everyone shouts
+and nobody knows who any message is for.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The journey of one packet from your phone to a server — each router is a
+post office hop:
+
+```mermaid
+flowchart LR
+    Phone[Your phone\nprivate IP 192.168.1.5] --> Router[Home WiFi router\nNAT: swaps in public IP]
+    Router --> ISP[Your internet provider\nfirst sorting hub]
+    ISP --> R1[Router hop]
+    R1 --> R2[Router hop]
+    R2 --> Server[Destination server\npublic IP 142.250.183.14]
+```
+
+Notice the router doing **NAT**: inside your home you're `192.168.1.5`,
+but the outside world only ever sees your home's single public IP — one
+street address for the whole apartment building.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's what happens when your phone sends data to a server at
+`142.250.183.14`:
+
+1. **Your phone wraps the data in packets**, each stamped with the
+   destination IP (`142.250.183.14`) and a return address (your IP) — just
+   like an envelope has both "To" and "From."
+2. **The packet goes to your WiFi router** — the only door out of your
+   home network. The router swaps your private IP for the home's public IP
+   (NAT) and remembers the swap so it can deliver the reply back to *your*
+   phone, not your sister's laptop.
+3. **Your internet provider's routers read the destination** and pass the
+   packet toward the right region — big-to-small, like sorting mail by
+   state first.
+4. **The packet hops router to router**, each hop getting closer. A
+   typical journey crosses 10–20 routers, often in under 100 milliseconds
+   (a millisecond is one-thousandth of a second).
+5. **The destination server receives the packet**, reads the port number,
+   and hands the data to the right program (the web server).
+6. **The response makes the same journey in reverse**, using the return
+   address on the packet.
+7. **Failure case:** if a router on the path dies, packets don't just get
+   lost forever — routers constantly share "which roads are open" with
+   each other and re-route around the failure, like the postal service
+   using a different highway when a bridge is closed. Some packets in
+   flight may be lost, and higher layers (you'll meet TCP in the HTTP
+   lesson) notice and re-send them.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Google's public DNS service, 8.8.8.8**, is a nice public story about IP
+addresses themselves. When Google launched a free DNS resolver in 2009,
+they deliberately obtained the address `8.8.8.8` — because a service that
+people must configure *by IP address* (you can't use a name to find the
+name-lookup service!) needed an address a human could actually remember.
+Cloudflare later did the same with `1.1.1.1`.
+
+Both services also use a routing technique called **anycast** — the *same*
+IP address is announced from many locations around the world, and the
+internet's routing automatically delivers your packets to the *nearest*
+one. One address, many physical servers: proof that an IP identifies a
+destination on the network, not necessarily one physical box.
+
+*This is a simplified, educational summary based on Google's and
+Cloudflare's public announcements and documentation — not internal
+confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Thinking one device = one fixed IP forever.** Home users usually get a
+  *dynamic* public IP that changes from time to time. Your phone's IP
+  changes every time you switch from WiFi to mobile data. Never build a
+  system that assumes a user's IP is permanent identity.
+- **Using an IP address as a user identifier or security check.** Many
+  users share one IP (NAT — a whole college may exit through a handful of
+  IPs), and one user changes IPs constantly. IP-based blocking or trust is
+  a blunt tool at best.
+- **Confusing private and public IPs.** Beginners deploy an app, share
+  `192.168.1.5` with a friend, and wonder why it doesn't open. Private
+  addresses only exist inside your local network.
+- **Hardcoding IP addresses in code.** Servers move, addresses change.
+  This is exactly the problem names (DNS) solve — use names, not raw IPs.
+- **Forgetting the port.** "The server is reachable but nothing answers"
+  is often just the right IP with the wrong port — the courier reached the
+  building but knocked on the wrong flat.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Your whole app runs on one server with one public IP. Users
+reach that IP; life is simple. This is Raju's shop with one street
+address.
+
+**10,000 users:** You need several servers — but you don't want users to
+know or care about that. So you put a **load balancer** in front: users
+all connect to *one* public IP (the load balancer's), and it forwards
+traffic to many private-IP servers behind it. One address on the
+street; many workers inside the building.
+
+**1,000,000 users:** Users are worldwide, and packets from Brazil to your
+single Mumbai IP take too long. You deploy servers in many regions and use
+tricks like **anycast** (same IP announced from many places, like Google's
+8.8.8.8) or region-aware DNS (next lesson) so each user lands on a nearby
+address. Meanwhile, at this scale you also feel the industry-wide squeeze:
+IPv4 addresses ran out years ago and now cost real money each, which is a
+big push behind IPv6 adoption.
+
+The addressing idea never changed — data still finds a numbered
+destination. What changed is **how many machines hide behind each number,
+and how many places that number lives.**
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **IPv4 vs IPv6.** IPv4 is universally supported but exhausted —
+  addresses are scarce and cost money. IPv6 has effectively unlimited
+  addresses but still-incomplete support across networks, so most systems
+  must speak both for years to come.
+- **NAT: address savings vs directness.** NAT lets millions of devices
+  share few public IPs (this stretched IPv4 for decades), but it breaks
+  direct device-to-device connections — one reason video calls sometimes
+  need relay servers.
+- **Dynamic vs static IPs.** Dynamic addresses are cheap and automatic;
+  static addresses are dependable for servers but cost more and must be
+  managed. Servers generally need stable addresses; clients don't.
+- **One IP for many servers (anycast/load balancer) vs simplicity.**
+  Hiding a fleet behind one address gives you scale and failover, but
+  makes debugging harder — "which actual machine answered this request?"
+  becomes a real question.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"What is an IP address and how does data reach
+the right machine?"* — here's a clean, spoken answer:
+
+> "An IP address is a unique numeric identifier for a device on a network
+> — IPv4 is the common 4-number format with about 4.3 billion possible
+> addresses, and IPv6 is its much larger successor. Data is split into
+> packets, each carrying source and destination IPs, and routers forward
+> each packet hop by hop toward the destination — no single router knows
+> the full path, each just knows the next hop, which is what makes
+> internet-scale routing possible. In practice, clients usually sit behind
+> NAT, sharing one public IP, and their addresses change frequently — so
+> you should never treat an IP as stable user identity. On the server
+> side, one public IP often fronts many machines via a load balancer or
+> anycast, which is how services scale while presenting a single, simple
+> address to the world."
+
+Interviewers are listening for: do you know **packets are routed hop by
+hop**, and do you understand the practical realities — **NAT, dynamic
+IPs, and one-IP-many-servers**?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Do this on your own devices (all safe, all read-only):
+
+1. Find your **private IP**: on your phone, open WiFi settings and look at
+   the IP address (likely `192.168.x.x`).
+2. Find your **public IP**: search "what is my IP" in your browser. Notice
+   it's completely different — that's NAT in action.
+3. Now switch your phone from WiFi to mobile data and check your public IP
+   again. Did it change? What does that tell you about using IPs to
+   identify users?
+4. On a laptop, run `ping google.com` in a terminal. The number it shows
+   in milliseconds is a real packet's round trip. Then try
+   `traceroute google.com` (or `tracert` on Windows) and count the hops —
+   each line is one "post office" your packets pass through.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Names are for humans. Addresses are for delivery."**
+
+Every device is a house with a number, every message is a stack of
+envelopes, and every router is a post office that only needs to know the
+*next* hop. Which raises the obvious question — you typed `google.com`,
+not a number. Who converts the name into the address? That's DNS. Next
+lesson.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the postal address story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the packet journey diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="DNS — how a name like instagram.com becomes a real address."
+    href="/docs/module-1/lesson-3-dns"
+  />
+</Cards>

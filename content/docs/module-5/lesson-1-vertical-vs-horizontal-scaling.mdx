@@ -1,0 +1,361 @@
+---
+title: "Vertical vs Horizontal Scaling"
+description: A taller water tank or more water tanks — the two ways every system grows when traffic explodes.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+When your app can't handle the traffic, you have exactly two choices:
+**make the machine bigger (vertical scaling) or add more machines
+(horizontal scaling)** — and knowing when to pick which is half of System
+Design.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine a small colony where everyone gets water from **one water tank** on
+a rooftop. It holds 1,000 litres. Life is fine.
+
+Then 10 new families move in. The tank runs dry by noon every day. What do
+you do?
+
+**Option 1: Build a taller, fatter tank.** Replace the 1,000-litre tank
+with a 5,000-litre tank in the same spot. Same pipes, same rooftop, just a
+bigger tank.
+
+- It's simple — nothing else about the colony changes.
+- But there's a limit. A rooftop can only hold so much weight. You cannot
+  build a 10-lakh-litre tank on one roof. Physics says no.
+- And while workers swap the old tank for the new one, **the whole colony
+  has no water**.
+- Worst of all: if that one tank cracks, **everyone** is thirsty.
+
+**Option 2: Build more normal-sized tanks.** Put five 1,000-litre tanks on
+five different rooftops, and connect the pipes so water comes from
+whichever tank has supply.
+
+- No single rooftop is overloaded.
+- If one tank cracks, the other four still serve water. The colony barely
+  notices.
+- Need more water next year? Just add a sixth tank. And a seventh. There is
+  almost no limit.
+- But now you need something the single tank never needed: **plumbing that
+  decides which tank serves which house**. More tanks means more
+  coordination.
+
+Option 1 is **vertical scaling** — grow *up*. Option 2 is **horizontal
+scaling** — grow *out*.
+
+The same choice appears at a railway station ticket window. If the queue is
+too long, you can either train one superhuman clerk who works 5x faster
+(vertical), or simply **open more counters** (horizontal). Every railway
+station in the world picks the second option — because there's a limit to
+how fast one human can work, but almost no limit to how many counters you
+can open.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+First, the jargon, in plain words:
+
+- **Scaling** — making a system able to handle more work (more users, more
+  requests) than it does today.
+- **Vertical scaling** (also called *scaling up*) — replacing your server
+  with a more powerful one: more **CPU** (the chip that does the thinking),
+  more **RAM** (the fast short-term memory), faster disks. One machine,
+  just beefier.
+- **Horizontal scaling** (also called *scaling out*) — keeping servers the
+  same size but **adding more of them**, and spreading the work across all
+  of them.
+
+Now the running example for this whole module: **a ticket booking app on
+the day a huge concert goes on sale.**
+
+On a normal Tuesday, your ticket app gets maybe 50 requests per second.
+One decent server handles it while half asleep.
+
+Then a superstar announces one concert, tickets open **Friday at 10:00 AM
+sharp**, and 500,000 fans set alarms. At 10:00:01, your app gets **50,000
+requests per second** — a 1,000x spike in one second.
+
+Your two options map exactly to the water tanks:
+
+| Water tank move | Server move | What it means |
+|---|---|---|
+| Taller tank on the same roof | **Vertical scaling** | Rent a bigger machine: 4 CPU cores → 64 cores, 8 GB RAM → 512 GB RAM |
+| More tanks on more roofs | **Horizontal scaling** | Run 50 copies of your app on 50 normal machines |
+| The plumbing that picks a tank | **Load balancer** | The traffic manager that decides which server gets which request — Lesson 2 |
+
+Vertical scaling is one config change on a cloud dashboard. Horizontal
+scaling requires your app to be *built* so that 50 copies can run at once
+without stepping on each other — which is why Lessons 2, 3, and 4 exist.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Both options exist because **each one fails in a different way**, and real
+systems need to know both failure modes.
+
+Vertical scaling exists because it is the *easiest possible fix*. No code
+changes, no new architecture, no coordination. For a young app, "just rent
+a bigger server" is genuinely the right answer, and pretending otherwise
+is over-engineering.
+
+But vertical scaling has three hard walls:
+
+1. **There is a biggest machine.** Once you're on the largest server your
+   cloud sells, there is no bigger one to rent. The rooftop can't hold
+   more.
+2. **Price grows faster than power.** A machine with 2x the CPU often
+   costs 3–4x more. Doubling again costs even more. Ten small machines are
+   usually far cheaper than one giant one.
+3. **It's still one machine.** One power failure, one crashed process, one
+   bad deploy — and your entire app is down. Engineers call this a
+   **single point of failure**: one part whose death kills the whole
+   system.
+
+Horizontal scaling exists because it breaks through all three walls: no
+size limit, roughly linear cost, and no single machine whose death matters.
+The price you pay is **complexity** — you now need a load balancer,
+stateless services, and health checks. That price is the rest of this
+module.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+Same ticket-booking traffic, two very different answers:
+
+<CompareDiagrams>
+<CompareCol label="Vertical scaling — one machine grows up">
+
+```mermaid
+flowchart TB
+    F1[Fan 1] --> S[One Giant Server\n64 cores, 512 GB RAM]
+    F2[Fan 2] --> S
+    F3[Fan 3] --> S
+    F4[50,000 more fans] --> S
+    S --> DB[(Database)]
+    S -. crashes .-> X[Everything is down]
+```
+
+</CompareCol>
+<CompareCol label="Horizontal scaling — many machines grow out">
+
+```mermaid
+flowchart TB
+    F1[Fan 1] --> LB[Load Balancer\nspreads the traffic]
+    F2[Fan 2] --> LB
+    F3[50,000 more fans] --> LB
+    LB --> S1[Server 1]
+    LB --> S2[Server 2]
+    LB --> S3[Server 3]
+    S1 --> DB[(Shared Database)]
+    S2 --> DB
+    S3 --> DB
+    S2 -. crashes .-> OK[Servers 1 and 3\nkeep selling tickets]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Notice what horizontal scaling *added*: a **load balancer** in front, and a
+**shared database** behind, so every server sees the same tickets. Those
+two additions are exactly what the next lessons explain.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's how a real team typically walks through this decision as the
+concert on-sale approaches:
+
+1. **Measure the normal day.** One server, 50 requests/second, CPU at 10%.
+   No action needed — simplicity is a feature.
+2. **Estimate the spike.** Marketing says 500,000 fans at 10 AM Friday.
+   That's roughly 1,000x normal traffic. No single machine on Earth
+   comfortably absorbs 1,000x.
+3. **Scale vertically first, a little.** Move from a small server to a
+   large one so each machine can handle more — this is cheap insurance and
+   takes minutes.
+4. **Scale horizontally for the spike.** Spin up 40–50 copies of the app
+   behind a load balancer *before* Friday. (With auto-scaling — Lesson 4 —
+   some of this happens automatically.)
+5. **10:00 AM Friday:** 50,000 requests/second arrive. The load balancer
+   spreads them: each server sees only ~1,000 requests/second — busy, but
+   survivable.
+6. **One server crashes at 10:03** (it happens). The load balancer's
+   health check notices and routes around it. Fans never know.
+7. **Monday morning:** the spike is over. The team shuts down 45 of the 50
+   servers and stops paying for them. Try doing *that* with one giant
+   machine — you can't return half a server.
+
+Step 7 is the quiet superpower of horizontal scaling: you can **shrink**
+as easily as you grow.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Stack Overflow** — the Q&A site nearly every programmer uses — is famous
+for publicly documenting that it served hundreds of millions of page views
+per month on a surprisingly **small number of very powerful servers**.
+They leaned heavily on vertical scaling (big machines, heavily tuned code)
+plus modest horizontal scaling, and openly wrote that this kept their
+system simple and their team small.
+
+**Netflix**, on the other hand, has publicly described running on
+**thousands of smaller servers** in the cloud, added and removed
+constantly as demand rises and falls across the day. Their traffic (huge,
+global, spiky) made horizontal scaling the only sane option.
+
+*This is a simplified, educational summary based on both companies' public
+engineering blogs and talks — not internal confidential detail.*
+
+The lesson: **neither approach is "correct."** Stack Overflow's traffic
+pattern rewarded big machines; Netflix's rewarded many machines. Good
+engineers match the approach to the problem.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Treating vertical scaling as embarrassing.** Beginners hear
+  "horizontal is what big companies do" and build a 10-server cluster for
+  an app with 30 users. A single bigger server would have been cheaper,
+  simpler, and easier to debug.
+- **Treating vertical scaling as a forever plan.** The opposite mistake:
+  upgrading the machine again and again until you're on the biggest one
+  money can buy — and *then* discovering, during a traffic spike, that
+  there is nowhere left to go.
+- **Adding servers without a load balancer.** Five servers with no traffic
+  manager is five confused servers. Users would need to know five
+  different addresses. Horizontal scaling without coordination isn't
+  scaling — it's clutter.
+- **Forgetting the database.** You scaled the app layer to 50 servers, but
+  all 50 hammer one database. The bottleneck didn't disappear; it moved.
+  (Module 3 covers scaling the database itself.)
+- **Assuming horizontal scaling needs zero code changes.** If your app
+  stores user data in its own memory (like login sessions), copies of it
+  will disagree with each other. That's the stateless-services problem —
+  Lesson 3.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One small server. Vertical and horizontal scaling are both
+irrelevant. Don't spend a rupee or an hour on either.
+
+**10,000 users:** The single server sweats during evening peaks. First
+move: scale vertically — one size up, five minutes of work. This buys you
+months. Meanwhile, start making the app stateless (Lesson 3) so the *next*
+move is possible.
+
+**1,000,000 users, with on-sale spikes:** Vertical scaling is exhausted —
+you're on a big machine and Friday's spike is still 1,000x. Now horizontal
+scaling is mandatory: dozens of servers behind a load balancer,
+auto-scaling to add machines when traffic climbs, health checks to eject
+dead ones. And the database, which used to be an afterthought, becomes the
+next bottleneck to redesign.
+
+The pattern to remember: **vertical scaling buys time; horizontal scaling
+buys a future.** Most successful systems do vertical first, horizontal
+when forced, and end up with both.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Simplicity vs ceiling.** Vertical: dead simple, but has a hard maximum.
+  Horizontal: no practical maximum, but you must build and operate
+  coordination machinery.
+- **Cost curve.** Vertical gets *more* expensive per unit of power as you
+  grow (big machines carry premium prices). Horizontal stays roughly
+  linear — 2x servers ≈ 2x cost — and can *shrink* after a spike.
+- **Failure blast radius.** Vertical: one machine dies, everything dies.
+  Horizontal: one machine dies, capacity drops a few percent. But
+  horizontal introduces *new* failure types — a misconfigured load
+  balancer can take everything down too.
+- **Downtime to grow.** Resizing a single machine often means restarting
+  it (minutes of downtime). Adding a server to a pool needs zero downtime.
+- **Code effort.** Vertical: none. Horizontal: your app must be safe to
+  run as many identical copies — which for a ticket app means being very
+  careful that two servers don't sell the same seat twice.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asks, *"What's the difference between vertical and
+horizontal scaling, and when would you choose each?"*:
+
+> "Vertical scaling means making a single machine more powerful — more
+> CPU, more RAM. It's simple and needs no architecture changes, so it's
+> often the right first move. But it has a hard ceiling — there's a
+> biggest machine you can buy — costs grow super-linearly, and it leaves
+> you with a single point of failure. Horizontal scaling means adding more
+> machines and spreading load across them with a load balancer. It scales
+> nearly without limit, costs grow linearly, and it tolerates individual
+> machine failures — but it requires the application to be stateless, and
+> you take on the complexity of load balancing, health checks, and
+> auto-scaling. In practice I'd scale vertically early to buy time, design
+> the app to be stateless from the start, and move to horizontal scaling
+> once traffic or availability requirements demand it — for example, a
+> ticket on-sale with a 1,000x spike is only survivable horizontally."
+
+Interviewers are listening for: do you know **both have a place**, can you
+name the **ceiling and the single point of failure** for vertical, and do
+you mention **statelessness** as the prerequisite for horizontal?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Take the ticket booking app and answer on paper:
+
+1. Your one server handles 1,000 requests/second at full sprint. Friday's
+   on-sale will bring 50,000 requests/second. **How many servers** do you
+   need, roughly? (Add ~30% headroom — servers shouldn't run at 100%.)
+2. The biggest machine your cloud sells handles 8,000 requests/second and
+   costs 20x the normal machine. Can vertical scaling *alone* survive
+   Friday? Show your reasoning.
+3. Name **one thing that could still go wrong** even with 65 servers, if
+   all of them talk to a single database.
+4. Bonus: after the on-sale ends Saturday, what would you do with the
+   extra servers, and why does that matter for the monthly bill?
+
+There's no trick — the goal is to feel, with real numbers, why big spikes
+force the horizontal choice.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"You can't build an infinite water tank — but you can always add one
+more roof."**
+
+Vertical scaling is the taller tank: quick, simple, and doomed to hit a
+ceiling. Horizontal scaling is more tanks on more roofs: unlimited, fault
+tolerant, and worth the extra plumbing. The plumbing is the next lesson.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the water tank story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the vertical vs horizontal diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Load balancers and reverse proxies — the manager at the front door."
+    href="/docs/module-5/lesson-2-load-balancers-and-reverse-proxies"
+  />
+</Cards>

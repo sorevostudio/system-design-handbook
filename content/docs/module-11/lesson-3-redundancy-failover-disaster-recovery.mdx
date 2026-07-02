@@ -1,0 +1,357 @@
+---
+title: "Redundancy, Failover, Backups & Disaster Recovery"
+description: The spare tyre, the inverter, and the photocopy in the locker — how systems survive things breaking.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Redundancy** means keeping a spare, **failover** means switching to the
+spare when the main one dies, **backups** mean keeping copies of your data,
+and **disaster recovery** is the full rehearsed plan for when something
+truly terrible happens.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Your family already practices all four of these ideas without calling them
+engineering:
+
+**The spare tyre (redundancy).** Every car carries a fifth tyre it hopes
+to never use. It costs money, adds weight, and takes up boot space — and
+you carry it anyway, because a puncture on a highway with *no* spare turns
+a 20-minute annoyance into a ruined day. Redundancy is simply **having an
+extra one of anything important, ready before you need it.**
+
+**Changing the tyre (failover).** The spare by itself saves nobody. When
+the tyre bursts, someone must notice, pull over, and *actually swap it*.
+That switching act is **failover** — moving from the broken thing to the
+spare. And notice: even with a spare, you're stopped on the roadside for
+15 minutes. Failover is rarely instant.
+
+**The inverter at home (automatic failover).** When the power cuts, a home
+inverter switches to battery so fast that the fan barely stutters. Nobody
+runs to pull a lever — the switch is **automatic**. That's the upgraded
+version: redundancy plus a machine that does the swap for you in a blink.
+
+**The photocopies in the locker (backups).** Your parents keep photocopies
+of important certificates — some at home, some in a bank locker across
+town. If the originals are damaged, the *information* survives. That's a
+**backup**: a copy of the data itself, stored safely somewhere else. Note
+the "across town" part — a photocopy kept in the same drawer as the
+original burns in the same fire.
+
+**The family emergency plan (disaster recovery).** Suppose the whole house
+floods. Which relative do you stay with? Who has the locker key? Which
+documents get replaced first? A family that has *discussed and rehearsed*
+this recovers in days. A family figuring it out mid-flood suffers for
+months. That complete, practiced plan for the worst case is **disaster
+recovery**.
+
+Four ideas, one family: the spare, the swap, the photocopy, the plan.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Home version | Software term | What it means in a system |
+|---|---|---|
+| The spare tyre / second school bus | **Redundancy** | Running extra copies of servers, databases, network links — so no single machine is irreplaceable |
+| Swapping the tyre / inverter kicking in | **Failover** | Detecting that the primary has failed and switching traffic to a standby, manually or automatically |
+| Photocopies in the bank locker | **Backups** | Periodic copies of the data itself, stored in a *different* location, from which you can restore |
+| The rehearsed family flood plan | **Disaster recovery (DR)** | The documented, tested plan to bring the whole system back after a large failure — data center loss, region outage, mass data corruption |
+
+Jargon explained immediately:
+
+- **Single point of failure (SPOF)** — any component that, if it dies,
+  takes the whole system down. Redundancy exists to eliminate SPOFs. One
+  database with no replica is a SPOF; so is one load balancer, one DNS
+  provider, one engineer who alone knows the deploy password.
+- **Primary / standby (replica)** — the copy doing the work versus the
+  copy kept in sync and waiting. An **active-passive** setup has the
+  standby idle until failover; **active-active** has all copies serving
+  traffic at once (failover is then just "stop sending to the dead one").
+- **Health check** — a small automated "are you alive?" ping. Failover
+  automation relies on health checks to *detect* death before it can react.
+- **RTO (Recovery Time Objective)** — how long recovery is *allowed* to
+  take. "RTO of 1 hour" means: after disaster strikes, the system must be
+  back within an hour.
+- **RPO (Recovery Point Objective)** — how much *data* you're allowed to
+  lose, measured in time. "RPO of 5 minutes" means: at worst, the last 5
+  minutes of writes may be gone. If you back up nightly, your real RPO is
+  up to 24 hours — a full day of user data at risk.
+
+Crucial distinction beginners miss: **a replica is not a backup.** A
+replica faithfully copies everything the primary does — *including your
+mistake*. Run a wrong `DELETE` on the primary and the replica deletes the
+same rows milliseconds later. Only a backup — a separate, point-in-time
+copy — lets you go back to *before* the mistake.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Because everything fails, always:
+
+- **Hardware fails**: disks die, memory corrupts, power supplies burn out.
+  At scale this isn't a risk — it's a daily schedule. With 10,000 servers,
+  several are failing *right now*.
+- **Software fails**: bad deploys, memory leaks, poisoned configuration.
+- **Humans fail**: the wrong command on the wrong database at 2 AM.
+- **Whole places fail**: fires, floods, cut fiber cables, region-wide
+  cloud outages.
+
+A system with no spare (redundancy) goes down with its first hardware
+fault. A system with spares but no switching mechanism (failover) has a
+spare tyre and no jack. A system with failover but no backups survives
+crashes but not data corruption or human error. And a system with all
+three but no rehearsed DR plan discovers, during the actual disaster, that
+the restore takes 14 hours and nobody knows the locker key. Each layer
+covers a failure the previous layer cannot.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+Normal operation versus the moment of failover:
+
+<CompareDiagrams>
+<CompareCol label="Normal day — primary serves, spare waits, backups tick along">
+
+```mermaid
+flowchart TB
+    U[Users] --> LB[Load Balancer]
+    LB --> P[Primary DB\nserving traffic]
+    P -->|constant sync| S[Standby DB\nkept up to date]
+    P -->|every night + every 5 min| B[(Backups\nstored in another region)]
+    HC[Health checker] -.pings.-> P
+```
+
+</CompareCol>
+<CompareCol label="Primary dies — health check triggers failover to standby">
+
+```mermaid
+flowchart TB
+    U[Users] --> LB[Load Balancer]
+    P[Primary DB\nDEAD - fenced off]
+    LB --> S[Standby DB\npromoted to primary]
+    S -->|backups continue| B[(Backups\nstored in another region)]
+    HC[Health checker] -.detected failure,\nswitched traffic.-> LB
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+The standby handles crashes. The far-away backups handle the disasters a
+standby can't — corruption, deletion, or losing the whole region.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+What actually happens during an automatic database failover:
+
+1. **Normal operation.** The primary database serves all writes; the
+   standby continuously receives and applies every change (this copying is
+   called **replication**). A health checker pings the primary every few
+   seconds.
+2. **The primary dies** — hardware fault, crash, or its machine loses
+   power.
+3. **Detection.** The health checker misses several pings in a row. It
+   waits for a few consecutive failures before deciding — one missed ping
+   might just be a slow network, and declaring death too eagerly causes
+   false failovers.
+4. **Promotion.** The standby is *promoted*: it stops being a follower
+   and becomes the new primary, ready to accept writes.
+5. **Traffic switch.** Routing is updated (the load balancer, or a DNS
+   name, now points at the new primary). Applications reconnect.
+6. **Users experience a blip, not an outage.** Perhaps 30–120 seconds of
+   errors during detection + promotion — instead of hours of downtime.
+7. **The failure cases hiding inside this happy story:**
+   - **Replication lag**: if the standby was a few seconds behind, the
+     last few writes are *lost* on promotion. That gap is your real RPO.
+   - **Split brain**: if the "dead" primary was actually alive but
+     unreachable, you can end up with *two* databases both accepting
+     writes — a data-corruption nightmare. Real systems use fencing
+     (forcibly cutting off the old primary) to prevent this.
+   - **Untested standby**: a standby that has never actually been failed
+     over to is a *hope*, not a plan. Same for backups — a backup you've
+     never restored is just a file you're emotionally attached to.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Amazon Web Services** structures its entire public cloud around this
+lesson. Each AWS **Region** is publicly documented as containing multiple
+**Availability Zones (AZs)** — physically separate data centers, kilometers
+apart, with independent power, cooling, and networking, connected by fast
+links. AWS's public guidance tells customers to run across at least two
+AZs, and its managed database service (RDS Multi-AZ) publicly advertises
+exactly the flow above: a synchronized standby in a different AZ, with
+automatic failover when the primary fails. The AZ design is the spare
+tyre and the inverter, productized.
+
+**Google's public SRE book** adds the backup half of the lesson in its
+data integrity chapter. Its much-quoted framing: nobody actually wants
+backups — what everyone wants is **restores**. Google publicly describes
+defending data in layers (soft deletion, backups, replication) and,
+critically, *continuously testing that restores actually work*, because a
+backup process can silently rot for months until the day you desperately
+need it.
+
+*This is a simplified, educational summary based on AWS's public
+Region/AZ and RDS documentation and Google's publicly published SRE book —
+not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Believing a replica is a backup.** The replica replays your
+  destructive mistake within milliseconds. Only point-in-time backups
+  rewind human error.
+- **Never testing the restore.** Backups that have never been restored
+  fail at restore time with depressing regularity: wrong permissions,
+  missing encryption key, corrupted archives, or a restore that takes 30
+  hours when your RTO was 1.
+- **Storing backups next to the thing they back up.** Same server, same
+  data center, same cloud account — one fire (or one stolen credential)
+  takes both. Keep copies in a different location *and* a different
+  security boundary.
+- **Redundancy without failover automation.** A standby that requires a
+  human to wake up, diagnose, and manually switch at 3 AM gives you an
+  RTO measured in hours, not seconds.
+- **Failover that's never been rehearsed.** The first real failover
+  should not be the first failover ever. Teams that practice (some
+  literally unplug things on purpose) find the broken runbooks *before*
+  the emergency.
+- **Hidden single points of failure.** Two beautiful redundant servers…
+  behind one load balancer, one DNS provider, one payment gateway, or one
+  person who knows the passwords. The SPOF just moved; it didn't die.
+- **Forgetting that DR includes people.** Disaster recovery plans that
+  live in one engineer's head are SPOFs too. Write it down, keep it
+  reachable *during* an outage (not on the wiki that's also down).
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One server, one database. Honest answer: full redundancy
+is overkill, but **backups are not** — data loss kills a 100-user product
+just as dead as a 10M-user one. Automate a daily backup to a different
+location and test one restore. That's the whole reliability program at
+this size.
+
+**10,000 users:** Downtime now costs real money and trust. You add a
+database replica with automatic failover (managed cloud databases make
+this a checkbox), run at least two app servers behind a load balancer,
+and tighten backups from daily to continuous (point-in-time recovery, so
+RPO drops from "up to a day" to minutes). You do your first restore drill
+and discover something broken — everyone does.
+
+**1,000,000 users:** Single machines failing is now routine and fully
+automated away; the questions move up a level. Can you survive an entire
+**data center** failing? (Run active in multiple zones.) An entire
+**region**? (Keep a warm copy of the whole stack elsewhere — expensive,
+so RTO/RPO targets decide how warm.) Mass **data corruption** that
+replicated everywhere before anyone noticed? (Layered backups with
+long retention.) DR becomes a practiced discipline: scheduled failover
+drills, game days (deliberately breaking things to test the response),
+and runbooks that assume the author is on a plane when disaster strikes.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Cost vs safety.** Every spare is money spent on something that mostly
+  sits idle — exactly like the spare tyre. Standbys, extra zones, and a
+  second region can double or triple infrastructure cost. RTO/RPO targets
+  are really *budget* decisions in disguise.
+- **Fast failover vs false alarms.** Trigger failover after 5 seconds of
+  silence and network blips cause needless, risky switches. Wait 5
+  minutes and you've added 5 minutes to every real outage. Detection
+  sensitivity is a dial, not a solved problem.
+- **Synchronous vs asynchronous replication.** Waiting for the standby to
+  confirm every write (synchronous) means zero data loss on failover but
+  slower writes, every time. Not waiting (asynchronous) is fast but risks
+  losing the last few seconds — the RPO-vs-latency trade.
+- **Backup frequency vs cost.** Continuous backups with long retention
+  minimize RPO but storage and management costs grow. Nightly backups are
+  cheap but risk a day of data.
+- **Active-active vs active-passive.** Active-active wastes nothing and
+  fails over instantly, but both sides serving writes brings hard
+  consistency problems. Active-passive is simpler — and pays for an idle
+  twin.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How would you make this system survive
+failures?"* — here's a clean, spoken answer:
+
+> "I'd think in four layers. First, redundancy: eliminate single points of
+> failure by running multiple app servers behind a load balancer and a
+> database primary with a synchronized standby, ideally in a different
+> availability zone. Second, failover: health checks detect a dead
+> primary and automatically promote the standby and reroute traffic — I'd
+> watch out for replication lag, which determines how much data a
+> failover can lose, and for split brain, so the old primary must be
+> fenced off. Third, backups — which are not the same thing as replicas,
+> because a replica happily replays your bad delete; point-in-time
+> backups stored in a separate region and security boundary are what let
+> you rewind corruption and human error. Fourth, disaster recovery: a
+> written, rehearsed plan with explicit RTO — how fast we must recover —
+> and RPO — how much data we may lose — because those two numbers decide
+> how much redundancy we buy. And none of it counts until it's tested:
+> an unrestored backup and an unrehearsed failover are both just hopes."
+
+Interviewers are listening for: **replica ≠ backup**, **RTO/RPO** as the
+targets that drive the design, and the instinct that **untested recovery
+doesn't exist**.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+1. List every single point of failure in this tiny system: *one server,
+   one database on the same machine, one domain name, backups stored on
+   that same machine, one developer with the only admin password.* (You
+   should find at least five.)
+2. Your product is a note-taking app. Propose an RTO and an RPO, in
+   plain numbers, and justify them in one sentence each. Now do the same
+   for a payments service — notice how the numbers (and the cost) change.
+3. If you have any personal project with a database: run one backup right
+   now, then restore it somewhere else and check the data is really
+   there. Write down one thing that surprised you. (Something will.)
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"The spare, the swap, the photocopy, the plan."**
+
+Redundancy is carrying the spare tyre. Failover is actually changing it on
+the roadside. Backups are the photocopies in the bank locker across town.
+Disaster recovery is the family flood plan you rehearsed *before* the
+water rose. And the rule over all four: **if you've never tested it, you
+don't have it.**
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the spare tyre and inverter story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the failover diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Circuit breakers, bulkheads & graceful degradation — failing partially instead of completely."
+    href="/docs/module-11/lesson-4-circuit-breaker-bulkhead-graceful-degradation"
+  />
+</Cards>

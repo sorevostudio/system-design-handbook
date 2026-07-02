@@ -1,0 +1,109 @@
+---
+title: "Module 1: Internet Basics"
+description: What really happens when you open an app — DNS, IP addresses, HTTP/HTTPS, and the client-server model.
+---
+
+Every app you'll ever design sits on top of the same half-second journey:
+a device looks up a name, finds an address, opens a secure line, asks a
+question, and draws the answer. This module walks that journey one piece
+at a time — with the same daily-life analogies as Module 0 — and then
+replays the whole thing end to end.
+
+By the end, you'll be able to answer the classic interview opener — *"What
+happens when you type a URL and press Enter?"* — completely, in order,
+with failure cases.
+
+## Lessons in this module
+
+<Cards>
+  <Card
+    title="Lesson 1: The Client-Server Model"
+    description="One library counter, one librarian — the shape almost every app on Earth is built on."
+    href="/docs/module-1/lesson-1-client-server-model"
+  />
+  <Card
+    title="Lesson 2: IP Addresses"
+    description="Every device's postal address — how letters find houses and packets find servers."
+    href="/docs/module-1/lesson-2-ip-addresses"
+  />
+  <Card
+    title="Lesson 3: DNS — The Internet's Phonebook"
+    description="How a name like instagram.com becomes a real server address — and why 'it's always DNS.'"
+    href="/docs/module-1/lesson-3-dns"
+  />
+  <Card
+    title="Lesson 4: HTTP, HTTPS, Request & Response"
+    description="Postcards vs sealed envelopes — the language clients and servers speak, and why the S matters."
+    href="/docs/module-1/lesson-4-http-https-request-response"
+  />
+  <Card
+    title="Lesson 5: What Happens When You Open an App"
+    description="The full journey stitched into one story — from your thumb to the backend and back."
+    href="/docs/module-1/lesson-5-what-happens-when-you-open-an-app"
+  />
+</Cards>
+
+## How the lessons connect
+
+- **Lesson 1** gives you the two roles — the one who asks and the one who
+  answers.
+- **Lesson 2** explains how anything on the internet is *findable* at all.
+- **Lesson 3** explains how human names turn into those findable
+  addresses.
+- **Lesson 4** explains the *language* of the conversation, and how it's
+  kept private.
+- **Lesson 5** runs the whole journey end to end — the module's capstone
+  and your first complete interview answer.
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="You move your app to a new server and update DNS right away — yet for hours, half your users still land on the old server. Why?"
+  options={[
+    "The old server is intercepting requests meant for the new one",
+    "DNS caches around the world are still honoring the old record's TTL, so many devices keep using the old address",
+    "The new server's IP address has not been registered with browsers yet",
+    "HTTPS certificates take a few hours to move between servers"
+  ]}
+  answer={1}
+  explanation="DNS answers are cached everywhere with an expiry time (TTL). Until those cached copies expire, devices keep dialing the old number — which is why pros lower the TTL before a planned move."
+/>
+
+<Quiz
+  question="You are on free café WiFi. What does the S in HTTPS actually protect you from?"
+  options={[
+    "It hides which websites you are visiting from everyone, completely",
+    "It makes the server respond faster by compressing the data",
+    "It stops anyone along the path from reading or quietly changing what you send and receive",
+    "It blocks hackers from attacking the server itself"
+  ]}
+  answer={2}
+  explanation="HTTP is a postcard anyone along the way can read or edit; HTTPS is a sealed envelope. It protects the content in transit — it does not speed things up or make the server unhackable."
+/>
+
+<Quiz
+  question="Interview question: a candidate answers 'What happens when you type a URL?' with 'the browser sends the request and the server returns the page.' What crucial steps did they skip?"
+  options={[
+    "The DNS lookup to find the server's address, and opening the secure connection before any request can travel",
+    "The part where the server compiles the website's code before sending it",
+    "The browser asking the user for permission to contact the server",
+    "The step where the ISP approves the request and forwards it"
+  ]}
+  answer={0}
+  explanation="Before any request travels, the device must turn the name into an IP address (DNS) and open a connection with a TLS handshake. Skipping those is exactly what tells an interviewer you have not seen the full journey."
+/>
+
+<Cards>
+  <Card
+    title="← Back to Module 0"
+    description="What is System Design? Start here if you haven't yet."
+    href="/docs/module-0"
+  />
+  <Card
+    title="Full roadmap"
+    description="See every module in the course."
+    href="/docs"
+  />
+</Cards>

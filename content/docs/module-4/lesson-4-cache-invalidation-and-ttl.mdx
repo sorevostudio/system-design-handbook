@@ -1,0 +1,341 @@
+---
+title: "Cache Invalidation & TTL"
+description: The sticky note with your friend's old phone number — how stale copies happen, and the two weapons against them.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+Every cached copy can go **stale** (out of date), and there are exactly two
+weapons against it: **invalidation** (actively erase the copy when the
+truth changes) and **TTL** (give every copy an expiry date so it dies on
+its own).
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+You write your best friend's phone number on a **sticky note** on your
+desk, so you don't have to look it up in the big class directory every
+time.
+
+For months, this is wonderful. Five-second lookups.
+
+Then your friend gets a new SIM card. **Nobody updates your sticky note.**
+The note doesn't look wrong — it looks exactly as confident as it always
+did. You call the number and reach a confused stranger.
+
+That's a **stale** copy: an old answer that still *looks* correct. This is
+the price of every cache — the moment you keep a copy, the original can
+change behind your back.
+
+There are two honest ways to deal with this:
+
+**Way 1 — erase the note the moment the truth changes.** Your friend calls
+you: "I changed my number!" You immediately tear up the sticky note and
+write the new one (or leave it blank until you next need it). This is
+**invalidation** — active, instant, but it only works if you *always find
+out* about every change. Miss one phone call and you're stale forever.
+
+**Way 2 — put an expiry date on the note.** Like the date printed on a
+milk carton: "trust this only until Friday." Every Friday you throw the
+note away — even if it's still correct — and look the number up fresh in
+the directory. This is **TTL**. It needs no phone call, no notification;
+staleness fixes *itself*. The cost: you might be wrong for up to a week,
+and you redo some lookups that were never needed.
+
+Real systems use **both**: expiry dates on everything as a safety net, and
+active erasing for the changes that must show up right now.
+
+**Old sticky notes look exactly like correct sticky notes. That's why this
+is the famous hard problem.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Sticky-note piece | Software piece | What it does |
+|---|---|---|
+| The note showing an old number | **Stale cache entry** | A cached copy that no longer matches the database |
+| Tearing up the note when your friend calls | **Cache invalidation** | On every write to the database, the code also deletes the matching cache key (e.g. `redis.del('menu:42')`) |
+| The milk-carton expiry date | **TTL — Time To Live** | A lifetime attached to each cache entry (e.g. 300 seconds); when it passes, the cache deletes the entry automatically |
+| Looking it up fresh in the directory | **Repopulating on next miss** | After deletion/expiry, the next request misses, fetches the fresh value from the database, and re-caches it |
+
+Jargon, explained immediately:
+
+- **Stale** — cached data that differs from the current truth in the
+  database. Staleness isn't a bug by itself; *unbounded* staleness is.
+- **TTL (Time To Live)** — a number of seconds a cache entry is allowed to
+  live. In Redis: `SET menu:42 <json> EX 300` (live for 300 seconds). In
+  browsers/CDNs: the `Cache-Control: max-age=86400` header from Lesson 2 —
+  same concept, different layer.
+- **Invalidate** — actively remove (or overwrite) a cached entry because
+  you *know* the underlying data just changed. Deleting is usually safer
+  than updating in place: the next read rebuilds the value from the source
+  of truth.
+
+There's a famous engineering joke, worth knowing because interviewers
+quote it: *"There are only two hard things in Computer Science: cache
+invalidation and naming things."* It's a joke because it's true — the
+difficulty is that **every place that writes data must remember every
+cached copy that write affects**, across browser, CDN, and Redis layers.
+Forget one, and somewhere a user is being confidently served the past.
+
+## 4. Why this exists
+
+<a id="why" />
+
+The instant you created your first cache in Lesson 1, you created a second
+place where the same fact lives. Two places = they can disagree.
+
+Why not just cache forever and never worry?
+
+- A restaurant raises its paneer tikka price from ₹250 to ₹280. The cached
+  menu still says ₹250. A customer orders at the old price — now it's not
+  a technical problem, it's a **money and trust** problem.
+- A restaurant closes for the night, but the cached "open now" flag says
+  open. Orders come in that can't be fulfilled.
+- A creator fixes a typo in their video title, and it still shows wrong
+  hours later — mildly annoying, but tolerable. **Different data tolerates
+  different staleness.** Prices: seconds matter. Titles: minutes are fine.
+  A view counter: even hours can be acceptable.
+
+Why not the opposite — always invalidate instantly, everywhere?
+
+- Because you'd need every write to reliably reach **every cache layer** —
+  including browser caches on devices you don't control — instantly,
+  every time, with no missed messages. That's expensive at best and
+  physically impossible at worst.
+
+So this lesson exists because caching forces a *judgment call*, per piece
+of data: **how stale is acceptable, and is expiry alone enough, or does
+this change need to be pushed out actively?**
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    W[Restaurant updates price\nin the dashboard] --> DB[(Database\ntruth updated)]
+    DB --> INV[Invalidate:\nDEL menu:42 in Redis]
+    INV --> R[Redis\nkey now gone]
+    N[Next reader] -->|GET menu:42| R
+    R -->|miss| N
+    N -->|fresh query| DB
+    N -->|SET menu:42 EX 300\nnew copy, new expiry| R
+    T[TTL safety net:\nevery entry dies\nafter 300s anyway] -.-> R
+```
+
+Two forces keep the cache honest: the **solid path** (a write actively
+deletes the key, next read rebuilds it fresh) and the **dotted safety
+net** (even if the delete is ever missed, no lie survives longer than the
+TTL).
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A restaurant owner changes the paneer tikka price. Walk the whole
+lifecycle:
+
+1. **The write:** the owner saves the new price. The app server updates
+   the database — the truth is now ₹280.
+2. **Invalidation, same code path:** immediately after the successful
+   database write, the server runs `DEL menu:42` in Redis. The stale copy
+   is gone. (Note: *delete*, not *update* — rebuilding from the database
+   on the next read is simpler and avoids writing a wrong value under
+   pressure.)
+3. **Next customer request:** `GET menu:42` → miss → query database → sees
+   ₹280 → `SET menu:42 ... EX 300`. Fresh copy cached, with a fresh
+   5-minute expiry.
+4. **Every later customer** gets ₹280 from Redis instantly.
+5. **The safety net at work:** suppose step 2 had failed — the server
+   crashed right between the DB write and the Redis delete. The cache now
+   lies. But because every entry carries `EX 300`, the lie **cannot
+   outlive 5 minutes**. TTL turns "stale forever" into "stale for at most
+   N seconds."
+6. **The layers you can't reach:** if that price was also inside a cached
+   API response at a CDN, you'd need a CDN purge too — and if it was in a
+   user's browser cache, you simply wait out its max-age. This is why
+   fast-changing data gets short TTLs at the outer layers, or isn't cached
+   there at all.
+
+**Failure cases to hold onto:**
+
+- **Missed invalidation** (bug, crash, or a second code path that writes
+  the DB but forgets the cache) → stale until TTL. This is why TTL is
+  mandatory even when you invalidate.
+- **TTL too short** → the cache barely helps; the database does almost
+  all the work again, and popular keys expiring can stampede it (Lesson 3).
+- **TTL too long** → users see old prices, old stock, old truths for too
+  long. There is no universally correct number — only a per-data-type
+  judgment.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**YouTube's video metadata** is a great public illustration of "different
+staleness for different data." View counts on popular videos visibly lag —
+YouTube's own help pages note that view counts are updated periodically
+rather than live, and users routinely see a count freeze and then jump.
+That's a deliberate choice: serving a slightly-old number from caches is
+vastly cheaper than making every page load recount views, and nobody is
+harmed by a count that's minutes behind. Meanwhile, when a creator edits a
+title or thumbnail, the change propagates through caching layers over
+minutes rather than instantly appearing everywhere — copies expire and
+refresh layer by layer.
+
+Contrast that with a **food delivery app's menu prices**, where
+staleness costs real money — which is why menu-style data gets short TTLs
+plus active invalidation on every edit, while view-counter-style data can
+ride on long TTLs alone.
+
+*This is a simplified, educational summary based on publicly observable
+behavior and public documentation — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **No TTL because "we invalidate on every write."** Someday a write path
+  will forget, and that key will be stale *forever*. TTL is the seatbelt;
+  invalidation is the driving skill. Wear both.
+- **Invalidating before the database write commits.** Delete the key, then
+  the DB write fails — a reader re-caches the *old* value and you did
+  nothing. Write to the source of truth first, then invalidate.
+- **Updating the cache in place instead of deleting.** Two servers
+  updating the same key concurrently can leave the *older* value written
+  last. Deleting and letting the next read rebuild is dumber and safer.
+- **One giant TTL for everything.** Prices, sessions, view counts, and
+  logos do not tolerate the same staleness. TTL is a per-data decision,
+  not a global config constant.
+- **Forgetting the outer layers.** You fixed Redis, but the stale copy
+  lives on in a CDN edge or a user's browser for another day. Invalidation
+  has to be planned per layer — and browser caches can only be out-waited
+  or renamed around (fingerprinting, Lesson 2).
+- **Synchronized expiry.** Caching 1,000 keys at midnight with identical
+  TTLs means 1,000 simultaneous misses later. Add random jitter to
+  expiries.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Staleness barely bites. One cache layer, short TTLs,
+maybe no active invalidation at all — if a menu is 5 minutes old for the
+three people looking at it, nobody notices. Keep it simple.
+
+**10,000 users:** Stale copies now have an audience. A wrong price gets
+seen — and ordered — dozens of times within its TTL window. You add
+write-path invalidation for the data that matters (menus, prices,
+availability) and keep TTL as the backstop. You start classifying data:
+*must be fresh* vs *can lag*.
+
+**1,000,000 users:** Copies live in browsers, hundreds of CDN edges, a
+Redis cluster, and per-server memory. No single `DEL` reaches all of
+that. Invalidation becomes **infrastructure**: writes publish events
+("menu 42 changed") that services and cache layers subscribe to; CDNs get
+purge API calls; outer layers get deliberately short TTLs; versioned keys
+(`menu:v7:42`) let you "invalidate" by simply starting to read a new key.
+And you accept a truth of distributed systems: for a short window, some
+user somewhere *will* see the old value — you're no longer eliminating
+staleness, you're **bounding** it. (This idea has a name you'll meet
+properly in Module 6: eventual consistency.)
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Freshness vs cost — the master dial.** Shorter TTL / aggressive
+  invalidation = truer data, more database load, more moving parts.
+  Longer TTL = cheap and fast, more lies tolerated. You set this dial
+  *per data type*, not once.
+- **Invalidation vs TTL.** Invalidation is precise and instant but
+  fragile — it depends on every write path remembering every affected
+  copy. TTL is dumb and unbreakable but always leaves a staleness window.
+  The strong answer in interviews and in production is: **both**.
+- **Delete vs update on write.** Updating the cache saves the next reader
+  a miss, but risks races writing wrong values; deleting costs one miss
+  and is far harder to get wrong. Default to delete.
+- **Accuracy vs availability.** If you can't tolerate *any* staleness for
+  some data (a payment status, an auth token's validity), the honest
+  answer is often: **don't cache it**. "No cache" is a valid design
+  decision, not a failure.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How do you keep a cache consistent with the
+database?"* — here's a clean, spoken answer:
+
+> "You can't keep them perfectly identical at all times — the goal is to
+> bound how stale the cache can get, using two mechanisms together. First,
+> TTL: every cache entry gets an expiry appropriate to its data type —
+> maybe 60 seconds for prices, an hour for a user profile — so even if
+> everything else fails, no stale value outlives its window. Second,
+> active invalidation: on every write, after the database commit succeeds,
+> I delete the affected cache keys, so the next read rebuilds fresh from
+> the source of truth. I delete rather than update in place, because
+> concurrent updates can race and persist an old value. TTL alone means
+> visible staleness up to the full window; invalidation alone means one
+> forgotten write path leaves a key stale forever — combining them gives
+> instant freshness on the paths you got right and a hard upper bound on
+> the ones you didn't. At larger scale, with CDNs and multiple cache
+> layers, invalidation becomes event-driven — publish a change event,
+> purge edges, or version the keys — and you accept a small, bounded
+> window of staleness as a deliberate tradeoff."
+
+Interviewers are listening for: **write to the DB first, then delete the
+key**, TTL as the safety net *in addition to* invalidation, and the
+maturity to say perfect consistency across cache layers isn't the goal —
+**bounded** staleness is.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+You're designing the cache policy for a food delivery app. For each item
+below, choose a TTL (seconds/minutes/hours), decide **yes/no on active
+invalidation**, and write one sentence of reasoning:
+
+1. Restaurant menu with prices.
+2. Restaurant's "open / closed right now" status.
+3. The restaurant's cover photo.
+4. Number of reviews ("2,341 ratings").
+5. Whether a dish is sold out.
+
+Then the thinking question: item 5 changes *from the kitchen's side* with
+no user action — what does that tell you about **who** must trigger the
+invalidation, and what happens if that trigger's message gets lost? (Your
+TTL answer for #5 should already be your defense.)
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Every sticky note needs an expiry date — and a friend who calls when
+the number changes."**
+
+TTL is the expiry date: dumb, automatic, unbreakable. Invalidation is the
+phone call: precise, instant, but only as reliable as the caller. Use
+both, and a stale copy can be embarrassing — but never immortal.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the sticky note story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the invalidation + TTL diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Caching patterns — cache-aside vs write-through vs write-back."
+    href="/docs/module-4/lesson-5-caching-patterns"
+  />
+</Cards>

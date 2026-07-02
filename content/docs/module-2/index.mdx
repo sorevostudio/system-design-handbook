@@ -1,0 +1,107 @@
+---
+title: "Module 2: APIs and Backend Basics"
+description: REST, GraphQL, WebSockets, headers, status codes, auth tokens, idempotency, and API versioning.
+---
+
+Module 1 showed you how a request physically travels across the internet.
+This module is about **what that request actually says** — the languages,
+rules, and promises apps and backends use to talk to each other.
+
+By the end you'll be able to read any API like a menu: what can be asked
+for, how the answer comes back, how the server knows who's asking, and why
+tapping "Pay" twice doesn't charge you twice.
+
+## The lessons
+
+<Cards>
+  <Card
+    title="Lesson 1: REST APIs"
+    description="A restaurant menu, a waiter, and the most common way apps talk to backends."
+    href="/docs/module-2/lesson-1-rest-apis"
+  />
+  <Card
+    title="Lesson 2: Anatomy of an API Call"
+    description="The envelope, the letter, and the reply slip — request body, headers, and status codes."
+    href="/docs/module-2/lesson-2-request-anatomy"
+  />
+  <Card
+    title="Lesson 3: GraphQL Basics"
+    description="The fixed thali vs the build-your-own plate — asking for exactly the data you need. REST vs GraphQL, compared."
+    href="/docs/module-2/lesson-3-graphql-basics"
+  />
+  <Card
+    title="Lesson 4: WebSocket Basics"
+    description="Letters vs a phone call — live updates without asking again and again. WebSocket vs HTTP, compared."
+    href="/docs/module-2/lesson-4-websocket-basics"
+  />
+  <Card
+    title="Lesson 5: Authentication Tokens"
+    description="The fair wristband — how a stateless server remembers who you are on every request."
+    href="/docs/module-2/lesson-5-authentication-tokens"
+  />
+  <Card
+    title="Lesson 6: Idempotency and API Versioning"
+    description="The lift button and the old menu on the wall — safe retries, and changing an API without breaking anyone."
+    href="/docs/module-2/lesson-6-idempotency-and-api-versioning"
+  />
+</Cards>
+
+## How the lessons build on each other
+
+- **Lesson 1** gives you the standard way to ask a server for things
+  (REST).
+- **Lesson 2** opens up one API call and names every part — headers,
+  body, status codes.
+- **Lesson 3** shows the alternative for data-hungry screens (GraphQL)
+  and when to pick it over REST.
+- **Lesson 4** covers what request/response can never do — the server
+  speaking first (WebSockets).
+- **Lesson 5** answers how a server that forgets everything still knows
+  who you are (tokens).
+- **Lesson 6** makes the API trustworthy over time — safe to retry, safe
+  to change.
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="A user taps Pay, the network times out, and the app automatically retries the same payment request. What stops the card from being charged twice?"
+  options={[
+    "The server generates a fresh idempotency key for every request it receives",
+    "The client sends the same idempotency key on the retry, so the server recognizes it already handled that attempt",
+    "HTTPS guarantees each request is only delivered to the server once",
+    "The payment endpoint uses POST, which is automatically safe to retry"
+  ]}
+  answer={1}
+  explanation="Like pressing the lift button twice, the retry must carry the same key the client minted for that one logical attempt. If the server made the key, the retry would get a new one and the dedupe would never trigger."
+/>
+
+<Quiz
+  question="Which situation is the strongest reason to pick GraphQL over REST?"
+  options={[
+    "You want the fastest possible API, and GraphQL is always faster than REST",
+    "You need the server to push live updates to the app the moment something changes",
+    "A mobile screen needs small, exact slices of data from several resources, and REST forces many calls that over-fetch",
+    "Your data is stored in a NoSQL database, which REST cannot read"
+  ]}
+  answer={2}
+  explanation="GraphQL is the build-your-own plate: the client asks for exactly the fields it needs in one request. It is not automatically faster, and live server pushes are a job for WebSockets, not GraphQL."
+/>
+
+<Quiz
+  question="Interview judgment call: your app has a profile page and a live chat. Which transport fits each, and why?"
+  options={[
+    "WebSockets for both — persistent connections are simply the modern replacement for HTTP",
+    "HTTP for both — the chat can just ask the server for new messages every second",
+    "HTTP for the profile page, WebSocket for the chat — chat needs the server to speak first, the profile page is a simple ask-and-answer",
+    "WebSocket for the profile page so it loads instantly, HTTP for the chat to keep it simple"
+  ]}
+  answer={2}
+  explanation="Loading a profile is one letter and one reply — plain HTTP is perfect. Chat needs frequent, server-initiated delivery, which is the phone call WebSockets provide. Polling every second from many users is a self-inflicted flood."
+/>
+
+<Cards>
+  <Card title="← Back to Module 1" description="Internet Basics." href="/docs/module-1" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

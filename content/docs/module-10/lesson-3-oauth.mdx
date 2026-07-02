@@ -1,0 +1,340 @@
+---
+title: "OAuth — Sign in with Google"
+description: The valet key idea — how apps borrow limited access to your account without ever seeing your password.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**OAuth** lets you grant one app *limited* access to your account on
+another app — like handing over a valet key instead of your full keychain
+— so your password is never shared, and the access can be scoped and
+revoked.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Some fancy cars come with two keys.
+
+The **owner's key** does everything: starts the engine, opens the trunk,
+opens the glovebox where your documents are.
+
+The **valet key** is deliberately limited. When you hand your car to a
+parking valet, you give them this key: it can start the engine and drive
+the car — but the trunk and glovebox stay locked.
+
+Now compare two ways of using a valet service:
+
+**The terrible way:** hand the valet your owner's key — and since it's on
+your keychain, also your house key, office key, and locker key. If the
+valet turns out to be dishonest, or simply loses the keychain, everything
+you own is exposed. And there's no way to take back a copied key except
+changing every lock you have.
+
+**The valet-key way:** hand over a key that only does the one job. The
+valet parks the car. They *can't* open your trunk even if they want to.
+If anything feels wrong, you take the valet key back — your other keys
+were never at risk.
+
+Now translate to apps. A photo-printing app says: *"Let me access your
+Google Photos so I can print your pictures."*
+
+- The terrible way is giving the printing app your **Google password** —
+  your owner's keychain. Now that app could read your Gmail, delete your
+  files, change your password. And the only way to take back access is to
+  change your Google password everywhere.
+- The OAuth way: Google itself asks you, *"This printing app wants
+  permission to VIEW your photos only. Allow?"* You click Allow, and
+  Google hands the app a **valet key** — a token that opens photos and
+  nothing else, and that you can cancel any time from your Google
+  settings.
+
+**OAuth is the system for making, handing over, and taking back valet
+keys between apps.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Valet story piece | OAuth piece | What it does |
+|---|---|---|
+| You, the car owner | **Resource owner** | The user who owns the account and data |
+| The valet | **Client** | The third-party app requesting access (the printing app) |
+| The car company's key desk | **Authorization server** | The service that checks your identity and issues tokens (Google's login screen) |
+| The car itself | **Resource server** | The API holding your data (Google Photos) |
+| The valet key | **Access token** | A credential with limited powers and an expiry time |
+| "Engine yes, trunk no" | **Scopes** | The exact list of permissions granted, e.g. `photos.read` |
+| Taking the valet key back | **Revocation** | Removing the app's access from your account settings, without changing your password |
+
+Two related terms people mix up:
+
+- **OAuth 2.0** is about **authorization** — *delegating access* ("this
+  app may read my photos"). Strictly speaking it doesn't prove who you
+  are.
+- **OpenID Connect (OIDC)** is a thin layer on top of OAuth that adds
+  **authentication** — the "Sign in with Google" button. It returns an
+  **ID token** (a JWT, from Lesson 2) that tells the app *who you are*,
+  not just what it may access.
+
+So "Sign in with Google" = OIDC riding on OAuth: the app learns your
+identity from Google *and* never sees your password.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Before OAuth (mid-2000s), apps genuinely asked for your password to other
+services. "Give us your email password and we'll find your friends!" was a
+normal, mainstream request. This was terrible for reasons you can now
+name:
+
+- **Total access.** The app got your whole keychain, not a valet key. Any
+  app that stored your password could read, change, or delete everything.
+- **No revocation.** The only way to kick one app out was changing your
+  password — which kicked out *every* app and every device.
+- **Password sprawl.** Your password sat in dozens of companies'
+  databases. Any one of them getting hacked leaked the key to your whole
+  life.
+- **No accountability.** The service couldn't tell you from the app
+  acting as you.
+
+OAuth exists to replace "share the master password" with "issue a scoped,
+expiring, revocable token" — and it worked so well that password-sharing
+between apps is now considered a design failure. As a bonus, OIDC on top
+of it means new apps don't need to build password systems at all: they
+outsource login to Google/Apple/GitHub, and users get fewer passwords to
+manage and leak.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The famous "authorization code flow" — the dance behind every "Sign in
+with Google" button. Note the punchline: the printing app **never sees
+your password**, and your browser **never sees the token exchange**.
+
+```mermaid
+sequenceDiagram
+    participant U as You in browser
+    participant A as PrintApp
+    participant G as Google auth server
+    participant P as Google Photos API
+    U->>A: Click "Connect Google Photos"
+    A->>U: Redirect to Google's consent page
+    U->>G: Log in AND approve scope photos.read
+    G->>U: Redirect back with one-time code
+    U->>A: Deliver the code
+    A->>G: Exchange code + app secret for token
+    G-->>A: Access token, scope photos.read, expires soon
+    A->>P: GET photos with access token
+    P-->>A: Priya's photos only
+```
+
+Why the strange two-step (code first, then token)? The redirect through
+your browser is the *visible* part — and anything passing through a
+browser can leak (history, logs, extensions). So Google sends only a
+**one-time code** through the browser, and the real token is exchanged on
+a **direct server-to-server call** where PrintApp also proves its own
+identity with its app secret. The valuable key never travels through the
+messy public hallway.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Priya connects PrintApp to her Google Photos:
+
+1. **Priya clicks "Connect Google Photos"** in PrintApp. PrintApp
+   redirects her browser to Google, sending along: its app ID, the scope
+   it wants (`photos.read`), and the address to return her to.
+2. **Priya is now on google.com** — a page PrintApp does not control. She
+   logs into *Google* (password, maybe 2FA). PrintApp sees none of this.
+3. **Google shows the consent screen:** "PrintApp wants to *view* your
+   photos." The scope is spelled out. Priya clicks **Allow**. (If PrintApp
+   had greedily asked for full account access, this is where Priya should
+   get suspicious and refuse.)
+4. **Google redirects her browser back to PrintApp** carrying a one-time
+   **authorization code** — short-lived and useless by itself.
+5. **PrintApp's server calls Google directly:** "Here's the code, and
+   here's my app secret proving I'm really PrintApp." Google verifies both
+   and returns an **access token** (often with a **refresh token** for
+   long-term access — same idea as Lesson 2).
+6. **PrintApp calls the Photos API** with the token and gets Priya's
+   photos. If it tries to read her Gmail with the same token: **rejected**
+   — wrong scope. The valet key doesn't open the trunk.
+7. **Failure and safety cases:** the token expires after a while
+   (limiting damage if leaked). If Priya later opens her Google account's
+   "third-party access" page and removes PrintApp, Google revokes the
+   tokens — PrintApp's next API call fails. Her password never changed,
+   and her other connected apps are untouched.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**"Sign in with Google" and "Sign in with GitHub"** are OAuth/OIDC in
+plain sight, and both companies publicly document the exact flow above.
+GitHub's developer docs, for example, walk third-party apps through
+registering a client ID and secret, redirecting users to GitHub for
+consent, receiving an authorization code, and exchanging it for a scoped
+access token — with scopes like `repo` or `read:user` spelled out on the
+consent screen. Thousands of developer tools (CI systems, code editors,
+project trackers) access GitHub on users' behalf this way, and every user
+can see and revoke each app's access from their GitHub settings page,
+without ever changing their password.
+
+*This is a simplified, educational summary based on GitHub's and Google's
+own public OAuth documentation — not internal confidential detail.*
+
+Next time a consent screen appears, actually read it: it's the valet-key
+negotiation happening in real time, and the scope list tells you exactly
+what you're handing over.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Requesting too many scopes.** Apps asking for full account access when
+  they need one folder. Users either refuse (lost customer) or accept
+  (huge blast radius if the app is breached). Ask for the minimum.
+- **Treating "has a token" as "is authenticated."** Plain OAuth proves
+  *delegation*, not *identity*. Using raw OAuth (without OIDC's ID token)
+  as a login system has caused real vulnerabilities where one app could
+  replay a token to impersonate a user elsewhere.
+- **Putting the app secret in frontend code.** Mobile apps and
+  browser JavaScript can be decompiled or read — a secret shipped to the
+  client is not a secret. Public clients use a protection called **PKCE**
+  (a per-login, dynamically generated proof) instead of a fixed secret.
+- **Sloppy redirect address checks.** If the auth server doesn't strictly
+  match the "return to" address, an attacker can register a look-alike
+  address and catch the one-time codes as they pass. Exact matching only.
+- **Storing tokens carelessly.** Access and refresh tokens are keys —
+  logging them, or saving them unencrypted, is the modern version of
+  leaving the valet key taped to the windshield.
+- **Never expiring anything.** Tokens that live forever combine the worst
+  of both worlds: password-level power, cookie-level theft risk.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** You're the *client*, not the provider. You register your
+app with Google/GitHub, use a well-tested library for the redirect dance,
+store tokens encrypted. A weekend of work — never hand-roll the flow.
+
+**10,000 users:** You may now support *several* providers (Google, Apple,
+GitHub) plus your own email login. The messy question becomes **account
+linking**: is `priya@gmail.com` via Google login the same person as
+`priya@gmail.com` who signed up with a password last year? You need clear
+merge rules, or users end up with duplicate accounts and "lost" order
+histories.
+
+**1,000,000 users (and now you're a platform):** Other developers want
+"Sign in with *YourApp*" — you must **become the authorization server**.
+That means running consent screens, issuing and signing tokens, storing
+and checking scopes, rate-limiting token endpoints, publishing keys so
+others can verify your tokens, running a revocation system, and reviewing
+third-party apps for abuse. This is serious infrastructure — which is why
+so many companies outsource it to identity providers (Auth0, Okta, AWS
+Cognito, Keycloak) rather than building it. The token *verification* side
+scales beautifully (signed tokens, checked locally — Lesson 2's whole
+point); it's the *issuing, consent, and revocation* side that becomes a
+product of its own.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Convenience vs dependency.** "Sign in with Google" removes password
+  friction and outsources security to experts — but if Google has an
+  outage, or suspends a user's Google account, they can't log into *your*
+  app either. Offering social login *plus* one independent method hedges
+  this.
+- **Security vs complexity.** OAuth is far safer than password sharing but
+  much harder to implement correctly — redirects, codes, PKCE, token
+  storage. The mitigation is boring and correct: use mature libraries and
+  managed providers.
+- **User trust vs data appetite.** Every extra scope you request improves
+  your features and worsens your consent screen. Greedy scopes lose users
+  at the exact moment of signup.
+- **Centralization.** The convenience of a few big identity providers
+  means a few companies sit at the login gates of much of the internet —
+  a systemic tradeoff the whole industry has accepted, mostly with its
+  eyes open.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Explain how OAuth works — say, 'Sign in with
+Google'"* — here's a clean, spoken answer:
+
+> "OAuth solves delegated access: letting a third-party app use part of
+> my account on another service without ever seeing my password — a
+> valet key instead of the master keychain. In the standard authorization
+> code flow, the app redirects me to the provider — Google — where I
+> authenticate and approve specific scopes, like read-only photo access.
+> Google redirects back with a short-lived, one-time authorization code,
+> and the app's backend exchanges that code, along with its own client
+> secret, for an access token over a direct server-to-server call — so
+> the real token never passes through the browser. The token is scoped
+> and expiring, and the user can revoke it any time without changing
+> their password. Strictly, OAuth is authorization — delegation — and
+> 'Sign in with Google' adds OpenID Connect on top, which returns a
+> signed ID token, a JWT, that proves identity. Key design points I'd
+> mention: minimal scopes, exact redirect matching, PKCE for mobile and
+> browser apps that can't hold a secret, and never rolling the flow by
+> hand when audited libraries exist."
+
+Interviewers are listening for: **why the code-for-token two-step
+exists**, **scopes and revocation** as the whole point, and the
+**OAuth-vs-OIDC** (delegation vs identity) distinction.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+1. Open your Google account's security settings and find **"Third-party
+   apps with account access"** (GitHub has the same under Settings →
+   Applications). List what's connected — you'll probably find apps you
+   forgot about years ago.
+2. For each one, read the granted scope. Which app holds the most power?
+   Revoke at least one you no longer use — congratulations, you just
+   performed a token revocation.
+3. Next time you hit a "Sign in with…" consent screen, screenshot it and
+   label the four OAuth roles: resource owner, client, authorization
+   server, resource server.
+4. Design question: your new app needs to *post* to a user's social
+   account on their behalf, once a day. Write the one-line scope request
+   you'd make, and one scope you deliberately will **not** request — and
+   why that refusal builds trust.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Never hand over the keychain. Issue a valet key — scoped, expiring,
+and takeable-back."**
+
+Any time one system needs to act on a user's behalf inside another
+system, your brain should say *valet key*: exact powers listed, an expiry
+date stamped on, and a desk where the owner can cancel it — password
+untouched.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the valet key story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the OAuth sequence diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Encryption vs hashing — the locked diary, the smoothie, and storing passwords safely."
+    href="/docs/module-10/lesson-4-encryption-hashing-passwords"
+  />
+</Cards>

@@ -1,0 +1,90 @@
+---
+title: "Module 11: Reliability"
+description: Availability, latency, throughput, SLA/SLO/SLI, failover, redundancy, disaster recovery, circuit breakers, and graceful degradation.
+---
+
+Everything fails — disks die, networks flap, deploys go wrong, and humans
+run the wrong command at 2 AM. Reliability is the discipline of building
+systems that keep working *anyway*: measuring how good "working" really
+is, promising the right amount of it, surviving individual failures, and
+— when failure is unavoidable — failing small instead of failing
+completely.
+
+This module walks the full journey: first the numbers (availability,
+latency, throughput), then the promises built on those numbers
+(SLA/SLO/SLI and error budgets), then surviving hardware and human
+failures (redundancy, failover, backups, disaster recovery), and finally
+containing failures in service-to-service systems (circuit breakers,
+bulkheads, graceful degradation) — with public, real-world examples from
+Google's SRE book, Amazon's reliability practices, Netflix's Hystrix, and
+Cloudflare's outage postmortems throughout.
+
+## Lessons
+
+<Cards>
+  <Card
+    title="Lesson 1: Availability, Latency & Throughput"
+    description="The water supply in your house — the three numbers every reliability conversation is really about, and why averages lie."
+    href="/docs/module-11/lesson-1-availability-latency-throughput"
+  />
+  <Card
+    title="Lesson 2: SLA, SLO & SLI"
+    description="The milkman's promise — measurement, target, and contract, plus error budgets: the failure you're allowed to spend."
+    href="/docs/module-11/lesson-2-sla-slo-sli"
+  />
+  <Card
+    title="Lesson 3: Redundancy, Failover, Backups & Disaster Recovery"
+    description="The spare tyre, the inverter, and the photocopy in the locker — surviving crashes, corruption, and full-blown disasters."
+    href="/docs/module-11/lesson-3-redundancy-failover-disaster-recovery"
+  />
+  <Card
+    title="Lesson 4: Circuit Breaker, Bulkhead & Graceful Degradation"
+    description="The fuse box and the ship's compartments — stopping one failing service from taking everything down with it."
+    href="/docs/module-11/lesson-4-circuit-breaker-bulkhead-graceful-degradation"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="A team promises customers 99.9% uptime in the contract, and sets their internal target to exactly 99.9% too. What is wrong?"
+  options={[
+    "Nothing — the target should always match the promise, or you are lying to customers",
+    "The internal target (SLO) must be stricter than the contract (SLA), or the first bad week breaks the contract itself with zero cushion",
+    "99.9% is too low — serious companies always target 100% uptime",
+    "SLOs are for customers and SLAs are internal, so the team has them backwards"
+  ]}
+  answer={1}
+  explanation="Measurement, target, contract — three layers. The milkman privately aims better than what he promises, so a bad week burns his own goal, not the penalty clause. An SLO equal to the SLA leaves no room to be human."
+/>
+
+<Quiz
+  question="Your payment provider turns slow, and your servers pile up threads waiting and retrying against it until your whole app stops. What would a circuit breaker have done?"
+  options={[
+    "Automatically restarted the payment provider's servers to fix the slowness",
+    "Routed the payments to a backup provider without any code changes",
+    "Retried each payment more aggressively so fewer requests got stuck waiting",
+    "Noticed the failures, stopped calling the provider for a while, failed fast with a fallback, then probed occasionally to see if it recovered"
+  ]}
+  answer={3}
+  explanation="Like a fuse box, the breaker's job is to stop the hammering: fail fast instead of queueing threads behind a dying dependency, then test the water before resuming. Retrying harder into a struggling service makes you the attacker."
+/>
+
+<Quiz
+  question="Interview judgment call: your online shop is overloaded and something must be switched off. What goes first?"
+  options={[
+    "Recommendations and reviews — keep checkout alive at all costs, and shed the nice-to-haves",
+    "Checkout — it is the heaviest feature, so turning it off frees the most capacity",
+    "Nothing — degrade every feature equally so all users share the pain fairly",
+    "The whole site — a clean maintenance page is better than a partially working shop"
+  ]}
+  answer={0}
+  explanation="Graceful degradation needs a ranked list decided in advance: checkout over browsing over search over recommendations. Failing small means protecting the crown jewels and dropping the trivia — not the other way around."
+/>
+
+<Cards>
+  <Card title="← Back to Module 10" description="Security and Trust." href="/docs/module-10" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

@@ -1,0 +1,62 @@
+---
+title: "Module 0: What is System Design?"
+description: Why apps break when many people use them, small app vs large app, and the tea shop that explains it all.
+---
+
+## What you'll learn in this module
+
+- Why apps that work fine for 10 people can completely break for 10,000 people
+- The difference between a small app and a large app
+- The four basic building blocks of every app: frontend, backend, database, server
+- What an API actually is, in the simplest possible words
+
+This module has one big foundational lesson. Everything else in this course
+builds on it.
+
+<Cards>
+  <Card
+    title="Lesson 1 — What is System Design?"
+    description="The tea shop vs the tea chain across India."
+    href="/docs/module-0/lesson-1-what-is-system-design"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="Your app runs perfectly for your 10 friends, then crashes the week 10,000 people join. What is the most likely core reason?"
+  options={[
+    "The code has hidden bugs that only appear when more users log in",
+    "One server and one database can only handle so many people at once, and nothing was planned for the crowd",
+    "The programming language is too slow and needs to be replaced with a faster one",
+    "The new users have older phones that overload the frontend"
+  ]}
+  answer={1}
+  explanation="Like Raju's tea shop, a setup that serves 10 people fine simply runs out of hands when a crowd arrives. System Design is planning how the parts work together before the crowd shows up."
+/>
+
+<Quiz
+  question="To handle more customers, you copy Raju five times — five identical servers running your app. Users still get errors. What is missing?"
+  options={[
+    "A bigger database machine so the servers have somewhere to write",
+    "Faster code on each of the five servers",
+    "A manager in front — a load balancer that decides which server handles each request",
+    "Five separate databases, one for each server"
+  ]}
+  answer={2}
+  explanation="Five servers without coordination are five confused Rajus. Something must stand at the front and spread the incoming requests across them — that is the load balancer's job."
+/>
+
+<Quiz
+  question="Interview judgment call: you are designing an app that has 20 users today and might reach 200 in a year. What setup do you propose?"
+  options={[
+    "Microservices, multiple databases, and message queues from day one, so it never needs rework",
+    "A simple setup — one server and one database — with a clear idea of what to change when traffic grows",
+    "The biggest server money can buy, so scaling is never a concern",
+    "No backend at all until the app reaches at least 1,000 users"
+  ]}
+  answer={1}
+  explanation="Building a tea chain for 20 customers wastes time and money on complexity nobody needs yet. Good designers start simple and know what they would change at 10,000 users."
+/>

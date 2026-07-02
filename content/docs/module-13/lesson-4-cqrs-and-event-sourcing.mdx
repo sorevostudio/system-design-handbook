@@ -1,0 +1,326 @@
+---
+title: "CQRS & Event Sourcing"
+description: One counter for writing, one board for reading — and a ledger that never erases anything.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**CQRS** splits a system into a write side and a read side so each can be
+shaped for its own job, and **event sourcing** stores *every change that
+ever happened* instead of just the latest state — so the present can
+always be rebuilt from the past.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Think of a busy **cricket stadium scoreboard**.
+
+Only one person is allowed to *change* the score: the official scorer,
+sitting with the umpires, carefully recording every single ball — "over
+14.3: 4 runs", "over 14.4: wicket". Changing the score is serious work
+with strict rules.
+
+But *fifty thousand people* want to **read** the score every second. Do
+they all crowd around the scorer's notebook? Of course not — that would
+crush the scorer. Instead, the stadium puts up **giant display boards**,
+each showing the score in a different, easy-to-read way: one board shows
+the total, one shows each batter's runs, one shows the last 6 balls. A
+runner updates the boards a few seconds after each ball.
+
+**One careful writer, many easy-to-read boards — that's CQRS.** Writing
+and reading are different jobs, so they get different setups. And yes —
+for a few seconds after a ball, a board may be slightly behind the
+scorer's notebook. Everyone accepts that.
+
+Now look closer at the **scorer's notebook** itself. Notice what the
+scorer does *not* do: they never write just "Score: 87/3" and erase the
+old number. They write down **every ball, one line at a time**, and never
+erase anything. Why is this brilliant?
+
+- Want the current score? Add up the lines.
+- Someone claims "that boundary was never scored!" — replay the notebook,
+  ball by ball. The full story is right there.
+- Want a brand-new display — say, "runs scored only in the last 5 overs"?
+  No problem: re-read the notebook and compute it, even for a match played
+  last year.
+
+**A notebook of every event, never erased, from which any current state
+can be rebuilt — that's event sourcing.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+**CQRS** stands for *Command Query Responsibility Segregation* — a
+mouthful that just means: handle **commands** (requests that change data:
+"place order", "change address") separately from **queries** (requests
+that only read data: "show my orders"). Concretely:
+
+- The **write side** has models built for correctness: validation,
+  business rules, transactions. It stores data in whatever shape makes
+  writing safe.
+- The **read side** has one or more **read models** — pre-shaped copies of
+  the data built purely to make specific screens fast. An "order history
+  page" read model might be one flat table exactly matching that page, no
+  joins needed. Often it lives in a different database entirely (writes in
+  PostgreSQL, reads in Elasticsearch or Redis).
+- When a write happens, the write side publishes an event (often via the
+  outbox from Lesson 3), and the read side updates its copies. The read
+  side therefore lags slightly behind — **eventual consistency** again.
+
+**Event sourcing** changes what you store. Traditional systems store
+*current state* and overwrite it: the `accounts` row says `balance: 500`,
+and yesterday's balance is gone. Event-sourced systems store an
+append-only **event log**: `AccountOpened`, `Deposited 1000`,
+`Withdrew 500`. Current state is *computed* by replaying the events.
+Practical details:
+
+- Events are **facts in past tense** — they happened and are never edited
+  or deleted (like the scorer never erasing a ball).
+- Replaying thousands of events per lookup would be slow, so systems save
+  **snapshots** — "state as of event #10,000" — and replay only events
+  after the snapshot.
+- CQRS and event sourcing are best friends: the event log is a terrible
+  thing to query directly ("find all orders above ₹500" means replaying
+  everything), so you build read models from the events. Event sourcing
+  almost always needs CQRS; CQRS works fine without event sourcing.
+
+## 4. Why this exists
+
+<a id="why" />
+
+**Why CQRS exists:** in most real systems, reads outnumber writes 10x to
+1000x, and they want opposite things. Writes want normalized,
+rule-enforcing structure; reads want flat, pre-joined, denormalized
+speed. One model serving both is mediocre at both — the classic symptom
+is a slow page powered by a monster query with eight joins. Splitting the
+sides lets you scale them independently too: 3 write servers, 50 read
+servers.
+
+**Why event sourcing exists:**
+
+- **Audit demands.** Banks, ledgers, and healthcare must answer "who
+  changed what, when, and why" — overwritten state can't answer that; an
+  event log *is* the answer.
+- **Overwrites destroy business gold.** "Customer added item, removed it,
+  added it again" collapses to just "cart has item" in a state store. The
+  event log keeps the story — which analytics, debugging, and machine
+  learning teams desperately want.
+- **Time travel for debugging.** A corrupted state is a dead end; with
+  events you can replay to the moment before the bug and watch it happen.
+- **New questions about old data.** Any future read model can be built
+  retroactively by replaying history — impossible if you only kept the
+  latest state.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    U[User] -->|command: place order| W[Write Side\nrules and validation]
+    W --> ES[(Event Log\nappend only, never erased)]
+    ES --> PR[Projector\nrunner updating boards]
+    PR --> R1[(Read Model:\norder history page)]
+    PR --> R2[(Read Model:\nsales dashboard)]
+    U2[User] -->|query: my orders| R1
+    A[Analyst] -->|query: sales today| R2
+```
+
+Commands flow down the left into the log; the projector (the runner)
+keeps the display boards fresh; queries only ever touch the boards.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+An e-commerce order, the CQRS + event sourcing way:
+
+1. **Command in:** the app sends `PlaceOrder` to the write side.
+2. **Rules run:** the write side loads the customer's current state — by
+   replaying their recent events (from the last snapshot) — and checks the
+   rules: valid items? within credit limit?
+3. **Event appended:** rules pass, so `OrderPlaced {order 42, ₹450}` is
+   appended to the event log. Nothing is overwritten; the log just got one
+   line longer. The user gets "order placed!"
+4. **Projectors wake up:** the "order history" projector inserts a row
+   into its flat table; the "sales dashboard" projector adds ₹450 to
+   today's total; a brand-new "fraud detection" projector — added last
+   month — also consumes the event.
+5. **Query in:** two seconds later the user opens "My Orders." The query
+   hits the read model directly — one indexed lookup on a flat table, no
+   joins, no rule-checking. Fast.
+6. **The lag moment:** if the user checks *instantly* (200 ms after
+   ordering), the projector may not have run yet, and the new order might
+   be missing from the list. Real systems handle this with small tricks —
+   e.g., the app shows the just-placed order from its own memory — but the
+   lag is real and must be designed for, not ignored.
+7. **A month later:** the analytics team wants "average time between cart
+   creation and purchase" — a question nobody planned for. They write a
+   new projector and replay the *entire* event log through it. History
+   answers a question asked after it was recorded.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Banking is the oldest event-sourced system in the world** — centuries
+before computers, ledgers were append-only, and your "balance" has always
+been the sum of transactions, not a stored number that gets erased.
+Modern digital banks make this literal: **Monzo**, a UK bank, has
+publicly described how customer balances are computed from an immutable
+transaction history rather than stored as an overwritable field, giving
+them a full audit trail by construction.
+
+On the CQRS side, almost every large product you use does a version of
+it: writes go to a primary transactional database, while the screens you
+read are served from read replicas, caches, and search indexes shaped for
+each page.
+
+*This is a simplified, educational summary based on public engineering
+blogs and general banking practice — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Using CQRS/event sourcing everywhere.** These patterns shine for
+  complex, audit-heavy domains (money, orders, inventory). For a simple
+  profile-settings page, they're a crane lifting a teacup. Most systems
+  should apply them to a *few* services, not all.
+- **Treating the read model as always up to date.** Code that writes a
+  command and immediately queries the read model expecting the change is
+  the #1 CQRS bug. The lag is small but real.
+- **Editing or deleting past events.** The moment you "fix" history, you
+  lose the one guarantee that makes the log trustworthy. Corrections are
+  new events (`OrderCorrected`), just like an accountant adds a correcting
+  entry rather than using an eraser.
+- **Events shaped like database rows instead of business facts.**
+  `RowUpdated {field: status, value: 3}` is useless history. `OrderShipped`
+  is a fact humans and future projectors can understand.
+- **No snapshots.** Replaying 200,000 events to load one busy account
+  makes every write slow. Snapshot periodically.
+- **Forgetting schema evolution.** Events written in 2024 must still be
+  readable by 2028 code. Version your event formats from day one.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One database, normal rows, `UPDATE` statements. If you
+need history, an `audit_log` table on the side is plenty. Full CQRS here
+is over-engineering.
+
+**10,000 users:** Read pressure grows. Your first "CQRS-lite" appears
+naturally: read replicas of the database serve queries, and maybe a
+denormalized table feeds the slowest dashboard. Still one model at heart.
+
+**1,000,000 users:** The heavy domains (orders, payments, inventory) hit
+both walls at once — read traffic 100x write traffic, and auditors and
+analysts demanding history. Now full CQRS + event sourcing pays off: the
+write side scales for correctness, a fleet of read models each serve one
+screen at cache speed, and the event log feeds analytics and fraud
+systems for free. New challenges arrive at this size: the event log holds
+billions of events, so it gets partitioned per entity; replaying a
+projector over the full log takes hours, so replays are parallelized;
+and projector lag is monitored (Module 12) as a first-class health
+metric — a stuck projector means stale screens for millions.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Read speed vs read freshness.** CQRS makes reads blazing fast and
+  independently scalable — but every read model is slightly stale. If a
+  screen must reflect a write *instantly*, serve it from the write side or
+  don't split.
+- **Perfect history vs storage and complexity.** Event sourcing never
+  loses information — and never frees space. The log grows forever, and
+  loading state means replaying (mitigated by snapshots, at the cost of
+  more machinery).
+- **Future flexibility vs upfront cost.** Replayable history lets you
+  answer next year's questions — but you pay today with event versioning,
+  projectors, and a team that must learn a genuinely different way of
+  modeling.
+- **Two models vs one truth.** Separate read and write models can each be
+  ideal — and they can *disagree* during lag or projector bugs, so you
+  need reconciliation checks a single-model system never needed.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Explain CQRS and event sourcing — when would
+you use them?"* — here's a clean, spoken answer:
+
+> "CQRS separates the write path from the read path. Commands go through
+> a write model that enforces business rules, while queries are served
+> from read models — denormalized projections shaped for specific
+> screens, often in different storage, kept up to date by consuming
+> events from the write side. That lets me scale reads and writes
+> independently and make each side simple, at the cost of eventual
+> consistency between them. Event sourcing changes the storage model:
+> instead of persisting current state and overwriting it, I persist an
+> append-only log of domain events — facts like OrderPlaced — and derive
+> current state by replaying them, with snapshots to keep loads fast. The
+> two combine naturally: the event log is the source of truth, and read
+> models are projections of it. I'd reach for them in domains that need a
+> full audit trail or rich history — payments, ledgers, orders — and
+> where reads massively outnumber writes. I'd avoid them for simple CRUD,
+> because the costs are real: read-your-own-write lag, event schema
+> versioning, and a growing log to manage."
+
+Interviewers are listening for: do you connect the two patterns correctly
+(event sourcing ⇒ needs CQRS, not vice versa), and do you name eventual
+consistency and the "don't use it for simple CRUD" boundary yourself?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Model a food-delivery order as an event-sourced system. On paper:
+
+1. Write the **event list** for one order's life, past tense, in order —
+   from `OrderPlaced` to `OrderDelivered`, including one cancellation-risk
+   moment (e.g., restaurant rejected).
+2. From your events, compute the **current state** of the order at event
+   3 and at the final event — prove state is derivable.
+3. Design **two read models**: one for the customer's "track my order"
+   screen, one for the city manager's "late deliveries today" dashboard.
+   What columns does each need?
+4. The user places an order and refreshes the order list within 100 ms —
+   the projector hasn't run. Write one sentence on how you'd stop the
+   order from "disappearing" on that screen.
+5. Bonus: a new team wants "average restaurant acceptance time" for the
+   past year. One sentence: how do they get it without any old code
+   changing?
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"One scorer writes every ball. Fifty thousand read the boards."**
+
+CQRS: careful writing at one counter, fast reading from many boards —
+slightly delayed, happily so. Event sourcing: the notebook records every
+ball and erases nothing, so any score — even one nobody thought to track —
+can be computed later.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the stadium scoreboard story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Fanout, Leader-Follower & Consistent Hashing — spreading work and data across many machines."
+    href="/docs/module-13/lesson-5-fanout-leader-follower-and-consistent-hashing"
+  />
+</Cards>

@@ -1,0 +1,104 @@
+---
+title: "Module 13: Core System Design Patterns"
+description: Monolith vs microservices, API gateway, database-per-service, CQRS, event sourcing, consistent hashing, saga, and outbox patterns.
+---
+
+Everything you've learned so far — servers, databases, caches, queues —
+was the *ingredients*. This module is the *recipes*: the named, reusable
+patterns engineers combine to build real large systems, and the exact
+patterns interviewers expect you to know by name.
+
+## What you'll learn
+
+- **Monolith vs microservices** — the biggest architecture decision, and
+  why "it depends on team size" is the honest answer
+- **Service discovery & API gateway** — how services find each other, and
+  the single front door for all traffic
+- **Database per service, saga & outbox** — who owns the data, and how to
+  finish work across services without losing money
+- **CQRS & event sourcing** — separating reads from writes, and storing
+  history instead of state
+- **Fanout, leader-follower & consistent hashing** — spreading events,
+  reads, and data across many machines
+- **Rate limiter & Bloom filter** — two small building blocks that guard
+  every big system
+
+## Lessons
+
+<Cards>
+  <Card
+    title="Lesson 1: Monolith vs Microservices"
+    description="One big kitchen or a food court of stalls — with the mandatory side-by-side comparison."
+    href="/docs/module-13/lesson-1-monolith-vs-microservices"
+  />
+  <Card
+    title="Lesson 2: Service Discovery & API Gateway"
+    description="The live whiteboard of addresses, and the guarded front desk every request passes through."
+    href="/docs/module-13/lesson-2-service-discovery-and-api-gateway"
+  />
+  <Card
+    title="Lesson 3: Database per Service, Saga & Outbox"
+    description="Every stall keeps its own notebook — and combo orders either finish fully or get undone step by step."
+    href="/docs/module-13/lesson-3-database-per-service-saga-and-outbox"
+  />
+  <Card
+    title="Lesson 4: CQRS & Event Sourcing"
+    description="One scorer writes every ball; fifty thousand fans read the boards. And the notebook never erases."
+    href="/docs/module-13/lesson-4-cqrs-and-event-sourcing"
+  />
+  <Card
+    title="Lesson 5: Fanout, Leader-Follower & Consistent Hashing"
+    description="The school notice board, the head clerk with copies, and the clock-shaped locker corridor."
+    href="/docs/module-13/lesson-5-fanout-leader-follower-and-consistent-hashing"
+  />
+  <Card
+    title="Lesson 6: Rate Limiter & Bloom Filter"
+    description="The token gate that stops crowd-crush, and the doorman who says 'definitely not' or 'maybe.'"
+    href="/docs/module-13/lesson-6-rate-limiter-and-bloom-filter"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="Interview judgment call: a three-person startup asks you whether to build their new product as a monolith or microservices. Your answer?"
+  options={[
+    "Microservices — starting with the right architecture avoids a painful rewrite later",
+    "A well-organized monolith — one kitchen fits a three-person team, and you split only when a real wall appears",
+    "Microservices, but sharing one database to keep things simple at first",
+    "Neither — serverless functions have replaced both approaches"
+  ]}
+  answer={1}
+  explanation="Microservices trade simplicity for team independence, which three people do not need — they would just get ten deployments and ten 3 AM pages. And services sharing one database is the distributed monolith: the worst of both worlds."
+/>
+
+<Quiz
+  question="Your order service saves the order to its database, then publishes an event to the queue as a second step. What is the hidden bug?"
+  options={[
+    "The queue may deliver the event before the database write finishes, reordering the steps",
+    "Publishing after writing doubles the latency of every order",
+    "A crash between the two steps leaves an order saved that no other service ever hears about — the dual-write problem the outbox pattern exists to fix",
+    "Events published this way lose their ordering guarantees inside the queue"
+  ]}
+  answer={2}
+  explanation="It works 999 times, then the crash on the 1000th silently strands an order. The outbox pattern writes the event into the same database transaction as the data, and a relay publishes it afterwards — together or not at all."
+/>
+
+<Quiz
+  question="In a CQRS system, your code sends a command to update an order, then immediately queries the read side — and the change is not there. What is happening?"
+  options={[
+    "The write failed silently, and the command needs to be retried",
+    "The read model is updated asynchronously, so it lags slightly behind the write side — expecting instant consistency is the classic CQRS bug",
+    "CQRS requires reads to go through the write database for fresh data",
+    "The event store deleted the event before the read side consumed it"
+  ]}
+  answer={1}
+  explanation="One scorer writes every ball; the boards that fifty thousand fans read update a moment later. The lag is small but real, and code written as if the read side is instantly current is the number one CQRS mistake."
+/>
+
+<Cards>
+  <Card title="← Back to Module 12" description="Observability." href="/docs/module-12" />
+  <Card title="Module 14 →" description="Company case studies — the patterns in real products." href="/docs/module-14" />
+</Cards>

@@ -1,0 +1,9 @@
+{
+  "title": "8. Search",
+  "pages": [
+    "lesson-1-full-text-search",
+    "lesson-2-inverted-index",
+    "lesson-3-ranking-and-elasticsearch",
+    "lesson-4-autocomplete-and-filters"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "title": "1. Internet Basics",
+  "pages": [
+    "lesson-1-client-server-model",
+    "lesson-2-ip-addresses",
+    "lesson-3-dns",
+    "lesson-4-http-https-request-response",
+    "lesson-5-what-happens-when-you-open-an-app"
+  ]
+}

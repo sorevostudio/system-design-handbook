@@ -1,0 +1,301 @@
+---
+title: "Primary Keys, Indexes, and Joins"
+description: Roll numbers, the index page at the back of a textbook, and matching two registers.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A **primary key** gives every record one unmistakable name, an **index**
+lets the database find records without reading everything, and a **join**
+stitches two tables together by matching keys — these three are how
+databases stay fast and connected.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Back to the school.
+
+**Primary key = roll number.** Two students in class can both be named
+"Anu." If the teacher shouts "Anu, stand up!" — chaos. So every student
+gets a **roll number** that belongs to exactly one student, never changes,
+and is never reused. "Roll number 7, stand up!" is always unambiguous.
+
+**Index = the index page of a textbook.** Suppose you want to find
+"photosynthesis" in a 400-page science book. The slow way: read page 1,
+page 2, page 3... until you spot it. The fast way: flip to the **index at
+the back**, which says "photosynthesis — page 132," and jump straight
+there. The index page is extra paper — the book got slightly thicker to
+hold it — but finding anything went from minutes to seconds.
+
+One catch: every time the publisher adds a new topic to the book, someone
+must **also update the index page**. Keeping the index correct is extra
+work on every change. That's the price of fast lookups.
+
+**Join = matching two registers.** The class teacher has the **attendance
+register**. The school office has the **fees register**. The principal
+asks: "Which students were present today but haven't paid fees?" No single
+register has the answer. So a clerk puts both registers side by side and
+matches rows **by roll number**: roll 7 in one book lines up with roll 7
+in the other. That matching-by-a-shared-key is a join.
+
+Now feel the pain of a *bad* join: if the fees register listed students by
+*name* instead of roll number, and there are two Anus... the clerk is
+stuck. **Joins only work cleanly because primary keys exist.** And if both
+registers have 10,000 rows and no ordering, the clerk compares every row
+with every row — 100 million comparisons. Indexes rescue joins too.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| School thing | Database thing | What it means |
+|---|---|---|
+| Roll number | **Primary key** | A column (often `id`) whose value uniquely identifies one row, is never empty, and never changes |
+| Roll number written in the fees register | **Foreign key** | A column in one table that stores another table's primary key, linking the two (e.g., `orders.user_id` points at `users.id`) |
+| Index page at the back of the book | **Index** | A sorted lookup structure the database maintains next to the table, mapping a column's values to row locations |
+| Reading every page to find a word | **Full table scan** | The database reading every single row because no index helps — fine for 100 rows, deadly for 100 million |
+| Matching two registers by roll number | **Join** | A query that combines rows from two tables where key values match |
+
+A few details worth knowing early:
+
+- Primary keys are usually **auto-generated numbers** or **UUIDs**
+  (long random identifiers). Never use something that can change — email
+  addresses change, names collide.
+- The database **automatically indexes the primary key**, which is why
+  "find user by id" is always fast. Every *other* column you search by
+  (email, phone, city) needs an index you create deliberately.
+- Most indexes are **B-trees** — a tree structure kept sorted so the
+  database can binary-search it, finding one row among millions in a
+  handful of hops instead of millions of reads.
+- NoSQL databases have the same concepts wearing different clothes:
+  MongoDB documents have a mandatory `_id` (primary key) and support
+  secondary indexes; what they mostly *lack* is rich, efficient joins —
+  which is exactly why Lesson 1 said "keep together what is read
+  together" in document stores.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Without primary keys, records have no reliable identity. "Update the
+address of the user named Anu" might update two people. Every system that
+must say *this exact one* — this order, this payment, this message —
+needs an unambiguous identifier. Keys exist because names lie.
+
+Without indexes, every question is a full read of everything. A table
+with 50 million users, asked "find the user with this email," would read
+50 million rows *per login attempt*. Indexes exist because computers,
+like humans, find things faster in sorted lists than in random piles —
+and because reading 20 pages will always beat reading 400.
+
+Without joins, related data must either be duplicated everywhere (and
+duplicated data drifts out of sync — one copy gets updated, the other
+doesn't) or gathered by many separate queries stitched together in
+application code. Joins exist so data can be stored **once**, in one
+place, and still be combined freely at question-time.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+How an index changes the path of a single query:
+
+```mermaid
+flowchart TB
+    Q[Query: find user\nwith email anu@x.com] --> Choice{Is there an index\non the email column?}
+    Choice -- no --> Scan[Full table scan:\nread all 50 million rows]
+    Scan --> Slow[Answer in ~30 seconds\ndatabase struggling]
+    Choice -- yes --> Idx[Index lookup:\nsorted tree, few hops]
+    Idx --> Row[Jump straight\nto the one row]
+    Row --> Fast[Answer in ~2 milliseconds]
+```
+
+Same table, same question, same answer — a **ten-thousand-times** speed
+difference, decided entirely by whether someone created an index.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+What happens when your app runs *"show me Anu's orders with product
+names"* — a query joining three tables:
+
+1. The app sends one SQL query: join `users` to `orders` on
+   `orders.user_id = users.id`, and `orders` to `products` on
+   `orders.product_id = products.id`, filtered to `users.email =
+   'anu@x.com'`.
+2. The **query planner** — the database's internal strategist — looks at
+   available indexes and table sizes, and picks the cheapest plan. This is
+   the clerk deciding *which register to open first*.
+3. It starts with the most selective step: use the **email index** to find
+   Anu's one row in `users`. One row, milliseconds.
+4. With Anu's `id` in hand, it uses the **index on orders.user_id** to
+   grab just her 12 orders — not the table's 80 million.
+5. For each order, it uses the **primary key index on products** to fetch
+   each product's name — 12 pinpoint lookups.
+6. The stitched result — email, order dates, product names — returns as
+   one small answer.
+
+Now the failure version: if step 4's index on `orders.user_id` doesn't
+exist, the database scans all 80 million orders looking for `user_id = 7`.
+The query goes from milliseconds to tens of seconds, and at 1,000 queries
+per minute, the database melts. **Most "the database is slow" incidents in
+real companies are exactly this: a join or filter running without the
+index it needs.**
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Stack Overflow** has publicly shared its architecture for years, and
+it's famously small: the entire question-and-answer site — hundreds of
+millions of visits — has run on a handful of SQL Server machines. Their
+engineers have repeatedly credited careful relational design and heavy
+attention to indexes and query tuning: when almost every query touches an
+index instead of scanning tables, a small number of machines can serve
+enormous traffic.
+
+*This is a simplified, educational summary based on Stack Overflow's own
+public architecture posts and talks — not internal confidential detail.*
+
+The lesson: before reaching for exotic scaling tools, well-chosen keys and
+indexes routinely buy companies 10–100x headroom on hardware they already
+own.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Filtering or joining on unindexed columns.** The #1 database
+  performance bug in the wild. If a query's `WHERE` or join column has no
+  index, it scans everything.
+- **Indexing everything "just in case."** Every index must be updated on
+  every write — a table with 12 indexes does 12 extra maintenance jobs per
+  insert. Index the columns you actually query; drop the rest.
+- **Using changeable values as primary keys.** Emails, usernames, phone
+  numbers change. When a primary key changes, every foreign key pointing
+  at it must change too — a painful, error-prone chase.
+- **Joining without matching data types.** Joining a number column to a
+  text column forces the database to convert every row first, silently
+  disabling the index.
+- **The N+1 query pattern.** Instead of one join, the app queries the
+  user, then loops making one query *per order* — 1 query becomes 101.
+  It works in testing (3 orders) and collapses in production (3,000).
+- **Never checking the query plan.** Databases will *tell* you their plan
+  (`EXPLAIN` in SQL). Engineers who never look are guessing.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Full table scans are invisible — scanning 100 rows takes
+microseconds. Missing indexes cause zero pain, which is exactly why the
+problem hides until later. Do the right thing anyway: primary keys on
+everything, indexes on every column you filter or join by.
+
+**10,000 users:** Tables hold hundreds of thousands of rows. Unindexed
+queries now take hundreds of milliseconds and start stacking up during
+busy hours — the app feels "randomly slow." One afternoon of adding the
+right indexes typically fixes 90% of it.
+
+**1,000,000 users:** Tables hold hundreds of millions of rows. Here even
+*good* indexes have limits: indexes must fit in memory to stay fast, huge
+joins across huge tables get expensive, and single queries can no longer
+touch "a little bit of everything." Teams respond by simplifying access
+patterns — fewer, narrower joins, sometimes pre-computing joined results
+into summary tables — and eventually by splitting data across machines
+(Lesson 5), where cross-machine joins become so costly that schema design
+starts avoiding them entirely.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Read speed vs write cost.** Every index makes some read faster and
+  *every* write slower. A write-heavy table (logs, events) wants few
+  indexes; a read-heavy table (products) tolerates many.
+- **Storage vs speed.** Indexes are real extra data — big tables often
+  carry indexes as large as the table itself. You're spending disk and
+  memory to buy time.
+- **Store once + join vs store together + duplicate.** Normalized data
+  (each fact stored once, joined on demand) stays consistent but makes
+  queries do work. Duplicated/embedded data answers instantly but can
+  drift out of sync. SQL culture leans to the first, NoSQL to the second;
+  mature systems mix both deliberately.
+- **Auto-increment vs UUID keys.** Sequential numbers are compact and
+  index-friendly but guessable and awkward across multiple machines.
+  UUIDs work anywhere but are bigger and index less efficiently.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How do indexes work, and what's the cost?"* —
+here's a clean, spoken answer:
+
+> "An index is a sorted structure — typically a B-tree — that the database
+> maintains alongside a table, mapping a column's values to row locations.
+> Without one, a filtered query does a full table scan, reading every row;
+> with one, the database walks the tree in logarithmic time and jumps
+> straight to matching rows, which is the difference between milliseconds
+> and seconds on large tables. The costs are that every index consumes
+> storage and must be updated on every insert and update, so over-indexing
+> slows writes. My rule is to index the primary key — which is automatic —
+> plus foreign keys and any column that appears in frequent WHERE, JOIN,
+> or ORDER BY clauses, then verify with the query plan that queries
+> actually use them. Joins combine tables by matching keys, and they're
+> only fast when the join columns are indexed."
+
+Interviewers are listening for: do you know indexes are a **read/write
+tradeoff**, not free speed — and do you verify with **query plans**
+instead of hoping?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design tables for a tiny library app on paper: `members`, `books`, and
+`borrowings` (who borrowed what, when).
+
+1. Choose a **primary key** for each table, and say why it's safe (never
+   changes, never repeats).
+2. Which columns in `borrowings` are **foreign keys**, and what do they
+   point to?
+3. The librarian's most common questions: "what has this member borrowed?"
+   and "who currently has this book?" Which columns need **indexes** for
+   those to be fast?
+4. Write out (in plain English) the **join** that answers: "names of all
+   members who have an overdue book."
+
+If you can answer these four, you can schema-design better than most
+beginners already.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Roll number, index page, matching registers."**
+
+The roll number names the row (primary key). The index page at the back
+finds it without reading the whole book (index). Matching two registers by
+roll number combines the stories (join). Fast databases are just these
+three ideas, done carefully, at scale.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the roll number and textbook-index story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="See the indexed vs unindexed query paths again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Transactions and ACID — the guarantees that keep money from vanishing."
+    href="/docs/module-3/lesson-3-transactions-and-acid"
+  />
+</Cards>

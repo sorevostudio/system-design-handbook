@@ -1,0 +1,345 @@
+---
+title: "Rate Limiting, API Keys, and DDoS Protection"
+description: Wristbands, a lifeguard counting heads, and what happens when ten thousand fake visitors block the park gate.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**API keys** identify *which app* is calling you, **rate limiting** caps
+*how often* anyone may call, and **DDoS protection** absorbs floods of
+fake traffic far from your servers — three layers with one shared goal:
+keep the service alive and fair for real users.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Picture a popular water park on a hot Sunday.
+
+**The wristband (API key).** At the entrance, every visitor gets a
+wristband with a number on it. It doesn't say much about *you* — it says
+*which ticket booked you in*: single-day pass, school group, VIP. From now
+on, everything you do in the park is tagged: "wristband #2041 went on the
+big slide 30 times today." If one wristband causes trouble, the park can
+cancel exactly that band without closing the park.
+
+**The lifeguard counting heads (rate limiting).** At the top of the big
+slide stands a lifeguard with one rule: **10 people per minute, no
+exceptions.** Not because the park is unfriendly — because that's what the
+slide can safely handle. When person #11 arrives within the same minute,
+the lifeguard says: *"Wait 20 seconds, then go."* Nobody drowns, the slide
+never jams, and one hyper-excited kid running up 50 times can't hog it —
+his wristband gets counted like everyone else's.
+
+**The gate flood (DDoS).** Now the nightmare. A rival park hires ten
+thousand people to show up at once — not to swim, just to **stand in the
+entrance queue** so real families can't get in. Every fake visitor looks
+individually normal; there are just impossibly many of them. The ticket
+counters overwhelm, the parking lot jams, and the park is effectively
+closed *while being technically open*.
+
+The lifeguard at the slide can't fix this — the flood never reaches the
+slide. The defense must happen **far from the park**: checkpoints out on
+the highways, spotting and turning back busloads of fake visitors before
+they reach the neighborhood, so the road to the gate stays clear for real
+families.
+
+**Wristband = who's calling. Lifeguard = how fast anyone may call.
+Highway checkpoints = surviving a flood of fakes. A safe park needs all
+three.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Water park piece | Software piece | What it does |
+|---|---|---|
+| Numbered wristband | **API key** | A string identifying which app or developer account is calling your API — for tracking, billing, and per-caller limits |
+| Lifeguard's "10 per minute" | **Rate limiting** | Rejecting requests beyond a set rate, per key / per IP / per user — usually with HTTP status **429 Too Many Requests** |
+| The waiting line rule | **Rate limit algorithm** | The counting method: fixed window, sliding window, or token bucket (below) |
+| Ten thousand fake visitors | **DDoS — Distributed Denial of Service** | A flood of traffic from many machines at once, aimed at exhausting your servers or network so real users can't get through |
+| Highway checkpoints | **CDN / edge protection** | A global network (Cloudflare, Akamai, AWS Shield) that sits in front of you and absorbs or filters floods before they reach your servers |
+
+The three classic rate-limit counting methods, in one line each:
+
+- **Fixed window** — "max 100 requests between 10:00 and 10:01." Simple,
+  but bursty: 100 requests at 10:00:59 plus 100 at 10:01:01 = 200 in two
+  seconds, all "legal."
+- **Sliding window** — "max 100 in *any* rolling 60 seconds." Smoother
+  and fairer, slightly more bookkeeping.
+- **Token bucket** — each caller has a bucket that refills with "tokens"
+  at a steady rate (say 100/minute) up to a cap; each request spends one.
+  The favorite in practice, because it allows short natural bursts while
+  enforcing the long-term average.
+
+One distinction worth its own sentence: an API key says *which app* is
+calling (identification, like a name tag); it is **not** authentication
+of a *user* and carries no proof of who holds it — anyone who copies the
+key *is* the key. That's why keys must be treated like passwords: kept
+server-side, never shipped in frontend code, and rotated if leaked.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Because every server has a finite capacity, and without limits, capacity
+goes to whoever asks loudest:
+
+- **One buggy client can be a flood.** A developer writes a retry loop
+  wrong and their app calls you 10,000 times a second — not malice, just
+  a bug. Without rate limiting, one customer's bug is everyone's outage.
+- **Abuse looks like traffic.** Password guessing (brute force),
+  credential stuffing (Lesson 4), and scraping your whole catalog are all
+  just "many requests." Rate limiting is the single cheapest defense
+  against all of them at once.
+- **Fairness needs enforcement.** Free-tier users shouldn't starve paying
+  ones. Per-key limits turn fairness into arithmetic — and into a
+  business model ("1,000 calls/day free, pay for more").
+- **DDoS is cheap for attackers, expensive for you.** Attackers rent
+  **botnets** — thousands of hacked computers and smart devices — and
+  pointing them at a site costs shockingly little. If your only defense
+  is your own servers, the attacker with more machines wins by simple
+  arithmetic. Edge networks flip the math: their capacity is thousands of
+  times bigger than any single site's, so the flood hits a wall built for
+  floods.
+
+Without these layers, your uptime is decided by your least competent
+integration partner and your most motivated enemy.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+Layers of defense, outermost first — notice how little bad traffic should
+ever reach your actual servers:
+
+```mermaid
+flowchart TB
+    Bots[Botnet flood:\n50k fake clients] --> Edge
+    Real[Real users\nand API partners] --> Edge
+    Edge[Edge network / CDN:\nabsorbs floods,\nfilters obvious fakes] -- most attack traffic\ndropped here --> X[Dropped]
+    Edge -- clean traffic --> RL{Rate limiter:\ncheck this key or IP\nagainst its allowance}
+    RL -- over the limit --> R429[429 Too Many Requests\nplus Retry-After header]
+    RL -- within limit --> Auth[AuthN and AuthZ\nfrom Lessons 1 and 2]
+    Auth --> App[Your app servers:\nprotected, boring,\nhappily serving real users]
+```
+
+Reading it bottom-up is the design insight: your app servers should be
+the **calmest** place in the system. Every layer above exists to make
+sure only legitimate, reasonably-paced, identified traffic ever gets
+there.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A weather-data API on a normal day — and then on a bad one:
+
+1. **A partner app requests a forecast**, sending its API key in a
+   header. The edge network sees the request first: known-bad sources
+   filtered, TLS handled, response maybe served straight from cache
+   (Module 4) without touching your servers at all.
+2. **The rate limiter checks the key's bucket** — stored in something
+   fast and shared, like Redis, because every server must see the same
+   counts. Key #2041's plan allows 60 requests/minute; this is request
+   #14. A token is spent, the request passes.
+3. **Request #61 in the same minute arrives.** The limiter answers **429
+   Too Many Requests** with a `Retry-After: 22` header — "wait 22
+   seconds." A well-written client waits and retries; a badly written one
+   hammers on and keeps hitting the cheap 429 wall instead of your
+   expensive database.
+4. **Bad day begins: a botnet opens fire** — hundreds of thousands of
+   requests per second from tens of thousands of addresses, no valid
+   keys, aimed simply at drowning you.
+5. **The edge network absorbs the volume.** Its total capacity dwarfs the
+   attack. Obvious junk is dropped by pattern; suspicious-but-unsure
+   traffic gets a **challenge** (an invisible browser check or CAPTCHA)
+   that bots fail and humans pass. Your origin servers see a modest
+   ripple, not a wave.
+6. **Failure case — an attack that slips through:** smarter attacks mimic
+   real users and target your *expensive* endpoints (search, login)
+   at rates just under the naive limits. Defenses respond in kind:
+   stricter per-endpoint limits (login gets 5/minute, not 60), anomaly
+   detection ("this 'user' never loads images or moves a mouse"), and
+   temporarily raising the challenge level site-wide. Degraded service —
+   slower, more CAPTCHAs — but alive. **Alive is the win condition.**
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**GitHub's public API** shows the whole toolkit in public documentation:
+unauthenticated calls get a small allowance (60 requests/hour per IP),
+while authenticated calls get 5,000/hour per account — identification
+buys allowance, exactly the wristband logic. Every response includes
+headers telling you your limit, what remains, and when it resets, so
+well-behaved clients can pace themselves instead of guessing. And on the
+DDoS side, **Cloudflare** publishes regular public reports on absorbing
+some of the largest attacks ever recorded — floods measured in *terabits
+per second* and hundreds of millions of requests per second — precisely
+because a global edge network's combined capacity is something no single
+company's servers could ever match.
+
+*This is a simplified, educational summary based on GitHub's public API
+documentation and Cloudflare's public DDoS reports — not internal
+confidential detail.*
+
+The pattern to steal: publish your limits, label your responses, be
+generous to identified callers and stingy to anonymous ones — and rent a
+bigger wall than you could ever build.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **No rate limit on login and OTP endpoints.** The single worst
+  omission: unlimited login attempts means unlimited password guessing.
+  Auth endpoints need the *strictest* limits in the system, not the
+  default ones.
+- **Shipping API keys in frontend or mobile code.** Anyone can open
+  browser dev tools or unpack an app and read the key. Keys live
+  server-side; the frontend talks to *your* backend, which holds the key.
+- **Rate limiting only by IP.** Thousands of real users can share one IP
+  (a university, a mobile carrier) — you'd block a whole campus. And
+  attackers rotate IPs cheaply. Limit by API key or user where possible;
+  IP is the fallback, not the plan.
+- **Returning 429 with no `Retry-After`.** Clients that don't know how
+  long to wait tend to retry instantly — and a wall of impatient retries
+  is a small DDoS you built yourself.
+- **Counting limits separately on each server.** Ten servers each
+  allowing "100/minute" = 1,000/minute actually allowed. Counters must
+  live in a shared store.
+- **Buying DDoS protection *during* the attack.** Signing up for edge
+  protection while your site is down is doing fire insurance during the
+  fire. Put the CDN in front on day one, even at small scale.
+- **Forgetting that legitimate spikes exist.** A festival sale or a viral
+  post looks like an attack to a dumb limiter. Plan an override path
+  before you rate-limit your own best day into the ground.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** A rate-limit middleware in your web framework, counters in
+the app's memory, one sensible default (say 100/minute per IP) plus a
+strict one on login. Put a free-tier CDN in front. An afternoon of work
+that will one day save your weekend.
+
+**10,000 users:** Multiple servers force counters into **Redis** so
+limits are counted once, globally. API keys become a real system: issued
+per partner, hashed in your database (they're credentials — Lesson 4!),
+with per-plan quotas — and now limits are a *pricing tier*, which means
+product decisions, usage dashboards, and billing. Limits also get
+per-endpoint personalities: search is expensive, health checks are free,
+login is precious.
+
+**1,000,000 users:** The rate limiter itself is now hot-path
+infrastructure handling every request — usually moved into the **API
+gateway** (the single front door all requests pass through) with
+carefully tuned shared counters, because a slow limiter taxes every
+single call. DDoS defense becomes layered and contractual: always-on edge
+filtering, volumetric absorption measured in terabits, and a playbook —
+who flips to "under attack" mode, what gets degraded first (anonymous
+traffic before logged-in, browse before checkout). At this scale the
+question stops being "can we block bad traffic?" and becomes **"how
+gracefully can we shed load while protecting the traffic that matters
+most?"**
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Strictness vs friendliness.** Tight limits stop abuse and also break
+  enthusiastic real integrations. Every limit is a small negotiation with
+  your best users — publish it, header it, and offer a paid path upward.
+- **Accuracy vs speed.** Perfectly precise global counters need
+  coordination on every request; slightly-loose local counters are faster
+  but let brief overages slip. Most systems happily accept "roughly 100
+  per minute" for the speed.
+- **Edge protection vs dependency and privacy.** Putting a CDN in front
+  means their outage is your outage and they terminate your TLS — you're
+  trusting a middleman with all traffic. Almost everyone accepts this
+  trade, but it *is* a trade.
+- **Challenges vs user experience.** Every CAPTCHA stops bots and also
+  loses a percentage of real, impatient humans. Invisible checks first;
+  visible walls only under fire.
+- **Cost of protection vs cost of downtime.** Serious DDoS coverage isn't
+  cheap — but the honest comparison is against the price of your worst
+  day offline, including the customers who never came back.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How would you protect a public API from abuse
+and DDoS?"* — here's a clean, spoken answer:
+
+> "Three layers. First, identification: every caller gets an API key, so
+> traffic is attributable — that enables per-caller quotas, billing
+> tiers, and surgical revocation of one abusive client. Keys are
+> credentials, so they're stored hashed and never shipped in client
+> code. Second, rate limiting: I'd use a token bucket per key — it
+> allows natural short bursts while enforcing a long-term average — with
+> counters in Redis so limits hold across all servers, per-endpoint
+> tuning with the strictest limits on login and OTP, and 429 responses
+> carrying Retry-After plus limit headers so good clients self-regulate.
+> Third, DDoS: rate limiting alone can't stop a volumetric flood — the
+> attack exhausts your network before your limiter runs — so I'd front
+> everything with a CDN and edge protection like Cloudflare or AWS
+> Shield, which absorbs floods with capacity no origin could match,
+> filters junk, and escalates to challenges under attack. The design
+> goal is that origin servers only ever see identified, paced, mostly
+> legitimate traffic — and under a real attack, we degrade gracefully,
+> shedding anonymous traffic first, rather than falling over."
+
+Interviewers are listening for: **layering** (edge → limiter → app), the
+**token bucket** and *why* (bursts), **shared counters**, the special
+strictness on **auth endpoints**, and the honesty that volumetric DDoS is
+solved by **someone else's giant network**, not your code.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the limits for a small food-delivery API on paper:
+
+1. Choose rate limits for these endpoints, with a one-line reason each:
+   `POST /login`, `GET /restaurants` (browsing), `POST /order`, and
+   `GET /order/status` (apps poll this every few seconds).
+2. Decide what you count by — IP, user ID, or API key — for each of the
+   four. At least one should *not* be by IP; say why.
+3. Write the exact response a client sees when it exceeds the limit:
+   status code, one header, one-sentence body.
+4. Failure drill: a TV ad airs and real traffic jumps 20x in one minute.
+   Which of your limits misfires first, and what's your pre-planned
+   override so you don't rate-limit your own success?
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Wristband, lifeguard, highway checkpoint."**
+
+Know *who's* calling (API key), cap *how fast* anyone may call (rate
+limit), and stop the fake crowd *miles from the gate* (edge DDoS
+protection). Any single layer alone fails; together, your servers become
+the calmest place in the system — even on the day someone sends ten
+thousand fake visitors to your door.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the water park story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the defense-layers diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Fraud detection and payment security — the watchful shopkeeper and the locker receipt."
+    href="/docs/module-10/lesson-6-fraud-and-payment-security"
+  />
+</Cards>

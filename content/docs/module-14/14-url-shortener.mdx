@@ -1,0 +1,232 @@
+---
+title: "Design a URL Shortener"
+description: The classic warm-up question — short-code generation, redirects at scale, caching, and analytics, with every tradeoff spelled out.
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+A URL shortener (like bit.ly or TinyURL) takes a long, ugly web address — `https://www.example.com/products/electronics/phones?id=98421&ref=diwali-sale` — and gives back a tiny one: `https://sho.rt/aB3xK9`. When anyone opens the tiny link, our system instantly forwards them to the original long address. That's the entire product: **shrink links, then redirect fast, forever.** It's the most-asked warm-up in system design interviews because it's small enough to finish, yet touches almost every core concept.
+
+**Class-2 analogy:** Think of the cloakroom at a wedding. You hand over your big heavy coat, and the attendant gives you a small token with the number **47**. The token is tiny and easy to carry. When you return and show token 47, the attendant looks at the shelf register — "47 → blue coat, third shelf" — and hands your exact coat back. A URL shortener is a cloakroom for web addresses: long coat in, tiny numbered token out, and the register (our database) remembers which token maps to which coat.
+
+## 2. Requirements
+
+> **You:** Core flows: shorten a URL, and redirect when someone clicks?
+> **Interviewer:** Yes. Those two, done extremely well.
+>
+> **You:** Custom aliases — can a user ask for `sho.rt/diwali-sale`?
+> **Interviewer:** Yes, support custom aliases if not already taken.
+>
+> **You:** Do links expire? Can users delete them?
+> **Interviewer:** Optional expiry chosen by the creator; default is links live for years.
+>
+> **You:** Analytics — click counts, maybe geography and referrer?
+> **Interviewer:** Click counts at minimum. Design so richer analytics can be added.
+>
+> **You:** Same long URL shortened twice — same short code or different?
+> **Interviewer:** Your call. Discuss the tradeoff.
+>
+> **You:** Read/write ratio — I'd guess redirects massively outnumber creations?
+> **Interviewer:** Exactly. Assume 100:1 or more. Let that drive the design.
+
+**Functional requirements:**
+
+- Create a short code for a long URL (random or custom alias, optional expiry)
+- Redirect: `GET /aB3xK9` → HTTP redirect to the long URL
+- Basic analytics: click counts per link
+- Optional: link deactivation, malicious-URL blocking
+
+**Non-functional requirements:**
+
+- **Redirects must be very fast** (< 50 ms server time) and **very available** — a down shortener breaks every link ever printed on posters, tweets, and SMS
+- Read-heavy: ~100 reads per write → cache-first design
+- Short codes must be unique — two links can never share a code
+- Codes should be non-guessable enough that people can't enumerate private links
+
+## 3. Scale estimation
+
+**Writes:**
+- 100 million new links/month → 100M ÷ (30 × 100,000 s) ≈ **~33 creations/sec**, peak ~100/sec. Tiny.
+
+**Reads:**
+- 100:1 ratio → 10 billion redirects/month ≈ **~3,300 redirects/sec average**, peak ~20,000/sec (viral moments concentrate on a few hot links — great news for caching).
+
+**Storage:**
+- Each record ≈ 500 bytes (long URL ~200 B, code, timestamps, owner, counters)
+- 100M/month × 12 × 5 years = 6 billion records → 6B × 500 B = **~3 TB over 5 years.** Fits on one big machine; we distribute for availability and read throughput, not because the data is big. Saying this out loud shows you actually did the math.
+
+**How long must the code be?**
+- Alphabet: Base62 — `a–z A–Z 0–9` = 62 characters (URL-safe, no confusing symbols)
+- 62⁶ = ~56.8 billion combinations; 62⁷ = ~3.5 trillion
+- We need ~6 billion over 5 years → **6 characters is enough** (with ~10% occupancy — low collision pressure); 7 gives decades of headroom.
+
+**Cache size for hot links:**
+- The 80/20 rule: ~20% of links get ~80% of clicks. Caching even the top few million links ≈ few GB of memory → one Redis node's worth buys an enormous hit rate.
+
+## 4. API design
+
+```http title="API design"
+POST /api/links
+     { long_url: "https://example.com/very/long/path",
+       custom_alias: "diwali-sale" | null,
+       expires_at: null | timestamp }
+     → { short_url: "https://sho.rt/aB3xK9" }        // 409 if alias taken
+
+GET  /{code}
+     → 302 Redirect, Location: <long_url>            // THE hot path
+     → 404 if unknown, 410 if expired
+
+GET  /api/links/{code}/stats     → { clicks: 18234, created_at, ... }
+DELETE /api/links/{code}         → deactivate (owner only)
+```
+
+<Callout type="info">
+**301 vs 302 — a tiny status code with a big consequence.** `301 Moved Permanently` lets browsers cache the redirect: repeat clicks never reach our servers (less load — but we can't count them, and we can't ever change or disable the link for that browser). `302/307 Temporary` makes every click hit us: full analytics + control, more traffic. Since analytics is a requirement — and it's the business model of real shorteners — **choose 302.** Interviewers love asking this; know both sides.
+</Callout>
+
+## 5. Data model
+
+One table does almost everything:
+
+**`links`**
+
+| Field | Notes |
+|---|---|
+| short_code | primary key, Base62, 6–7 chars |
+| long_url | up to ~2 KB |
+| owner_id | nullable (anonymous creation) |
+| created_at, expires_at | |
+| is_active | soft deactivation / malware kill-switch |
+
+**`click_counts`** — short_code, count (updated in batches — never on the redirect path)
+
+**`click_events`** *(optional, for rich analytics)* — short_code, timestamp, country, referrer, device — an append-only firehose that belongs in an analytics pipeline, not the redirect database.
+
+Store choice: this is a **key-value lookup** at heart — `code → url`. A relational DB works fine at our size; a key-value/wide-column store (DynamoDB/Cassandra-style) shards effortlessly by short_code and matches the access pattern perfectly. Either is defensible — what matters is saying *why*: single-key get, no joins, no transactions across keys.
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    U[Browser click] --> DNS[DNS + CDN edge]
+    DNS --> LB[Load Balancer]
+    LB --> RS[Redirect Service\nstateless, many replicas]
+    RS --> RC[(Redis Cache\ncode to URL, hot links)]
+    RC -- miss --> DB[(Link Store\nsharded by code)]
+    RS -- async event --> K[Queue] --> AN[Analytics Pipeline] --> ADB[(Click Stats)]
+    C[Creator] --> LB2[API] --> WS[Create Service]
+    WS --> KGS[Key Generation\nunique codes]
+    WS --> DB
+```
+
+**Walk through both flows:**
+
+*Creating:* the create service gets the long URL → obtains a guaranteed-unique short code (deep dive 1) → writes `code → url` to the store → returns `sho.rt/aB3xK9`. ~33/sec; nothing exciting — by design.
+
+*Redirecting (the hot path):* request for `/aB3xK9` → redirect service checks **Redis**: hit (the common case) → return `302` immediately, and drop a click event on a queue **asynchronously** — analytics must never slow the redirect. Miss → read the DB, populate the cache, redirect. Unknown code → 404 (and cache the 404 briefly — see failure table). The redirect path touches: cache, maybe DB, queue-fire-and-forget. Nothing else. Keep it boring; boring is fast.
+
+## 7. Deep dives
+
+### Deep dive 1: Generating unique short codes — the heart of the question
+
+Three classic strategies; interviewers want you to compare them, not just pick one.
+
+**Option A — Hash the long URL** (e.g., MD5, take first 6 Base62 chars).
+Same URL → same code (free dedup!). But truncated hashes **collide**: two different URLs landing on the same 6 chars. Now every insert needs check-and-retry with a salt — a read-modify-write race under concurrency. Workable, fiddly.
+
+**Option B — Auto-increment counter, Base62-encode it.** Link #125 → `cb`. Zero collisions ever, trivially simple. Two costs: a **single global counter** is a bottleneck and single point of failure; and codes are **sequential/guessable** — anyone can crawl `aB3xK8`, `aB3xK9`, `aB3xKa` and read every private link. (Fixable by encrypting/bit-shuffling the counter before encoding.)
+
+**Option C — Pre-generated key pool (Key Generation Service / KGS).** An offline job generates random unused codes in bulk and stores them; app servers **grab batches** (say 10,000 keys) into memory and hand them out with zero coordination per request.
+
+```mermaid
+flowchart LR
+    GEN[Offline generator\nrandom Base62 codes] --> POOL[(Unused key pool)]
+    POOL -- batch of 10k --> S1[Create server A]
+    POOL -- batch of 10k --> S2[Create server B]
+    S1 --> OUT1[Instant unique code\nno collision check]
+    S2 --> OUT2[Instant unique code]
+```
+
+Collision checking happens once, offline, at generation time; the serving path never coordinates. Batches make the pool DB touch rare. If a server dies holding unused keys, that batch is simply lost — irrelevant when the code space has trillions to spare. **C (or B with per-server counter ranges, which is really C's cousin) is the answer that scales cleanly; A is worth mentioning for its dedup property.**
+
+On "same URL twice → same code?": random/KGS codes mean duplicates create distinct codes — which is actually *correct product behavior* (two users shortening the same URL want separate analytics!). If dedup is required per-user, add a `hash(long_url) + owner` lookup index at create time.
+
+### Deep dive 2: Making redirects fast — cache like you mean it
+
+The read path is 99% of traffic and the entire user experience:
+
+- **Cache-aside Redis** in front of the DB. Hot links (a celebrity tweet) hit rates of 90%+ because popularity is extremely skewed. TTL of hours; entries are tiny (`code → url` ≈ 300 B), so tens of millions of entries fit in a few GB.
+- **Immutability is a superpower:** a code's mapping *never changes* (deactivation aside) — so cache invalidation, the famously hard problem, barely exists here. Cache freely, TTL generously; handle deactivation with an explicit `DEL` on that one key.
+- **Go global:** put redirect service replicas (or even edge functions) in multiple regions with regional Redis, all backed by a replicated store. A user in Delhi shouldn't cross the ocean to resolve 6 characters. Some real-world shorteners literally serve popular redirects from CDN edge logic.
+- **Negative caching:** cache "this code doesn't exist" for a minute — otherwise bots scanning random codes stampede your DB with guaranteed misses.
+
+### Deep dive 3: Counting clicks without slowing clicks
+
+Naive: `UPDATE clicks SET count = count + 1` on every redirect → the hot link's *one row* becomes a write contention point at 20K/sec, and you've put a DB write on the latency-critical path.
+
+Better — batch and stream:
+
+1. Redirect service fires an event (code, timestamp, country, referrer) to a queue/log (Kafka-style) — fire-and-forget, microseconds.
+2. A consumer aggregates in memory and flushes per-code counts every few seconds: one DB write per hot code per interval instead of thousands.
+3. Rich analytics read the same event stream into an analytics store, fully decoupled.
+
+Tradeoff made explicit: counts become **eventually consistent** (seconds behind) and a crashed aggregator may drop a few seconds of counts. For click analytics that's obviously fine — *say* it's fine and why (contrast with the payments chapter, where a lost event is never fine; interviewers enjoy that connection).
+
+## 8. What breaks and how we handle it
+
+| Failure | Impact | Handling |
+|---|---|---|
+| Redis down | Every redirect hits the DB | DB handles baseline QPS (we sized it); rate-limit + shed analytics if strained; Redis replicas make full loss rare — degrade, don't die |
+| A link goes mega-viral | One hot key | Cache absorbs it beautifully (it's a read of one immutable key); local in-process cache on redirect servers adds a second layer if even Redis strains |
+| Key pool DB down | Creations blocked | Servers keep serving from in-memory batches for hours; redirects (the important path) are completely unaffected — nice isolation to point out |
+| Bot scanning random codes | DB hammered by misses | Negative caching + per-IP rate limiting + 404 fast-path |
+| DB shard fails | Some codes unresolvable | Replicas per shard, automatic failover; the cache continues serving hot keys during failover — a cushion, not a fix |
+| Malicious links (phishing behind our domain) | Reputation + user harm | Check URLs against threat feeds at creation; kill-switch via is_active + cache purge; report endpoint. Real shorteners publicly fight this daily — mentioning it shows product sense |
+| Duplicate create retries | Two codes for one intent | Idempotency key on the create API (same pattern as always) |
+| Expired links | Stale redirects | Check expires_at on read (lazy), background sweeper reclaims storage; never rely on the sweeper for correctness |
+
+## 9. Tradeoffs and alternatives
+
+- **302 vs 301:** analytics + control vs less traffic and marginally faster repeats. We chose 302; a pure "vanity shortener" with no analytics could choose 301.
+- **KGS vs counter vs hash:** coordination-free serving + non-guessable codes vs simplest-possible vs free dedup. Covered above — the *comparison* is the deliverable, not the winner.
+- **SQL vs NoSQL:** at 3 TB / 20K QPS either genuinely works; key-value stores shard more naturally by code, SQL brings easy secondary queries (per-owner listings). The senior answer: "the access pattern is single-key get; both work; here's what tips it."
+- **Code length 6 vs 7 vs 8:** shorter = prettier links but denser keyspace (more collision pressure for hash schemes, easier scanning); longer = decades of headroom. 7 is the comfortable middle.
+- **Counting inline vs streaming:** exactness and simplicity vs hot-path latency and hot-row contention. We streamed; a low-traffic internal tool should absolutely just `UPDATE count + 1` and go home.
+- **Build vs buy:** for a company needing branded links, bit.ly's API costs less than one engineer-month. In interviews you build; in real life you say this sentence first.
+
+## 10. Final architecture summary
+
+One breath: **a cloakroom with a very fast register.** Codes come pre-generated from a key pool, so creation never coordinates; the mapping is immutable, so an aggressive cache-aside Redis (plus regional replicas and negative caching) serves nearly every redirect without touching the sharded key-value store; clicks stream through a queue into batched counters so analytics never taxes the redirect; and 302s keep every click visible and every link controllable.
+
+```mermaid
+flowchart TB
+    subgraph HOT["Hot path"]
+        B[Click] --> E[Edge + LB] --> R[Redirect Service]
+        R --> C[(Redis\nhot mappings + negatives)]
+        C -- miss --> D[(Sharded Link Store\ncode to URL)]
+        R -- 302 --> B
+    end
+    R -. events .-> Q[Queue] --> AG[Aggregator] --> ST[(Click Stats)]
+    subgraph CREATE["Create path"]
+        W[Creator] --> A[Create API] --> P[(Key Pool)] 
+        A --> D
+    end
+```
+
+## 11. Interview tips
+
+This question is a *pacing* test — it's deliberately small, so interviewers watch **how** you work:
+
+1. **Do the Base62 math on the board.** 62⁶ ≈ 57 billion vs ~6 billion needed — sizing the code length from real numbers is the expected opening move, and skipping it is the most common miss.
+2. **Anchor everything to the 100:1 read ratio.** Cache-first redirect path, boring write path. If your design's cleverness lives on the write side, you've optimized the wrong flow.
+3. **Compare all three code-generation schemes.** The follow-ups are predictable: "hash collisions?" (check-and-retry, races), "counter bottleneck and guessability?", "what if a KGS batch is lost?" (nothing — keyspace is huge). Have all three answers loaded.
+4. **Know 301 vs 302 cold.** It's the single most-asked follow-up on this question.
+5. **Never put analytics on the redirect path.** Fire-and-forget to a queue; own the eventual consistency out loud.
+6. **Close with operational touches** — negative caching against scanners, malicious-URL kill-switch, multi-region redirects. On a "small" question, these are what make you look like you've shipped things. And when you finish early: that's the point — offer deep dives ("want me to go deeper on analytics or multi-region?") instead of padding.
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design a Rate Limiter — token buckets, sliding windows, distributed counting." href="/docs/module-14/15-rate-limiter" />
+</Cards>

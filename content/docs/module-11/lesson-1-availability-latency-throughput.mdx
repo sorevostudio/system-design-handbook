@@ -1,0 +1,316 @@
+---
+title: "Availability, Latency & Throughput"
+description: The three numbers every reliability conversation is really about — explained with the water supply in your house.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Availability** asks "is the system working right now?", **latency** asks
+"how fast does one request get answered?", and **throughput** asks "how many
+requests can it answer per second?" — three different questions that
+beginners constantly mix up.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Think about the **water supply in your house**.
+
+There are three completely different things you care about, and they are
+*not* the same thing:
+
+1. **Does water come at all when I open the tap?** Some days the supply is
+   cut and nothing comes out. If water comes 364 days a year and is cut for
+   1 day, your water supply is "available" about 99.7% of the time. This is
+   **availability** — the fraction of time the thing works at all.
+2. **When I open the tap, how long until water actually reaches my hand?**
+   If the tank is on the roof right above you, water arrives instantly. If
+   it has to travel from a tank far away through long, winding pipes, you
+   open the tap and wait a few seconds. This waiting time is **latency** —
+   the delay for *one* request.
+3. **How much water flows out per second?** A thin pipe gives you a sad
+   little trickle — filling a bucket takes ten minutes. A wide pipe fills
+   the same bucket in one minute. This is **throughput** — how *much* the
+   system can deliver per second.
+
+Now notice how they are independent:
+
+- Water can arrive **instantly** (great latency) but as a **trickle**
+  (terrible throughput).
+- The pipe can be **huge** (great throughput) but the supply gets **cut
+  every evening** (terrible availability).
+- Water can flow **strong and reliably** but take **10 seconds to start**
+  every time you open the tap (great availability and throughput, bad
+  latency).
+
+A good water system — and a good software system — needs all three:
+it should almost always work, respond quickly, and handle a lot at once.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Water idea | Software term | Exact meaning | Typical unit |
+|---|---|---|---|
+| Water comes when you open the tap | **Availability** | The percentage of time the system successfully serves requests | "nines" — 99.9%, 99.99% |
+| Time from opening tap to water arriving | **Latency** | Time from sending one request to receiving its response | milliseconds (ms) |
+| How much water flows per second | **Throughput** | Number of requests handled per second | requests per second (RPS or QPS) |
+
+A few jargon words, explained immediately:
+
+- **"Nines"**: availability is usually written as a percentage full of 9s.
+  Each extra nine means roughly 10x less downtime (time the system is
+  broken) per year:
+
+| Availability | Downtime allowed per year | Feels like |
+|---|---|---|
+| 99% ("two nines") | ~3.7 days | Broken often enough that users complain |
+| 99.9% ("three nines") | ~8.8 hours | Decent for many businesses |
+| 99.99% ("four nines") | ~53 minutes | Serious production service |
+| 99.999% ("five nines") | ~5 minutes | Extremely hard and expensive |
+
+- **Percentiles (p50, p95, p99)**: you never measure latency as a single
+  number, because different requests take different times. "p99 latency is
+  300 ms" means *99% of requests finished within 300 ms, and the slowest 1%
+  took longer*. p50 (the median — the middle value) tells you the typical
+  experience; p99 tells you the worst experiences, which loud, unhappy
+  users actually feel.
+- **RPS / QPS**: requests per second / queries per second — just "how many
+  taps are open at once and being served."
+
+The key relationship: **latency is about one user's experience, throughput
+is about the whole system's capacity, and availability is about whether
+either of those is even possible right now.** When throughput demand goes
+above what the system can handle, requests queue up, latency shoots up,
+and eventually requests fail — which shows up as lost availability. The
+three numbers are separate but they push on each other.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Without these three numbers, "the app is slow" and "the app is down" are
+just feelings — and you can't engineer against a feeling.
+
+These metrics exist because:
+
+- **Teams need a shared language.** "Make it fast" means nothing. "Get p99
+  latency under 200 ms" is a goal an engineer can actually work toward and
+  verify.
+- **Money is attached to each one.** Downtime loses sales directly. Slow
+  pages make users leave. Low throughput caps how many customers you can
+  serve at all.
+- **You cannot maximize all three for free.** Every extra nine of
+  availability and every millisecond of latency costs real engineering
+  effort and money. Naming the numbers forces the honest question: *how
+  good is good enough for this product?* (Lesson 2 — SLA/SLO/SLI — is
+  entirely about answering that question formally.)
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+One request travelling through a system, and where each metric lives:
+
+```mermaid
+flowchart LR
+    U[User taps\nthe app] --> LB[Load Balancer]
+    LB --> S[Server\ndoes the work]
+    S --> DB[(Database)]
+    DB --> S
+    S --> LB
+    LB --> U2[User sees\nthe result]
+```
+
+- **Latency** = the total time for one full round trip, from *User taps*
+  to *User sees the result*.
+- **Throughput** = how many of these round trips the whole picture can
+  complete every second.
+- **Availability** = the percentage of round trips that finish
+  successfully at all, measured over days and months.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Here's how an engineering team actually watches these three numbers for a
+real API:
+
+1. **Every request is timed and logged.** The moment a request arrives and
+   the moment its response leaves are recorded — the difference is that
+   request's latency.
+2. **Every response is marked success or failure.** A normal answer counts
+   as success; an error or a timeout (the server took too long and gave
+   up) counts as failure.
+3. **A monitoring system aggregates the logs** into live graphs: p50/p95/
+   p99 latency, requests per second, and error rate (the percentage of
+   failures).
+4. **Availability is computed from the error rate over time.** If 10,000
+   out of 1,000,000 requests failed this month, availability was 99% for
+   the month.
+5. **Alerts fire when numbers cross a line** — for example, "p99 latency
+   above 500 ms for 5 minutes" wakes someone up *before* users flood
+   support with complaints.
+6. **When traffic grows, throughput graphs show the ceiling coming.** If
+   the system maxes out at 5,000 RPS and traffic is climbing past 4,000,
+   the team adds servers *before* the queueing → slow → failing spiral
+   starts.
+
+The failure case to remember: these three degrade **together** under
+overload. Too much demand → queues build → latency rises → clients time
+out and retry → *even more* demand → errors → availability drops. One bad
+number quickly infects the other two.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Amazon** has long been publicly associated with one of the most quoted
+findings in the industry: experiments at Amazon in the 2000s (described
+publicly by former Amazon engineer Greg Linden) showed that adding
+artificial delay to page loads measurably reduced sales — popularly
+summarized as *"every 100 ms of extra latency costs about 1% in sales."*
+Whatever the exact modern numbers are, the public lesson stuck: **latency
+is not a technical vanity metric, it is revenue.**
+
+On the tail-latency side, **Google** engineers Jeffrey Dean and Luiz
+Barroso published a famous public paper called *"The Tail at Scale"*
+(2013). Its core insight: when serving one user request requires calling
+*many* internal servers, even a tiny chance of one server being slow means
+a *large* chance that the overall request is slow — so at scale, you must
+engineer for **p99 latency**, not the average.
+
+*This is a simplified, educational summary based on Greg Linden's public
+talks/blog and Google's publicly published "The Tail at Scale" paper — not
+internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Reporting average latency.** The average hides disasters. A system
+  where 95% of requests take 50 ms and 5% take 8 seconds has a lovely
+  average and a terrible product. Always look at p95/p99.
+- **Confusing latency with throughput.** "We handle 50,000 RPS" says
+  nothing about whether each user waits 30 ms or 3 seconds. They are
+  different axes.
+- **Chasing 100% availability.** 100% is impossible (hardware dies,
+  networks flap, humans deploy bugs) and each extra nine costs roughly 10x
+  more effort. Pick a target that matches the product.
+- **Measuring only from inside the data center.** Your server may respond
+  in 20 ms while the user on a weak mobile network waits 3 seconds. Real
+  user experience includes the network you don't control.
+- **Testing throughput with unrealistic traffic.** A load test where every
+  request hits the same cached item proves nothing about real, messy
+  traffic patterns.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One server handles everything. Latency is naturally low
+(no queues), throughput needs are tiny, and availability is basically
+"does my one server stay up?" You may not even measure any of this
+formally — and that's honestly fine at this size.
+
+**10,000 users:** Traffic spikes appear (lunch hour, evenings). During
+spikes the single server queues requests and p99 latency jumps from 80 ms
+to 2 seconds even though the *average* still looks okay. You add a second
+server and a load balancer for throughput, and you start dashboarding
+p95/p99 and error rate because "it feels slow sometimes" is no longer
+debuggable by feel.
+
+**1,000,000 users:** Every request now touches many internal services, so
+tail latency dominates (the "Tail at Scale" effect — one slow dependency
+makes the whole request slow). Availability can no longer rely on one
+machine or even one data center staying healthy — you need redundancy and
+failover (Lesson 3). Throughput planning becomes a constant activity:
+capacity is added *ahead* of projected traffic, not after an outage. And
+the team formalizes exactly how good each number must be — which is
+Lesson 2.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Latency vs throughput.** Batching (grouping many small operations
+  into one big one) raises throughput but each individual item waits
+  longer. Processing items one-by-one is snappy but wasteful at scale.
+- **Availability vs cost.** Each extra nine typically requires more
+  redundant hardware, more regions, more automation, and more on-call
+  engineers — roughly 10x the effort for 10x less downtime. Five nines for
+  a hobby app is money set on fire.
+- **Speed vs freshness.** The easiest latency win is caching (Module 4),
+  but a cache can serve slightly stale data. Fast-and-slightly-old versus
+  slow-and-perfectly-fresh is a real product decision.
+- **Measuring more vs moving fast.** Detailed per-request measurement
+  itself costs some performance and engineering time — but flying blind
+  costs far more the first time something breaks.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Explain availability, latency, and throughput —
+and how they relate,"* here's a clean, spoken answer:
+
+> "Availability is the fraction of time the system successfully serves
+> requests, usually expressed in nines — 99.9% means roughly nine hours of
+> downtime a year. Latency is how long one request takes end to end, and
+> because request times vary, we track percentiles like p50 and p99 rather
+> than averages — p99 captures the worst experiences users actually
+> notice. Throughput is how many requests the system can handle per
+> second. They're independent — a system can be fast per request but
+> low-capacity, or high-capacity but slow — yet they interact under load:
+> when demand exceeds throughput capacity, queues build up, latency
+> rises, requests start timing out, and that shows up as lost
+> availability. So in practice you set explicit targets for all three and
+> monitor percentiles and error rates, because each extra nine of
+> availability and each millisecond of latency has a real cost, and the
+> job is choosing targets that fit the product."
+
+Interviewers are listening for: **percentiles instead of averages**, the
+**overload spiral** connecting the three, and awareness that **100%
+availability isn't a real target**.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+1. Open your browser's developer tools (Network tab) and load any website
+   you use daily. Find the main request: how many milliseconds did it
+   take? That's one latency sample. Reload 10 times and write down the
+   fastest and slowest — you've just discovered why averages lie.
+2. Compute the allowed downtime per **month** for 99.9% and 99.99%
+   availability. (Hint: a month has ~43,800 minutes.)
+3. For an app you use: which of the three numbers matters *most* to you
+   as a user — and which would you sacrifice first if you were its
+   engineer? Write two sentences defending your choice.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Does water come? How fast does it start? How much flows?"**
+
+Availability, latency, throughput — the tap, the wait, the pipe width.
+Three different questions about the same tap; never let one number answer
+for the other two.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the water supply story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="SLA, SLO, SLI — how 'reliable enough' becomes a written promise."
+    href="/docs/module-11/lesson-2-sla-slo-sli"
+  />
+</Cards>

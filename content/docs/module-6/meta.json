@@ -1,0 +1,10 @@
+{
+  "title": "6. Queues & Async",
+  "pages": [
+    "lesson-1-what-is-a-message-queue",
+    "lesson-2-producers-consumers-and-events",
+    "lesson-3-kafka-rabbitmq-sqs-pubsub",
+    "lesson-4-retries-and-dead-letter-queues",
+    "lesson-5-ordering-and-delivery-guarantees"
+  ]
+}

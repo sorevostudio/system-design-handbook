@@ -1,0 +1,11 @@
+{
+  "title": "10. Security & Trust",
+  "pages": [
+    "lesson-1-authentication-vs-authorization",
+    "lesson-2-sessions-vs-jwt",
+    "lesson-3-oauth",
+    "lesson-4-encryption-hashing-passwords",
+    "lesson-5-rate-limiting-api-keys-ddos",
+    "lesson-6-fraud-and-payment-security"
+  ]
+}

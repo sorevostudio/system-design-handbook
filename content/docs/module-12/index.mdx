@@ -1,0 +1,87 @@
+---
+title: "Module 12: Observability"
+description: Logs, metrics, traces, dashboards, alerts, error budgets, incident response, and postmortems.
+---
+
+## How teams find problems before users complain
+
+Everything you've built in this course so far can — and eventually will —
+break in production. This module is about the difference between a team
+that hears about failures from its own systems within minutes, and a team
+that hears about them from angry users the next morning.
+
+You'll learn the full loop: **recording** what the system is doing (logs,
+metrics, traces), **watching** it without staring at it (dashboards and
+alerts), **deciding how much failure is acceptable** (error budgets), and
+**responding and learning** when things break anyway (incident response
+and blameless postmortems).
+
+## Lessons in this module
+
+<Cards>
+  <Card
+    title="Lesson 1: Logs, Metrics & Traces"
+    description="The three pillars of observability — what happened, how much, and where along the journey."
+    href="/docs/module-12/lesson-1-logs-metrics-traces"
+  />
+  <Card
+    title="Lesson 2: Dashboards & Alerts"
+    description="A screen for looking, an alarm for waking someone up — and why noisy alerts are worse than none."
+    href="/docs/module-12/lesson-2-dashboards-and-alerts"
+  />
+  <Card
+    title="Lesson 3: Error Budgets"
+    description="Why 100% uptime is the wrong goal, and how SLIs, SLOs, and a failure allowance end the speed-vs-stability war."
+    href="/docs/module-12/lesson-3-error-budgets"
+  />
+  <Card
+    title="Lesson 4: Incident Response & Postmortems"
+    description="The fire drill for production — mitigate first, communicate always, blame nobody, fix the system."
+    href="/docs/module-12/lesson-4-incident-response-and-postmortems"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="A request passes through six services and comes back slow. Which pillar tells you where along the journey the time went?"
+  options={[
+    "Logs — read each service's log files and line up the timestamps by hand",
+    "Metrics — a latency graph per service will reveal the slow one eventually",
+    "A distributed trace — one ID stamped at the front door follows the request through every service, showing the time spent in each hop",
+    "Dashboards — a big enough screen shows all six services at once"
+  ]}
+  answer={2}
+  explanation="Logs say what happened, metrics say how much, traces say where along the journey. Without a trace ID passed between services, each service's logs are an island and you are back to guessing."
+/>
+
+<Quiz
+  question="Your on-call engineer gets 40 alerts a night, and most fix themselves within minutes. What is the real danger?"
+  options={[
+    "The alerting bill grows too large as the volume of notifications increases",
+    "Alert fatigue — the team learns to ignore the noise, and the one alert that matters gets ignored with it",
+    "The engineer resolves issues too quickly, hiding problems from management",
+    "Nothing — more alerts always mean better coverage of the system"
+  ]}
+  answer={1}
+  explanation="Noisy alerts are worse than none: a fire alarm that cries wolf trains everyone to sleep through it. Alerts should be reserved for user-facing, actionable problems — dashboards are for looking, alarms are for waking someone."
+/>
+
+<Quiz
+  question="Interview question: your service's error budget for the quarter is fully spent, but the roadmap has three features due. What does the budget say the team should do?"
+  options={[
+    "Ship the features anyway — the budget resets soon and users are waiting",
+    "Ship faster to make up for time lost during the incidents",
+    "Fire whoever caused the incidents that spent the budget",
+    "Pause feature launches and spend the time on reliability work until the budget recovers"
+  ]}
+  answer={3}
+  explanation="The budget is only useful if it changes behavior: within budget, ship freely; spent budget means reliability work comes first. A budget with no consequences is decoration — and blaming the spenders just recreates the fear it was meant to remove."
+/>
+
+<Cards>
+  <Card title="← Back to Module 11" description="Reliability." href="/docs/module-11" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

@@ -1,0 +1,361 @@
+---
+title: "Chat Architecture"
+description: Putting it all together — how a WhatsApp-style messaging system really works, from one tick to two blue ones.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+A chat system is a **post office with a promise**: every message is stored
+first, then delivered to whoever is reachable now — and re-delivered to
+whoever isn't — with receipts proving each step.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Meet the **village post office**, run by a famously careful postmaster.
+
+When Asha writes a letter to Vikram, she doesn't walk to his house — his
+house might be locked, he might have moved, he might be asleep. She hands
+the letter to the **post office**, and the moment the postmaster stamps it
+into his **big register**, Asha's job is done. She gets a receipt: *"letter
+accepted"* — that's her **one tick**.
+
+Now it's the postmaster's problem, and he has a system:
+
+- **Is Vikram home right now?** The postmaster keeps a board of who's home
+  (you built this board in Lesson 3 — presence!). If Vikram is home, a
+  runner takes the letter straight to his door. Vikram signs for it — that
+  signature travels back to Asha as her **second tick**: *delivered*.
+- **Vikram's out of town?** No problem. The letter waits safely in a
+  **pigeonhole** with Vikram's name on it. The postmaster also sends a boy
+  to shout outside Vikram's family shop: "letters waiting for you!" (that's
+  Lesson 2 — the push notification). When Vikram returns, he collects
+  everything in his pigeonhole, **in the order it arrived**.
+- **When Vikram actually opens and reads the letter**, custom in this
+  village is to send back a little coloured card: *read*. Asha's **two
+  blue ticks**.
+- **Group letters?** Asha writes ONE letter to the "cricket club" — 30
+  members. She still hands over one letter. The **post office** makes 30
+  copies and puts one in each member's pigeonhole. Asha never runs around
+  to 30 houses.
+
+The magic of the post office is this: **Asha and Vikram never need to be
+awake, home, or reachable at the same time.** The register and the
+pigeonholes sit in the middle and absorb every gap.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+A chat system is where every lesson in this module snaps together:
+
+| Post office piece | Chat system piece | What it really is |
+|---|---|---|
+| Handing the letter over | **Client → server over WebSocket** | The sender's app pushes the message up its persistent connection (Lesson 1). |
+| The big register | **Message store** | A database holding every message: sender, conversation ID, timestamp, and a unique message ID. **Store first, deliver second** — this is the golden rule. |
+| The "who's home" board | **Presence + connection registry** | Lesson 3's system, plus the map of *which* connection server holds the recipient's socket. |
+| The runner to the door | **Delivery via the recipient's socket** | The server finds the recipient's live connection and pushes the message down it, often via pub/sub between servers. |
+| The pigeonhole | **Per-user message queue / inbox** | Undelivered messages wait, ordered, until the user reconnects and syncs. |
+| The shouting boy | **Push notification** | Lesson 2's watchman wakes the offline user's phone. |
+| Receipt, signature, coloured card | **Sent / delivered / read receipts** | Tiny status messages flowing *backwards*: server got it (✓), recipient's device got it (✓✓), recipient viewed it (blue ✓✓). |
+| 30 copies for the club | **Fan-out** | The server turns one group message into one delivery per member. |
+
+Two decoded terms that matter here:
+
+- **Acknowledgement (ack)** — a tiny "I got it" reply. Every hop in chat
+  is guarded by one; if an ack doesn't come back, the sender **retries**.
+- **Idempotency** — retries mean the same message can arrive twice, so
+  every message carries a unique ID and receivers ignore duplicates.
+  "Deliver at least once + ignore duplicates" is how chat achieves
+  "exactly once" in practice.
+
+**Ordering**, the sneaky-hard part: messages must appear in a sensible
+order within a conversation. Real systems assign each message a
+**per-conversation sequence number** at the server, and clients sort by
+it — not by phone clock times, because phone clocks lie.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why not just connect the two phones directly? Because real chat must
+survive every combination of failure:
+
+- **The recipient is offline** — most of the time, actually. Direct
+  connection = message lost. The store-first middleman absorbs it.
+- **The sender's app crashes right after tapping send.** With
+  store-and-ack, the app knows exactly which messages the server confirmed
+  and retries the rest on restart.
+- **Both users are online but on different servers, different continents.**
+  Someone must route between them.
+- **A user owns three devices** and expects the full conversation on all
+  of them. Only a server-side inbox can sync that.
+- **People need trust signals.** The ticks aren't decoration — they're the
+  user-visible face of acks, and they set expectations ("delivered but not
+  read" is social information).
+
+Chat looks trivial — "just send text!" — and that's exactly why
+interviewers love it: hiding inside are persistent connections, presence,
+push, storage, ordering, acknowledgement, and fan-out. Design chat well
+and you've demonstrated the whole real-time toolbox.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The full journey of one message, with the recipient offline at first:
+
+```mermaid
+sequenceDiagram
+    participant A as Asha's app
+    participant S1 as Chat server 1
+    participant DB as Message store
+    participant P as Presence and\nconnection registry
+    participant Push as Push service
+    participant B as Vikram's app
+    A->>S1: Message m1 over WebSocket
+    S1->>DB: Store m1 first
+    DB-->>S1: Saved
+    S1-->>A: Ack: one tick
+    S1->>P: Where is Vikram?
+    P-->>S1: Offline
+    S1->>Push: Wake Vikram's phone
+    Note over B: Vikram opens the app,\nconnects to server 2
+    B->>DB: Sync: give me messages\nafter my last seen ID
+    DB-->>B: m1 delivered in order
+    B-->>A: Delivered receipt: two ticks
+    Note over B: Vikram opens the chat
+    B-->>A: Read receipt: blue ticks
+```
+
+The shape to memorize: **store → ack → route → receipt.** The database
+sits in the middle so no two humans ever need to be online together.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+One message, end to end, with the failure handling spelled out:
+
+1. **Asha taps send.** Her app immediately shows the message with a clock
+   icon (pending), gives it a temporary unique ID, saves it locally, and
+   sends it up the WebSocket. If the network is down, it stays queued on
+   her phone and retries — chat apps work in airplane mode for a reason.
+2. **The chat server stores it before anything else.** Message content,
+   conversation ID, server-assigned sequence number → written to the
+   message store. Only after the write succeeds does the server ack.
+3. **Asha gets one tick.** If no ack arrives, her app re-sends the same
+   message with the same ID; the server recognizes the duplicate and acks
+   again without storing twice (idempotency).
+4. **The server routes.** It asks the presence/connection registry: is
+   Vikram online, and on which server? Online → publish the message to
+   that server, which pushes it down Vikram's socket. Offline → it waits
+   in his inbox and a push notification goes out.
+5. **Vikram's device acks receipt** the moment the message lands — even
+   if he hasn't looked. That ack flows back to Asha as the second tick,
+   and the server marks m1 delivered (so it won't be re-sent on next
+   sync).
+6. **Vikram opens the chat** — his app sends a read event; Asha's ticks
+   turn blue. Notice each receipt is itself a tiny real-time message going
+   the *other* way, riding the same machinery.
+7. **Group message?** Same steps, but step 4 becomes a loop: the server
+   writes one copy of the message and creates a delivery task per member —
+   30 members means up to 30 socket pushes and pushes-to-watchman, and the
+   group's ticks only turn "delivered to all" when every member acks.
+8. **The big failure case:** the chat server crashes between storing and
+   routing. No message is lost — it's in the store. When Vikram next
+   syncs ("give me everything after sequence 4,182"), m1 comes through.
+   **Sync-on-connect is the safety net under every other step.**
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**WhatsApp** is the canonical example, and much of its shape is public. In
+its early years it famously served hundreds of millions of users with a
+tiny engineering team, running servers on **Erlang** — a language built
+for holding huge numbers of cheap concurrent connections — and publicly
+reported benchmarks of **millions of simultaneous connections on a single
+server**. Its delivery model matches this lesson closely: messages are
+accepted and queued server-side, delivered when the recipient's device
+connects, and acknowledged back with the tick system users know by heart
+(one tick = server has it, two = device has it, blue = read). WhatsApp has
+also publicly stated that once a message is delivered to all recipients'
+devices, it no longer needs to keep the content — the phones hold the
+history, the servers hold the undelivered queue.
+
+*This is a simplified, educational summary based on WhatsApp's public
+engineering talks, blog posts, and FAQ documentation — not internal
+confidential detail.*
+
+The reusable insight: WhatsApp's legendary efficiency came from doing
+**exactly this lesson's flow extremely well** — cheap persistent
+connections, store-and-forward queues, and acks — not from exotic
+technology.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Delivering before storing.** Push the message to the recipient first,
+  crash before writing it down, and the message exists only on one phone —
+  or nowhere. Store first, always.
+- **Trusting client clocks for ordering.** Phone times are wrong by
+  minutes all the time. Order by server-assigned sequence numbers, or
+  conversations turn into scrambled nonsense.
+- **No idempotency on retries.** Ack gets lost → client resends → user
+  sees the same message twice. Unique message IDs + duplicate detection
+  are non-negotiable.
+- **Forgetting multi-device sync.** Deliver only to the phone, and the
+  laptop app shows a hole in the conversation. Delivery state must be
+  per-device, per-message.
+- **Treating group chat as N direct chats.** Naive designs make the
+  *sender's phone* send 30 copies — slow, battery-hungry, and inconsistent.
+  Fan-out belongs on the server.
+- **Letting one slow recipient block the rest.** In a group send, deliver
+  to each member independently; one member's dead connection shouldn't
+  delay the other 29.
+- **Skipping the sync-on-connect path.** If reconnecting doesn't replay
+  everything after the client's last-known sequence number, every network
+  blip silently eats messages. This one bug destroys user trust fastest.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** one server does everything — holds all sockets, stores
+messages in one database, checks an in-memory presence map. A weekend
+project genuinely covers it.
+
+**10,000 users:** still one region, but you separate concerns: connection
+handling, a real message store, Redis for presence, a push worker. Group
+fan-out moves to background jobs so a 50-member group send doesn't stall
+the sender's request.
+
+**1,000,000+ users:** chat becomes a system of systems:
+
+- **Connection tier:** many WebSocket servers behind load balancers
+  (Lesson 1's registry + pub/sub between them is now mandatory — sender
+  on server 3, recipient on server 41).
+- **Message store sharding:** billions of rows; you shard by
+  conversation ID so one conversation's history lives together and
+  sequence numbers stay easy to assign.
+- **Fan-out strategy:** a 200-member group message = 200 deliveries. At
+  millions of messages per minute, fan-out is done by dedicated workers
+  reading from a queue, and very large groups/channels may switch from
+  "push to every member" to "members pull on open" — push for the active
+  few, pull for the dormant many.
+- **Hot conversations:** a 100,000-member announcement channel cannot get
+  per-member delivery receipts (imagine 100,000 acks per message) — you
+  drop or aggregate receipts. Features quietly change shape at scale.
+- **Multi-region:** users in India and Brazil chat across continents; you
+  place connection servers near users and route between regions, accepting
+  a little cross-region latency on the middle hop.
+- **The product never changed** — type, send, ticks. Every ounce of new
+  complexity exists to preserve that identical feeling at 10,000× the
+  load. That's the module's whole story in one system.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Store-and-forward vs speed.** Writing before delivering adds a few
+  milliseconds to every message — and buys you the guarantee that nothing
+  is ever lost. Chat systems take this trade every time.
+- **At-least-once + dedup vs exactly-once.** True exactly-once delivery
+  over unreliable networks is effectively impossible; retries plus
+  idempotent receivers give the same user experience at a fraction of the
+  complexity.
+- **Push fan-out vs pull-on-open.** Pushing to every group member is
+  instant but explodes with group size; pulling is cheap but adds delay.
+  Real systems draw a line by group size and member activity.
+- **Server-side history vs privacy/storage.** Keeping full history on
+  servers makes multi-device sync trivial but concentrates sensitive data;
+  the WhatsApp-style "delete after delivered" approach lightens servers
+  and improves privacy but makes device loss and syncing harder.
+- **Receipts vs noise.** Every tick is extra traffic — roughly doubling or
+  tripling message volume. Worth it for direct chats; aggregated or
+  dropped for huge groups.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Design a chat system like WhatsApp"* — here's a
+clean, spoken opening answer:
+
+> "The core principle is store-and-forward with acknowledgements: the
+> sender and recipient are rarely online together, so a server sits in the
+> middle. Clients hold WebSocket connections to a connection tier. When a
+> message arrives, I store it first in a message store sharded by
+> conversation ID, assign a per-conversation sequence number for ordering,
+> and only then ack the sender — that's the single tick. Then I consult
+> presence and a connection registry: if the recipient is online, I route
+> the message over pub/sub to whichever server holds their socket; if
+> offline, it waits in their inbox and I trigger a push notification
+> through APNs or FCM. The recipient's device acks delivery and later
+> read — those receipts ride back as tiny real-time messages and become
+> the double and blue ticks. Reliability comes from at-least-once delivery
+> with unique message IDs for deduplication, and a sync-on-connect step
+> where a client requests everything after its last sequence number, which
+> also gives multi-device support. For groups, the server fans out one
+> stored message into per-member deliveries via background workers, and
+> for very large groups I'd switch to pull-based delivery and aggregate
+> receipts, because per-member push and acks stop scaling."
+
+Interviewers are listening for: **store-first thinking, acks and
+idempotency, server-side ordering, and a fan-out plan** — not for a list
+of technology brand names.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the messaging flow for a small team-chat app (like a mini Slack) on
+paper:
+
+1. Draw the boxes: clients, connection servers, message store, presence
+   store, push service. Draw the path of one message to an **online**
+   teammate and one to an **offline** teammate.
+2. Decide what your message ID and ordering scheme is. Who assigns the
+   sequence number, and why not the phone?
+3. A user was offline for 2 days and returns. Write the exact
+   question their app asks your server to catch up.
+4. Failure drill: the ack for message m7 is lost on its way back to the
+   sender. Walk through what the sender's app does, what the server does
+   when m7 arrives a second time, and what the recipient sees. If your
+   answer is "they see it twice," fix your design.
+
+The goal: prove to yourself that ticks, retries, and sync are one
+connected machine — not three separate features.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"The post office never loses a letter — because it writes before it
+runs."**
+
+Store first, ack second, deliver third, receipt last. Every tick you've
+ever watched turn blue is that four-beat rhythm playing out across
+continents in under a second — the entire real-time module compressed
+into one everyday gesture.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the village post office story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the full message-journey diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 10 — the next stop on the roadmap."
+    href="/docs/module-10"
+  />
+</Cards>

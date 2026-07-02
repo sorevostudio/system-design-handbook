@@ -1,0 +1,314 @@
+---
+title: "SLA, SLO & SLI"
+description: The milkman's promise — how "reliable enough" gets measured, targeted, and written into a contract.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+An **SLI** is the measurement, an **SLO** is the target you aim for, and an
+**SLA** is the written promise to customers with a penalty if you break it
+— measurement → target → contract.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine a **milkman** who delivers milk to your house every morning.
+
+You've been noting things down in a small diary for a month:
+
+- On how many mornings did the milk actually arrive? (28 out of 30)
+- On the mornings it arrived, was it before 7 AM? (25 out of 28)
+
+That diary — the actual, honest record of what really happened — is the
+**measurement**. In software this is the **SLI** (Service Level
+*Indicator*): the number that *indicates* how the service really behaved.
+
+Now the milkman sets himself a personal goal: *"I will deliver before 7 AM
+at least 29 mornings out of every 30."* Nobody forces this on him — it's
+his own internal bar for doing a good job. That's the **SLO** (Service
+Level *Objective*): the target the team holds itself to.
+
+Finally, the milkman prints it on his monthly bill: *"If I miss delivery
+before 7 AM more than 3 times in a month, that month's milk is half
+price."* Now it's a **written promise with a penalty**. That's the **SLA**
+(Service Level *Agreement*): the contract with the customer.
+
+Notice the smart trick: his private goal (miss at most 1 morning) is
+**stricter** than his public promise (miss at most 3 mornings). The gap
+between them is his safety cushion. If he starts slipping past his private
+goal, he can fix things — wake up earlier, service his scooter — *before*
+he ever owes anyone half-price milk.
+
+And that cushion has a name in software: the **error budget** — the amount
+of failure you are *allowed* before breaking your target. If the milkman's
+goal permits 1 missed morning per month and he's already missed it by the
+10th, he'd better take zero risks (no experimenting with a new route!) for
+the rest of the month. If he hasn't missed any by the 25th, he can afford
+to try that shortcut.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Milkman version | Term | Full name | What it is | Who it's for |
+|---|---|---|---|---|
+| The diary of what actually happened | **SLI** | Service Level Indicator | A real measurement — e.g. "% of requests answered successfully in under 300 ms" | Engineers |
+| His private goal: 29 of 30 mornings | **SLO** | Service Level Objective | A target for the SLI — e.g. "99.9% of requests succeed, measured over 30 days" | The team |
+| The printed half-price promise | **SLA** | Service Level Agreement | A contract: SLO-like promises + penalties (usually refunds/credits) if broken | Customers & lawyers |
+
+Jargon explained immediately:
+
+- **SLI** — a carefully defined metric. Good SLIs are ratios of good
+  events to total events: *successful requests ÷ all requests*, or
+  *requests faster than 300 ms ÷ all requests*. (These are exactly the
+  availability and latency numbers from Lesson 1.)
+- **SLO** — a line drawn on that metric plus a time window: "99.9% over a
+  rolling 30 days." Internal, adjustable, stricter than the SLA.
+- **SLA** — the legal/business version. Cloud providers publish these:
+  miss the promised number, customers get service credits (partial
+  refunds). Always looser than the internal SLO.
+- **Error budget** — 100% minus the SLO. A 99.9% SLO means you're
+  *allowed* 0.1% failures — about 43 minutes of downtime per month. That
+  0.1% is a budget you can deliberately *spend* on risky deploys,
+  experiments, and planned maintenance. Budget left? Ship fast. Budget
+  burned? Freeze risky changes and stabilize.
+
+The one-line hierarchy to burn into memory: **SLI is what you measure,
+SLO is what you aim for, SLA is what you promise.**
+
+## 4. Why this exists
+
+<a id="why" />
+
+Without these three layers, reliability conversations turn into arguments
+between feelings:
+
+- Product says "ship faster!", operations says "stop breaking things!" —
+  and there's no objective way to say who's right *today*.
+- "The site was slow yesterday" — according to whose measurement, against
+  what target?
+- A customer demands compensation for an outage — was the promise actually
+  broken, and by how much?
+
+SLI/SLO/SLA exist to replace those arguments with arithmetic:
+
+- The **SLI** ends debates about what actually happened.
+- The **SLO + error budget** ends the ship-fast-vs-stay-stable war: if
+  budget remains, ship; if it's spent, stabilize. The *data* makes the
+  call, not the loudest person in the room.
+- The **SLA** makes the business promise explicit and priced, so both
+  sides know exactly what "too broken" means and what it costs.
+
+It also enforces a healthy truth from Lesson 1: **100% is never the
+target.** An SLO of 100% means an error budget of zero, which means no
+deploys, no experiments, no change — a frozen product. Some failure is
+not just tolerated; it's *budgeted*.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The three layers, from raw measurement to legal promise:
+
+```mermaid
+flowchart TB
+    M[Real traffic:\nevery request logged] --> SLI[SLI\nthe measurement\n99.93% succeeded this month]
+    SLI --> SLO[SLO\nthe internal target\naim for 99.9%]
+    SLO --> SLA[SLA\nthe customer contract\npromise 99.5% or refund]
+    SLO --> EB[Error budget\n100% minus SLO = 0.1%\nspend it on risky changes]
+    EB -->|budget left| Ship[Ship features\nand experiments]
+    EB -->|budget burned| Freeze[Freeze risky deploys\nfix reliability first]
+```
+
+Read it bottom-up too: the SLA (99.5%) is looser than the SLO (99.9%),
+which is judged against the SLI (99.93% — currently passing, with budget
+to spare).
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+How a real team runs this loop, month after month:
+
+1. **Choose SLIs that match what users feel.** For an API: success rate
+   and p99 latency. For a video app: how quickly playback starts. Measure
+   as close to the user as possible.
+2. **Set an SLO per SLI, with a window.** Example: "99.9% of requests
+   succeed over a rolling 30 days." Base it on what users actually need,
+   not on wishful perfection.
+3. **Derive the error budget.** 99.9% → 0.1% of requests may fail →
+   roughly 43 minutes of full downtime per month.
+4. **Watch the budget burn rate.** Dashboards show how fast the budget is
+   being consumed. A bad deploy that eats 30% of the month's budget in an
+   hour triggers an alert — even though the SLA is nowhere near broken
+   yet.
+5. **Let the budget drive decisions.** Plenty of budget left → the team
+   ships aggressively. Budget nearly gone → risky launches wait, and
+   engineering time shifts to reliability work. This rule is agreed on
+   *before* the crisis, so nobody has to win an argument during one.
+6. **Failure case — the SLA breach.** If things get so bad that even the
+   *external* promise breaks (say a 6-hour outage), the company owes
+   customers the published penalty — service credits or refunds — and
+   typically publishes a postmortem (a public explanation of what broke
+   and what will change).
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Google** effectively taught the industry this whole vocabulary. Its
+public **Site Reliability Engineering (SRE) book** (published free online)
+lays out SLIs, SLOs, and error budgets as the core mechanism its SRE teams
+use: reliability targets are set deliberately *below* 100%, and the
+remaining error budget is treated as a resource that product teams may
+spend on launches and experiments. When a service exhausts its error
+budget, the publicly described policy is that new feature launches slow
+down and effort shifts to reliability until the budget recovers — turning
+the classic developers-versus-operations fight into a simple, agreed
+number.
+
+On the SLA side, **Amazon Web Services** publishes its SLAs openly: for
+example, AWS's public compute SLAs promise certain monthly uptime
+percentages and define exact service credits customers receive if uptime
+falls below the promised tiers — a real, priced version of the milkman's
+half-price rule.
+
+*This is a simplified, educational summary based on Google's publicly
+published SRE book and AWS's publicly posted SLA pages — not internal
+confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Treating SLA, SLO, and SLI as synonyms.** They're three layers.
+  Saying "our SLA is 99.9%" when you mean your internal target confuses
+  contracts with goals.
+- **Setting the SLO equal to the SLA.** Then you have zero cushion: the
+  first bad week breaks the *contract*, not just the goal. The internal
+  bar must be stricter than the promise.
+- **Choosing SLIs users don't feel.** "CPU usage below 80%" is not a user
+  experience. Users feel errors and slowness — measure those.
+- **Setting the SLO at 100% (or "as high as possible").** That's an error
+  budget of zero, which quietly bans all change. Reliability targets are
+  chosen, not maxed.
+- **Having an error budget but ignoring it.** If burning the whole budget
+  changes nothing about how the team behaves, the SLO is decoration, not
+  a decision-making tool.
+- **Measuring only from inside the data center.** Your server said "200
+  OK" but the user's request never got through a broken load balancer.
+  Measure where users are.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** No formal SLOs — and that's fine. You notice failures
+because a user messages you directly. Your "SLI" is your inbox.
+
+**10,000 users:** You can no longer feel every failure personally, and
+one paying customer asks "what's your uptime guarantee?" You define your
+first real SLIs (success rate, p99 latency), pick an honest SLO like
+99.5%, and put both on a dashboard. You discover, usually with mild
+horror, what your success rate has *actually* been.
+
+**1,000,000 users:** Dozens of services, each needing its own SLO —
+because a checkout service and a recommendations widget do *not* deserve
+the same reliability bar. Error budgets now actively gate releases:
+budget-burn alerts page on-call engineers, and a service that torched its
+budget enters a change freeze. Public SLAs exist with real money behind
+them, so the SLO cushion above the SLA is reviewed like a financial risk.
+The hardest problem is no longer measuring — it's *composing*: a user
+request that crosses five services, each at 99.9%, may only experience
+~99.5% overall, so per-service targets must be set with the whole chain
+in mind.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Stricter SLO vs speed of shipping.** A tighter target means a smaller
+  error budget, which means fewer risky deploys and slower feature
+  velocity. Reliability is bought with speed.
+- **Generous SLA vs business risk.** Promising customers 99.99% wins
+  deals but exposes you to constant credits/refunds unless your real
+  performance (and SLO) comfortably exceeds it.
+- **Simple SLIs vs complete truth.** One clean number (success rate) is
+  easy to run a team on but hides detail; twenty metrics capture
+  everything and guide nothing. Pick the few that match user pain.
+- **Long vs short measurement windows.** A 30-day window smooths noise
+  but reacts slowly; a 1-day window reacts fast but panics over blips.
+  Many teams track both.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"What's the difference between an SLA, an SLO,
+and an SLI?"* — here's a clean, spoken answer:
+
+> "They're three layers. An SLI is a service level indicator — the actual
+> measurement, like the percentage of requests that succeed in under 300
+> milliseconds. An SLO is the objective — the internal target for that
+> indicator, say 99.9% over a rolling 30 days. An SLA is the agreement —
+> the external contract with customers, usually a looser number like
+> 99.5%, with defined penalties such as service credits if it's missed.
+> So: SLI is what you measure, SLO is what you aim for, SLA is what you
+> promise. The powerful byproduct is the error budget — 100% minus the
+> SLO. A 99.9% SLO allows about 43 minutes of downtime a month, and
+> teams treat that as spendable: budget remaining means you can ship
+> risky changes, budget exhausted means you freeze and stabilize. That
+> turns the ship-fast-versus-stay-reliable argument into a data-driven
+> policy — which is exactly how Google's public SRE book describes
+> running services, and it's also why nobody sane targets 100%: a zero
+> error budget means zero change."
+
+Interviewers are listening for: the **measurement → target → contract**
+ordering, the **error budget** and what it's *for*, and the insight that
+**the SLO must be stricter than the SLA**.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+1. Find one real public SLA (search for any big cloud provider's compute
+   or storage SLA). Write down: the promised uptime %, and what the
+   customer gets if it's missed.
+2. Invent SLIs for a food delivery app. Pick the **two** measurements
+   that best capture what a hungry user feels. (Hint: "order placed
+   successfully" and "time until the app confirms the order" are better
+   than any CPU graph.)
+3. You set a 99.9% monthly SLO and a bad deploy just caused 20 minutes of
+   downtime on day 3. How much error budget (in minutes) is left, and
+   what would you tell a teammate who wants to ship a risky migration
+   tomorrow?
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"The diary, the goal, the printed promise."**
+
+SLI is the milkman's diary (what really happened), SLO is his private goal
+(stricter, with a cushion), SLA is the promise printed on the bill (break
+it and it costs money). And the cushion between goal and perfection is the
+error budget — failure you're allowed to *spend*.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the milkman story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Redundancy, failover, backups & disaster recovery — the spare tyre chapter."
+    href="/docs/module-11/lesson-3-redundancy-failover-disaster-recovery"
+  />
+</Cards>

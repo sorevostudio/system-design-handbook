@@ -1,0 +1,344 @@
+---
+title: "Redis & Database Query Cache"
+description: The teacher's answer key on the desk — caching close to your servers with Redis, and why query caches help less than you'd hope.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Redis** is a super-fast in-memory store your servers check before asking
+the database — like a teacher keeping an **answer key on the desk** instead
+of re-solving every problem from the textbook each time a student asks.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine a maths teacher during exam-correction week. Students keep coming
+to her desk asking, "Ma'am, what's the answer to question 7?"
+
+The **slow way:** every single time, she opens the thick textbook, reads
+question 7, solves it step by step on rough paper, and tells the student.
+Five minutes per student. Forty students ask about question 7. She solves
+the *same problem* forty times and goes home exhausted.
+
+The **smart way:** the *first* time someone asks about question 7, she
+solves it once — then writes the answer on a small **answer key card** she
+keeps on her desk. The next 39 students get the answer in five *seconds*,
+straight from the card.
+
+Notice the details, because they all matter:
+
+- The card only has answers to questions **someone actually asked**. She
+  doesn't pre-solve all 100 questions — most were never asked.
+- The desk is small. When the card fills up, she **erases the answers
+  nobody has asked about in a while** to make room for new ones.
+- If the exam board issues a correction — "question 7's answer has
+  changed!" — her card is now **wrong**. She must erase that entry, or
+  she'll confidently give 39 students a wrong answer. (This is Lesson 4's
+  whole topic.)
+- If the card is lost, nothing is destroyed. The textbook still exists.
+  She just has a slow first day rebuilding the card.
+
+**Redis is the answer key card on the desk. The database is the thick
+textbook. Solving from the textbook always works — it's just forty times
+slower.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Classroom piece | Software piece | What it does |
+|---|---|---|
+| The thick textbook | **Database** (MongoDB, PostgreSQL…) | The complete source of truth; every answer can be derived from it, slowly |
+| The answer key card on the desk | **Redis** | An in-memory key-value store your app servers query before the database |
+| "Question 7" written on the card | **Cache key** (e.g. `menu:42`) | The label used to look up a stored answer |
+| The answer written next to it | **Cache value** | The stored copy — often a JSON blob, a number, a list |
+| Erasing old, unasked answers | **Eviction** | When memory is full, the cache deletes the least-recently-used entries to make room (the common policy is called **LRU** — Least Recently Used) |
+
+Jargon, explained immediately:
+
+- **Redis** — an open-source, in-memory data store. "In-memory" means all
+  data lives in RAM, which is why a Redis read typically takes **well
+  under a millisecond**, while a database query takes tens of
+  milliseconds. It runs as a separate small server that all your app
+  servers share. (Memcached is a simpler, older alternative — same idea.)
+- **Key-value store** — the simplest possible storage: you save a value
+  under a key (a name), and you fetch it back by that exact key. No
+  complex queries — that simplicity is *why* it's so fast.
+- **Database query cache** — a different, narrower idea: the **database
+  itself** remembering the results of recent queries. If the exact same
+  query arrives again and the data hasn't changed, the database returns
+  the remembered result instead of recomputing. It's like the textbook
+  having a "recently solved" bookmark — nice, but the request still had to
+  travel all the way to the textbook. Many databases have moved away from
+  broad query caches (MySQL famously removed its query cache) because any
+  write to a table invalidated all cached queries touching it — a shared
+  external cache like Redis gives you far more control. MongoDB doesn't
+  cache query *results*, but it does keep recently used data and indexes
+  in RAM (its **working set**), which is why repeated queries feel faster.
+
+**Where each cache lives** — this completes the map from Lesson 2:
+
+| Layer | Lives where | Best at caching |
+|---|---|---|
+| Browser cache | User's device | Static files, per that one user |
+| CDN cache | Near the user's city | Static/public files, shared per region |
+| **Redis** | **Next to your app servers** | **Dynamic data: query results, sessions, computed answers, counters** |
+| DB query/working-set cache | Inside the database | Whatever the DB engine decides — you get it "for free" but control little |
+
+Redis is where you cache things a CDN never could: *this user's* session,
+*today's* restaurant menu with live prices, a computed "top 10 nearby
+restaurants" list.
+
+## 4. Why this exists
+
+<a id="why" />
+
+By this point in the course you know: **the database is the hardest thing
+to scale** (Module 3). App servers are easy to multiply; the database is
+the shared bottleneck everything queues behind.
+
+Redis exists to take repeated read work *off* the database:
+
+- A food delivery app at dinner time: the query "restaurants near
+  Koramangala, sorted by rating" might involve geo-lookups, joins, and
+  sorting — expensive. Ten thousand people in Koramangala want the *same
+  result*. Compute once, cache in Redis, serve 9,999 copies.
+- Some answers are **expensive to compute** even at low traffic —
+  aggregations, rankings, recommendation lists. Caching the computed
+  result is often the difference between a 2-second page and a 50ms page.
+- **Why not rely on the database's own caching?** Because the request
+  still consumes a database connection, still travels to the DB, and the
+  DB's cache invalidates coarsely and opaquely. An external cache is
+  checked *before* the database is bothered at all, and you decide exactly
+  what's stored, for how long, under which key.
+
+One shared Redis also beats caching inside each app server's own memory:
+with 20 servers, per-server caches mean 20 separate half-empty answer
+keys that disagree with each other. One Redis = one shared card the whole
+staff room reads.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart LR
+    U1[User] --> A1[App Server 1]
+    U2[User] --> A2[App Server 2]
+    U3[User] --> A3[App Server 3]
+    A1 -->|1. GET menu:42| R[Redis\nshared answer key\nin RAM]
+    A2 -->|1. GET menu:42| R
+    A3 -->|1. GET menu:42| R
+    R -->|hit: under 1ms| A1
+    A2 -->|2. on miss only| DB[(MongoDB\nthe textbook)]
+    DB --> A2
+    A2 -->|3. SET menu:42\nsave for everyone| R
+```
+
+The key detail: Redis is **shared**. When App Server 2 fills the cache
+after a miss, App Servers 1 and 3 instantly benefit too — one answer key
+for the whole staff room.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A user opens restaurant #42's menu in a food delivery app. Here it is with
+realistic timings:
+
+1. **Request hits an app server:** "menu for restaurant 42."
+2. **Server asks Redis:** `GET menu:42`. Round trip: ~1 millisecond.
+3. **Hit path (say 95% of the time):** Redis returns the menu JSON. Total
+   time: ~1–2ms. The database was never touched. Done.
+4. **Miss path (5%):** Redis says "no such key." The server queries
+   MongoDB — find the restaurant, its items, prices, availability: ~40ms.
+5. **Server writes the result back:** `SET menu:42 <json> EX 300` —
+   meaning "store this, expire after 300 seconds." (That `EX 300` is a
+   **TTL** — the full story is Lesson 4.)
+6. **Server responds.** Average user experience: fast. Database
+   experience: it answered 1 query out of every 20 requests instead of 20
+   out of 20.
+
+**Failure cases — always design for these:**
+
+- **Redis is down.** Every request falls through to the database. Your
+  code must treat a Redis error like a miss (fall through gracefully),
+  and your database must survive the sudden full load — perhaps slowly,
+  but alive. Never let a cache failure become an app failure.
+- **Cache stampede.** A very popular key expires, and 10,000 requests
+  miss *at the same moment* — all 10,000 hit the database at once for the
+  same answer. Standard defenses: let only one request recompute while
+  others wait or briefly serve the stale copy, and add small random
+  jitter to expiry times so popular keys don't all expire together.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Twitter (now X)** has publicly described running enormous Redis and
+Memcached fleets. The most famous public example: home timelines. Rather
+than running a huge database query ("fetch and merge recent tweets from
+all 500 people you follow") every time someone opens the app, Twitter
+described precomputing each user's timeline as a **list of tweet IDs kept
+in Redis**, so opening the app is mostly a fast in-memory read. Their
+engineers have publicly talked about Redis clusters holding many terabytes
+of RAM serving this hot data.
+
+**YouTube-style video metadata** is the same shape of problem: a viral
+video's title, channel name, and like count are requested millions of
+times per hour, while the video data itself barely changes second to
+second. Serving that metadata from an in-memory cache instead of the
+primary database is the textbook use case — compute rarely, read
+constantly.
+
+*This is a simplified, educational summary based on public engineering
+talks and blog posts — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Treating Redis as a database.** Putting data *only* in Redis. Redis
+  can evict entries when memory fills and can lose data on a crash. Orders
+  and payments live in the database; Redis holds copies. (This is the
+  Lesson 1 rule — it's broken most often with Redis, because Redis *feels*
+  like a database.)
+- **No fallback when Redis is unreachable.** If your code throws a 500
+  error because the *cache* is down, you turned a speed-up into a single
+  point of failure. Catch the error, go to the database, keep serving.
+- **Vague or colliding keys.** `menu` instead of `menu:42`;
+  `user:42` meaning "profile" in one service and "settings" in another.
+  Use clear, namespaced keys: `menu:v2:restaurant:42`.
+- **Caching without an expiry.** A key with no TTL lives until evicted —
+  possibly serving June's prices in December. Every key should have a
+  deliberate lifetime (Lesson 4).
+- **Storing huge blobs.** Caching a 5MB object and fetching it thousands
+  of times per second saturates Redis's network link. Cache what the page
+  needs, not the whole world.
+- **Expecting the database query cache to save you.** It's opaque, it
+  invalidates aggressively on writes, and the request still hits the DB.
+  Treat any DB-internal caching as a bonus, not a strategy.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** You likely don't need Redis. Your database's own in-memory
+working set makes repeated queries fast enough. Adding Redis now means
+running one more piece of infrastructure for no visible gain.
+
+**10,000 users:** Read traffic repeats heavily; a handful of expensive
+queries (menus, feeds, listings) dominate database load. One modest Redis
+instance, caching those top queries with sensible TTLs, typically absorbs
+80–95% of reads. This is usually the highest-value hour of work in your
+system's life.
+
+**1,000,000 users:** One Redis machine hits its limits — RAM and network.
+You move to a **Redis Cluster**: keys are automatically split (sharded)
+across many nodes, with **replicas** (standby copies) so one node dying
+doesn't wipe the answer key. New problems arrive: **hot keys** (one
+mega-popular key, like a viral video's metadata, overwhelming the single
+node that owns it — fix by copying that key to several nodes), stampedes
+on expiry (see the flow section), and warming caches after deploys.
+Meanwhile the layered picture from Lessons 2–3 is fully in play: browser →
+CDN → Redis → database, each layer shielding the next.
+
+**10,000,000+ users:** you're Twitter — the cache fleet is no longer an
+optimization, it *is* the read path, and the database quietly fills it in
+the background.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Speed vs staleness.** Same fundamental trade as always: a 5-minute
+  menu TTL means menus can be up to 5 minutes out of date. You're choosing
+  how much wrongness you can tolerate in exchange for speed.
+- **One more moving part.** Redis is another service to deploy, monitor,
+  secure, and pay for. Below real traffic, it's complexity without
+  benefit.
+- **Shared cache vs in-process cache.** Redis (shared): consistent across
+  servers, survives app restarts, but every read is a network hop.
+  In-process memory (inside each app server): zero network cost, but 20
+  servers hold 20 inconsistent copies. Big systems often use both — a tiny
+  in-process cache in front of Redis for the very hottest keys.
+- **RAM is expensive.** Caching everything "just in case" burns money.
+  Cache entries must earn their memory through hit rate.
+- **Two sources of the same fact can disagree.** The moment data lives in
+  Redis *and* the database, you own the problem of keeping them in
+  agreement — which is exactly where the next lesson begins.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Where does Redis fit in your architecture, and
+why not just rely on the database's own caching?"* — here's a clean,
+spoken answer:
+
+> "Redis is a shared in-memory key-value store that sits between my app
+> servers and the database. On a read, servers check Redis first — a hit
+> returns in under a millisecond; a miss falls through to the database and
+> the result is written back to Redis with a TTL, so the next requests are
+> fast. Because it's shared, one server's miss warms the cache for the
+> whole fleet, which an in-process cache can't do. I wouldn't rely on the
+> database's internal query cache because it's opaque, it invalidates
+> coarsely on writes, and every request still consumes a database
+> connection — an external cache stops the request before it reaches the
+> database at all, and I control the keys, values, and lifetimes.
+> Operationally I'd make sure a Redis failure degrades gracefully to
+> database reads, set TTLs on every key, and at scale plan for hot keys
+> and cache stampedes — for example, jittered expiry so popular keys
+> don't all expire at once."
+
+Interviewers are listening for: Redis as a **shared** cache checked
+**before** the DB, graceful degradation when it's down, and awareness of
+stampedes/hot keys at scale.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the cache keys for a food delivery app. For each piece of data,
+write the Redis key you'd use, roughly how long you'd cache it, and one
+sentence of reasoning:
+
+1. Restaurant #42's menu.
+2. The list of open restaurants near a location (hint: you'll need the
+   area in the key — something like `nearby:koramangala`).
+3. The logged-in user's cart.
+4. The live location of delivery rider #907.
+
+Then answer: which one of these four would you **not** put in Redis at
+all, and why? (Think: how fresh must it be, and who is allowed to see
+it?)
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Solve it once, write it on the card. The textbook is for first times
+and corrections."**
+
+Redis is the answer key on the desk: shared by every teacher, rebuilt from
+the textbook if lost, erased entry by entry when answers change. Fast
+because it remembers — trustworthy only because the textbook still exists.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the answer key story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the shared Redis diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Cache invalidation & TTL — keeping all those copies honest."
+    href="/docs/module-4/lesson-4-cache-invalidation-and-ttl"
+  />
+</Cards>

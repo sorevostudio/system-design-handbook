@@ -1,0 +1,379 @@
+---
+title: "Design WhatsApp"
+description: Messaging at world scale — persistent connections, delivery ticks, group fanout, and end-to-end encryption.
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+WhatsApp is a messaging app. You type a message, tap send, and it appears
+on your friend's phone — usually in under a second, anywhere on Earth. It
+also handles group chats, photos, voice notes, delivery ticks (✓, ✓✓, blue
+✓✓), and "online / last seen" status. All of this must work for **billions
+of people at the same time**.
+
+**Class-2 analogy:** WhatsApp is like a giant post office where every
+person has their own personal postman standing next to them all day. When
+you write a letter, your postman runs it straight to your friend's postman,
+who hands it over instantly. If your friend is sleeping (phone off), the
+post office keeps the letter safely in a locker and delivers it the moment
+they wake up. The ticks are the postman shouting back: "I took it!" (✓),
+"I delivered it!" (✓✓), "They read it!" (blue ✓✓).
+
+## 2. Requirements
+
+A good interview starts with a clarification dialogue. Here's how it goes:
+
+> **You:** "Should I design 1-to-1 chat only, or also group chats?"
+>
+> **Interviewer:** "Both. Groups up to 1,024 members."
+>
+> **You:** "Do we need delivery and read receipts — the ticks?"
+>
+> **Interviewer:** "Yes, that's core to the product."
+>
+> **You:** "Media — photos, videos, voice notes?"
+>
+> **Interviewer:** "Yes, but you can treat media as a sub-problem."
+>
+> **You:** "End-to-end encryption?"
+>
+> **Interviewer:** "Explain how it fits, high level is fine."
+>
+> **You:** "Calls and status/stories?"
+>
+> **Interviewer:** "Out of scope today."
+
+**Functional requirements** (what the system must *do*):
+
+- Send and receive 1-to-1 messages
+- Group messages (up to ~1,024 members)
+- Delivery states: sent ✓, delivered ✓✓, read (blue ✓✓)
+- Online / last-seen presence
+- Offline delivery — messages arrive when the phone comes back online
+- Media messages (photo, video, voice)
+
+**Non-functional requirements** (how *well* it must do it):
+
+- **Very low latency** — messages should feel instant (< 500 ms in-region)
+- **No message loss, ever** — a lost message breaks user trust completely
+- **Ordering** — messages in one chat appear in the order they were sent
+- **High availability** — chat must work even when parts of the system fail
+- **Privacy** — servers should not be able to read message content
+
+## 3. Scale estimation
+
+Let's do the arithmetic slowly, step by step.
+
+**Users:**
+
+- Total users: ~2 billion
+- Daily active users (DAU): ~1 billion (assume half open the app daily)
+
+**Messages per second:**
+
+- Messages per day: ~100 billion (a public, often-quoted figure)
+- Seconds in a day: 24 × 60 × 60 = 86,400 ≈ 100,000 (round for easy math)
+- Average rate: 100,000,000,000 ÷ 100,000 = **~1 million messages/second**
+- Peak (New Year's Eve etc.): 3–5× average = **~3–5 million messages/second**
+
+**Connections:**
+
+- Every online phone keeps one open connection to a server.
+- If 500 million phones are online at once, we need to hold
+  **500 million simultaneous connections**. If one server can hold
+  ~1 million connections (WhatsApp famously pushed Erlang servers to ~2
+  million), that's **~500 chat servers just for connections**.
+
+**Storage:**
+
+- A text message ≈ 100 bytes (content + metadata).
+- 100 billion messages/day × 100 bytes = 10 TB/day of message traffic.
+- Trick: WhatsApp stores messages only **until delivered**, then deletes
+  them from servers (the phone keeps the history). So server storage stays
+  small — mostly the *undelivered* backlog, not all history.
+- Media is bigger: if 5% of messages carry a 200 KB photo, that's
+  5 billion × 200 KB = **~1 PB/day** flowing through media storage
+  (petabyte = 1,000 TB). Media is stored temporarily too, then expired.
+
+**Bandwidth:** 10 TB/day of text ≈ 10 TB ÷ 86,400 s ≈ **~120 MB/s**
+average for text — tiny. Media dominates bandwidth, which is why media
+goes through a separate path (upload once, download by reference).
+
+<Callout type="info">
+The big insight from the numbers: WhatsApp is not a *storage* problem
+(messages are transient). It's a **connections + routing** problem —
+keeping hundreds of millions of open connections and routing a million
+messages per second to exactly the right phone.
+</Callout>
+
+## 4. API design
+
+Real WhatsApp uses a persistent connection (originally a modified XMPP
+protocol), not plain HTTP for chat. But we can express the operations
+simply:
+
+```http title="API design"
+// Over a persistent WebSocket-style connection:
+sendMessage(chatId, messageId, content, mediaRef?)   // client -> server
+receiveMessage(message)                              // server -> client (push)
+ackDelivered(messageId)                              // client -> server
+ackRead(chatId, upToMessageId)                       // client -> server
+
+// Plain HTTPS (request/response is fine here):
+POST /media/upload            -> returns mediaRef (a pointer to the file)
+GET  /chats/{chatId}/messages?before=cursor   // history sync on new device
+```
+
+Note `messageId` is generated **on the client**. That makes retries safe:
+if the network drops and the app resends, the server sees the same ID and
+does not create a duplicate. (This is called **idempotency** — doing the
+same operation twice has the same effect as doing it once.)
+
+## 5. Data model
+
+Messages are transient, so the "database" is closer to a queue of
+undelivered mail plus small lookup tables.
+
+```text title="Data model"
+users
+  user_id, phone_number, device_keys, last_seen_at, push_token
+
+connections   (in-memory registry, e.g. Redis)
+  user_id -> chat_server_id       // "which postman is holding this user's line?"
+
+undelivered_messages   (per recipient inbox — write-heavy, short-lived)
+  recipient_id, message_id, sender_id, encrypted_payload, created_at
+  // TTL: delete on delivery ack, or expire after ~30 days
+
+groups
+  group_id, name, created_by
+group_members
+  group_id, user_id, role, joined_at
+
+media   (blob store like S3 + metadata)
+  media_ref, size, mime_type, encrypted_blob_url, expires_at
+```
+
+Note the `encrypted_payload`: with end-to-end encryption the server stores
+bytes it **cannot read** — only the recipient's device has the key.
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    A[Sender phone] -->|persistent connection| CS1[Chat Server 1]
+    B[Recipient phone] -->|persistent connection| CS2[Chat Server 2]
+    CS1 --> REG[(Connection Registry\nuser to server map)]
+    CS1 --> MQ[Message Queue\nrouter between servers]
+    MQ --> CS2
+    CS1 --> INBOX[(Undelivered Inbox\nstore and forward)]
+    CS1 --> PUSH[Push Notification Service\nAPNs and FCM]
+    A -.upload media.-> MEDIA[Media Service]
+    MEDIA --> BLOB[(Blob Storage + CDN)]
+    B -.download media.-> BLOB
+```
+
+Walking through one message, "Hi" from Asha to Ben:
+
+1. Asha's phone has a **persistent connection** (an always-open network
+   pipe) to Chat Server 1. She sends `sendMessage` over it.
+2. Chat Server 1 writes the message to Ben's **undelivered inbox** first
+   (so it can never be lost), then acks Asha: **✓ sent**.
+3. Server 1 asks the **connection registry**: "Which server is holding
+   Ben's connection?" Answer: Chat Server 2.
+4. The message is routed (via the message queue) to Server 2, which pushes
+   it down Ben's open connection.
+5. Ben's phone sends `ackDelivered`. That ack travels back to Asha:
+   **✓✓ delivered**. The server deletes the message from the inbox.
+6. If Ben is **offline** (no entry in the registry), the message just sits
+   in his inbox, and we fire a **push notification** through Apple/Google
+   so his phone wakes up and reconnects.
+7. Media never travels through chat servers: Asha uploads the photo to the
+   Media Service first, then sends a tiny message containing only the
+   `mediaRef`. Ben downloads the photo from the CDN using that reference.
+
+## 7. Deep dives
+
+### Deep dive 1: Holding millions of connections
+
+A normal web server answers a request and hangs up. A chat server must
+**keep the phone line open** for every user — that's the only way the
+server can push a message to you instantly without you asking.
+
+- Each connection is cheap by itself (a few KB of memory) but there are
+  hundreds of millions of them.
+- WhatsApp publicly described running **Erlang** servers handling ~2
+  million connections each — Erlang is a language built for exactly this
+  (huge numbers of tiny, isolated, lightweight processes).
+- When a phone connects, the server writes `user -> server` into the
+  **connection registry** (a fast in-memory store like Redis). When it
+  disconnects, the entry is removed. Every message routing decision is one
+  registry lookup.
+
+```mermaid
+sequenceDiagram
+    participant P as Ben's phone
+    participant S as Chat Server 2
+    participant R as Registry
+    P->>S: connect + authenticate
+    S->>R: set ben -> server2
+    Note over P,S: connection stays open for hours
+    P--xS: phone loses network
+    S->>R: delete ben mapping
+    Note over R: Ben is now "offline" for routing
+```
+
+### Deep dive 2: The ticks — sent, delivered, read
+
+The three ticks are just **three separate acknowledgment messages**
+flowing backwards:
+
+```mermaid
+sequenceDiagram
+    participant A as Asha
+    participant SV as Servers
+    participant B as Ben
+    A->>SV: message "Hi"
+    SV-->>A: ack stored → ✓ sent
+    SV->>B: deliver "Hi"
+    B->>SV: delivered ack
+    SV-->>A: → ✓✓ delivered
+    B->>SV: read ack when chat opened
+    SV-->>A: → blue ✓✓ read
+```
+
+The subtle part: each ack is itself a tiny message that must be routed
+back to Asha — who might have switched servers or gone offline meanwhile.
+So acks use the **same store-and-forward inbox system** as normal
+messages. One machine, one pattern, reused.
+
+### Deep dive 3: Group message fanout
+
+A message to a 1,024-member group must become 1,024 deliveries. Where does
+the copying (**fanout** — one input becoming many outputs) happen?
+
+- **Client-side fanout** (sender's phone sends 1,024 copies): terrible —
+  slow, drains battery, and fails half-way if the network drops.
+- **Server-side fanout** (the standard answer): the sender uploads **one**
+  message; a group service looks up the member list and writes one entry
+  into each member's inbox, then routes to whoever is online.
+
+```mermaid
+flowchart LR
+    S[Sender] -->|1 message| GS[Group Service]
+    GS --> M[(Group members list)]
+    GS -->|1024 inbox writes| I[(Member inboxes)]
+    I --> D1[Online member push]
+    I --> D2[Offline member waits]
+```
+
+At 1M messages/sec, group fanout multiplies write load massively — this
+is why the inbox store must be a horizontally scalable write-optimized
+database (think Cassandra-style), sharded by recipient ID.
+
+### Deep dive 4: End-to-end encryption, in one breath
+
+**End-to-end encryption (E2EE)** means the message is locked on the
+sender's phone and can only be unlocked on the recipient's phone. The
+server carries a sealed box it cannot open.
+
+- WhatsApp uses the **Signal Protocol** (public, well-documented).
+- Each phone publishes public keys to the server. Asha's phone fetches
+  Ben's public keys once, then derives shared secrets to encrypt every
+  message. Keys "ratchet" (change) with every message, so stealing one key
+  doesn't unlock past or future messages.
+- Design consequence: the server **cannot** do content search, content
+  moderation by reading messages, or server-side chat backup in plain
+  text. Everything content-related must happen on the device. That's a
+  product tradeoff made deliberately for privacy.
+
+## 8. What breaks and how we handle it
+
+- **A chat server crashes** → 1–2 million phones lose their connection at
+  once. Phones auto-reconnect (with **random delays** — jitter — so they
+  don't all stampede back in the same second). Any in-flight messages are
+  safe because they were written to the inbox *before* being acked.
+- **The registry lies** (says Ben is on Server 2 but he just disconnected)
+  → Server 2 fails to deliver, message stays in the inbox, push
+  notification goes out. Store-and-forward is the safety net for *every*
+  routing error.
+- **Ben's phone is off for a week** → inbox holds messages up to a TTL
+  (~30 days on real WhatsApp). Beyond that, they expire.
+- **Duplicate sends** (Asha's network flaked and her app retried) →
+  client-generated `messageId` deduplicates on the server. Ben's phone
+  also dedupes by ID, in case a duplicate slips through.
+- **The message queue between servers backs up** → deliveries slow down
+  but nothing is lost; the inbox is the source of truth, the queue is just
+  the fast path.
+- **A whole region/datacenter fails** → users reconnect to another region;
+  inboxes are replicated across regions so their pending mail is there.
+
+<Callout type="warn">
+The golden rule of chat systems: **persist first, deliver second.** Never
+ack "sent" to the sender before the message is safely written down
+somewhere durable.
+</Callout>
+
+## 9. Tradeoffs and alternatives
+
+- **Persistent connections vs HTTP polling.** Polling ("any new messages?"
+  every few seconds) is far simpler but wastes battery, adds seconds of
+  delay, and multiplies request load. Persistent connections are harder to
+  operate but are the only way to feel instant. WhatsApp's core bet.
+- **Transient vs permanent server storage.** WhatsApp deletes messages
+  after delivery: cheap storage, strong privacy story — but multi-device
+  sync and history restore get harder (history lives on your phone).
+  Telegram makes the opposite choice (cloud-stored chats): easy
+  multi-device, but the server can read non-secret chats.
+- **E2EE vs server features.** Encryption kills server-side search,
+  smart-reply, and easy spam scanning of content. WhatsApp accepts this;
+  it moderates using metadata and reports instead.
+- **SQL vs write-optimized NoSQL for inboxes.** Inbox traffic is millions
+  of short-lived writes/sec, sharded by user — a perfect fit for
+  Cassandra-style stores; a single relational database could never keep up.
+
+## 10. Final architecture summary
+
+One sentence: **hold every phone on an open line, look up which server
+holds the recipient, persist to an inbox first, deliver instantly if
+online, push-notify if not, and let acks ride the same rails backwards.**
+
+```mermaid
+flowchart TB
+    subgraph Edge
+      P1[Phones] --> LB[Load Balancer]
+    end
+    LB --> CS[Chat Server fleet\nmillions of open connections]
+    CS <--> REG[(Connection Registry)]
+    CS <--> MQ[Inter-server Router]
+    CS --> INBOX[(Sharded Inbox Store\nstore and forward)]
+    CS --> GS[Group Service] --> INBOX
+    CS --> PUSH[Push Service]
+    P1 -.media.-> MS[Media Service] --> CDN[(Blob + CDN)]
+```
+
+## 11. Interview tips
+
+Interviewers asking "Design WhatsApp" almost always probe on:
+
+- **How does the server push a message to a phone?** They want the words
+  *persistent connection / WebSocket* and a *connection registry*. Saying
+  "the client polls" is the classic junior mistake.
+- **What happens if the recipient is offline?** Store-and-forward inbox +
+  push notification. Bonus points for TTL and delete-on-delivery.
+- **How do you avoid losing or duplicating messages?** Persist before ack;
+  client-generated message IDs for idempotency; dedupe on the receiver.
+- **Group fanout at scale.** Show you know fanout happens server-side and
+  multiplies write load; mention sharding the inbox store by recipient.
+- **Ordering.** Per-chat sequence numbers (or sender timestamp + server
+  sequence) — you only need ordering *within* one chat, not globally.
+  Saying "global ordering across all chats" is over-engineering.
+- **E2EE tradeoffs.** One or two sentences on Signal Protocol and what the
+  server consequently *can't* do earns senior-level credit.
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design Instagram — photo feeds and fanout at scale." href="/docs/module-14/02-instagram" />
+</Cards>

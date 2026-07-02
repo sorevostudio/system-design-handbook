@@ -1,0 +1,89 @@
+---
+title: "Module 8: Search Systems"
+description: Full-text search, inverted index, ranking, Elasticsearch/OpenSearch, autocomplete, and filters.
+---
+
+Every serious app grows a search box — and behind that little box sits a
+whole system that a database `LIKE` query could never power. This module
+takes you from "why is my SQL search slow?" to how Amazon, Zomato, and
+LinkedIn answer millions of searches in milliseconds.
+
+## What you'll learn
+
+- Why a **database `LIKE` query** falls apart, and what **full-text
+  search** does differently
+- The **inverted index** — the one data structure all of search stands on
+- **Ranking** — how engines decide which of 40,000 matches deserves spot
+  number one, and where **Elasticsearch/OpenSearch** fit
+- **Autocomplete** and **filters** — the features users touch before they
+  even finish typing
+
+## Lessons
+
+<Cards>
+  <Card
+    title="Lesson 1: Full-Text Search vs Database LIKE"
+    description="Two librarians, one million books — why LIKE scans everything and search engines don't."
+    href="/docs/module-8/lesson-1-full-text-search"
+  />
+  <Card
+    title="Lesson 2: The Inverted Index"
+    description="The back-of-the-textbook index: word → documents, built once, fast forever."
+    href="/docs/module-8/lesson-2-inverted-index"
+  />
+  <Card
+    title="Lesson 3: Ranking & Elasticsearch/OpenSearch"
+    description="TF-IDF, BM25, business signals — and the engines that package it all behind one API."
+    href="/docs/module-8/lesson-3-ranking-and-elasticsearch"
+  />
+  <Card
+    title="Lesson 4: Autocomplete & Filters"
+    description="Finishing the user's sentence, then letting them narrow the shelf — tries, facets, and counts."
+    href="/docs/module-8/lesson-4-autocomplete-and-filters"
+  />
+</Cards>
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="A product search using SQL LIKE on 10 million rows takes 8 seconds. What is the root cause?"
+  options={[
+    "The database server needs more RAM to hold the products table",
+    "A LIKE query with wildcards must scan every row's text — there is no shortcut, like a librarian reading a million books per question",
+    "SQL databases cannot store text longer than a few hundred characters efficiently",
+    "The query is missing a JOIN, which would let the database skip rows"
+  ]}
+  answer={1}
+  explanation="LIKE with a leading wildcard cannot use a normal index, so every search reads everything. Full-text search flips the work to write time: an inverted index maps each word to its documents, turning search into a quick lookup."
+/>
+
+<Quiz
+  question="Your documents are indexed, but searching for an obvious word that is clearly in them returns nothing. What is the classic first suspect?"
+  options={[
+    "The index and the query were analyzed differently — one was stemmed or lowercased and the other was not, so the terms never match",
+    "The inverted index only stores the first 100 words of each document",
+    "The search cluster needs more shards before results can appear",
+    "The documents are too recent — indexes only include data older than a day"
+  ]}
+  answer={0}
+  explanation="The index stores processed terms, and the query must go through the same processing to meet them. A stemming or casing mismatch between the two sides is the number one 'why does my search find nothing?' bug."
+/>
+
+<Quiz
+  question="Interview question: your store's search ranks an out-of-stock, one-star product first because its title matches the query well. What is missing?"
+  options={[
+    "A higher boost on the title field so better products match even harder",
+    "Sorting results by newest first instead of by relevance score",
+    "Blending business signals — stock, ratings, popularity — into the ranking, on top of text relevance",
+    "A bigger cluster, since ranking quality improves with more nodes"
+  ]}
+  answer={2}
+  explanation="Pure text scoring like BM25 only knows words, not business reality. Real product search combines text relevance with signals users actually care about — and judges the mix with data, not gut feeling."
+/>
+
+<Cards>
+  <Card title="← Back to Module 7" description="File and Media Storage." href="/docs/module-7" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

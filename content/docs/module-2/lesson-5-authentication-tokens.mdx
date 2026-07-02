@@ -1,0 +1,329 @@
+---
+title: "Authentication Tokens"
+description: The fair wristband — how a stateless server remembers who you are on every request.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+An authentication token is a **wristband the server gives you after
+checking your ID once** — from then on, you just show the wristband on
+every request instead of proving who you are from scratch each time.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Imagine a big **fun fair** with 50 rides, each with its own gate keeper.
+
+**Without wristbands:** at every single ride, you'd have to pull out your
+ID card, and the gate keeper would have to phone the main office: "Is
+this really Prince? Did he pay?" Fifty rides = fifty ID checks and fifty
+phone calls. Slow for you, exhausting for the office.
+
+**With wristbands:** you show your ID **once**, at the main entrance. The
+entrance staff check it carefully, take your payment, and strap a
+**wristband** on you. The wristband has today's color, a stamped expiry
+time ("valid till 8 PM"), and a special hologram that's impossible to
+photocopy.
+
+Now at every ride, the gate keeper just glances at your wrist: right
+color, hologram real, not expired — in you go. **No ID, no phone call to
+the office.** Any gate keeper at any ride can check it, because checking
+requires no memory of you — only knowledge of what a genuine wristband
+looks like.
+
+Details that will all matter in real systems:
+
+- The wristband **expires**. At 8 PM it's worthless — so even if someone
+  steals it, they can't use it forever.
+- If you lose it, you go back to the entrance with your ID and get a
+  **fresh one**.
+- The wristband says who you are and what you paid for (**"all rides"**
+  vs **"kids' zone only"**) — identity *and* permissions.
+- And the danger: **anyone wearing your wristband IS you** to every gate
+  keeper. Nobody re-checks the face. Protecting the wristband is
+  everything.
+
+**A token is a wristband: prove your identity once, get a hard-to-fake,
+expiring pass, and show it on every request.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+Remember Lesson 1: REST servers are **stateless** — the waiter forgets
+you between orders. So how does the server know request #47 comes from
+the same logged-in you as request #1? Every request must *carry its own
+proof*. That proof is the token.
+
+| Fair piece | Auth piece | What it does |
+|---|---|---|
+| Showing ID at the main entrance | **Login** | You send username + password (over HTTPS) exactly once |
+| The wristband | **Access token** | A string the server issues you; the client stores it and attaches it to every request in the `Authorization: Bearer <token>` header (Lesson 2) |
+| The hologram nobody can photocopy | **Signature** | The token is cryptographically signed by the server — anyone can *read* it, nobody can *forge or alter* it without the server's secret key |
+| The stamped expiry time | **Expiry** | Tokens are short-lived (minutes to hours) so a stolen one has a small damage window |
+| Going back to the entrance for a fresh band | **Refresh token** | A separate, longer-lived credential used only to obtain new access tokens without re-typing the password |
+| "All rides" vs "kids' zone only" | **Claims / scopes** | Data inside the token: user ID, role, permissions |
+
+Two big designs exist, and interviews love the difference:
+
+- **Session IDs (the cloakroom coupon):** the server hands you a random
+  number and keeps a record — "coupon 4417 = Prince" — in a session store.
+  Every request means a lookup. Easy to revoke (delete the record), but
+  the server must *remember*, which fights statelessness.
+- **Self-contained tokens — most famously JWT** (JSON Web Token — jargon
+  check: a token format where your details are written *inside* the token
+  and signed): the wristband itself says "Prince, admin, expires 3 PM,"
+  hologram-sealed. **Any server verifies it with no lookup and no shared
+  memory** — perfect for stateless scaling. The catch: the server can't
+  easily "un-issue" it. It stays valid until it expires, even if you
+  logged out or got banned a second after it was issued.
+
+One more essential distinction: **authentication** = *who are you?* (the
+wristband proves it). **Authorization** = *what are you allowed to do?*
+(the "kids' zone only" print). `401` vs `403` from Lesson 2 — this is
+that split again.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why not just send the username and password with every request?
+
+- **Every request becomes a jackpot for attackers.** Passwords are
+  long-term secrets; spraying them across thousands of requests, logs,
+  and proxies multiplies the chances of a leak. A token leaking is bad; a
+  password leaking is catastrophic (people reuse passwords everywhere).
+- **Password checking is deliberately slow.** Secure password
+  verification is designed to take real computation (to make guessing
+  expensive). Doing it on *every* API call would burn absurd CPU. A
+  signature check on a token is thousands of times cheaper.
+- **Statelessness needs portable proof.** With load-balanced servers
+  (Lesson 1), request #1 and request #2 may hit different machines. A
+  self-contained token means *any* machine can verify *any* request with
+  zero shared memory — exactly like any gate keeper validating any
+  wristband.
+- **Delegation.** Tokens let you grant an app *limited* access — "this
+  calendar app may read my Google Calendar, and nothing else" — without
+  ever giving it your password. That's the idea behind OAuth (the
+  standard protocol for issuing tokens across companies).
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    U[App] -->|1. login: email + password| A[Auth server\nthe main entrance]
+    A -->|2. access token + refresh token| U
+    U -->|3. request + token in header| S1[API server 1]
+    U -->|3. request + token in header| S2[API server 2]
+    S1 -->|verify signature\nno lookup needed| S1
+    S2 -->|verify signature\nno lookup needed| S2
+    U -->|4. token expired?\nsend refresh token| A
+    A -->|5. fresh access token| U
+```
+
+The password is used exactly once, at step 1. After that, only wristbands
+travel — and every gate keeper checks them locally.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+What happens across a normal day of using an app:
+
+1. **9:00 — Login.** You type your password once. The auth server
+   verifies it against the stored (hashed) password and issues two
+   things: a short-lived **access token** (say, valid 15 minutes) and a
+   longer-lived **refresh token** (say, valid 30 days). The app stores
+   them securely on your device.
+2. **9:01 — Normal request.** The app calls `GET /feed` with
+   `Authorization: Bearer <access token>`. The API server verifies the
+   token's signature and expiry — microseconds, no database — reads
+   "user 42" from inside it, and serves the feed.
+3. **9:16 — Token expired.** The same request now gets `401 Unauthorized`.
+   You see nothing: the app silently sends the **refresh token** to the
+   auth server, receives a fresh access token, retries the request, and
+   the feed loads. This silent renewal is why you don't retype your
+   password 40 times a day.
+4. **Failure case — stolen token.** Someone steals your access token off
+   an insecure network. They *are you* until it expires — this is why the
+   window is minutes, not months, and why tokens must only ever travel
+   over HTTPS.
+5. **Failure case — logout / ban.** You log out (or get banned). The
+   refresh token is revoked at the auth server, so no *new* access tokens
+   can be minted. But an already-issued JWT stays technically valid until
+   expiry — the known blind spot of self-contained tokens. Systems that
+   can't tolerate even minutes of this keep a small "revoked list" to
+   check against — quietly re-introducing a bit of state.
+6. **Day 30 — Refresh token expires.** Now you genuinely must log in
+   again. That's the "session expired, please sign in" screen.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**"Sign in with Google"** is token authentication operating at world
+scale, and the whole flow is publicly documented (it's built on the open
+OAuth 2.0 and OpenID Connect standards). When you sign in to a
+third-party app with your Google account: the app *never sees your Google
+password* — you type it only on Google's own page. Google then issues the
+app signed tokens: an ID token stating who you are, and an access token
+scoped to exactly what you approved ("view your email address," "read
+your calendar" — the wristband's "kids' zone only" print). Access tokens
+are short-lived; refresh tokens quietly renew them.
+
+One entrance gate (Google's login), millions of independent "rides"
+(third-party apps) that can all verify the wristband without ever
+handling your ID — that's the entire wristband model, industrialized.
+
+*This is a simplified, educational summary based on Google's public
+OAuth 2.0 / OpenID Connect documentation and the open standards
+themselves — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Tokens that never expire.** A leaked eternal token is a permanent
+  skeleton key. Short expiry + refresh flow exists precisely to cap the
+  damage.
+- **Putting tokens in URLs.** URLs land in server logs, browser history,
+  and analytics. `?token=abc123` is a credential broadcast. Headers only.
+- **Storing tokens where page scripts can read them.** In browsers,
+  tokens in ordinary local storage are readable by any injected script
+  (an XSS attack — malicious JavaScript smuggled into your page). Safer
+  pattern: `httpOnly` cookies, which scripts cannot read.
+- **Trusting the token's contents without verifying the signature.** A
+  token is just readable text; the *signature* is the hologram. Skip
+  verification and anyone can hand-write "user: admin."
+- **Confusing 401 with 403.** No/invalid wristband → `401`. Valid
+  wristband, ride not included → `403`. Clients auto-refresh on 401;
+  mislabeling breaks that machinery.
+- **Cramming data into JWTs.** The token rides on *every request*
+  (Lesson 2's fat-envelope problem). Keep it to IDs and roles, not a
+  profile dump.
+- **Rolling your own crypto.** Signature schemes, password hashing, token
+  formats — use standard, audited libraries. Homemade holograms get
+  photocopied.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Server-side sessions are perfectly fine. One server, a
+little session table, easy logout-everywhere. Don't over-engineer.
+
+**10,000 users:** You add servers behind a load balancer, and sessions
+crack first: user logs in on server 1, next request hits server 2, which
+has never heard of them. Fixes: pin each user to one server ("sticky
+sessions" — fragile, fights load balancing) or move sessions to a shared
+store like Redis — which works, but now every request pays a lookup, and
+that store becomes a critical dependency. Alternatively: switch to signed
+self-contained tokens and delete the problem — any server verifies any
+request locally.
+
+**1,000,000 users:** Stateless tokens shine — auth adds zero per-request
+database load across the fleet, and new servers need only the public
+verification key. The auth service itself (login + refresh) is now a
+crown-jewel service that must be highly available: if it's down, nobody
+whose token just expired can do anything. And revocation returns as the
+hard problem: banning an abusive user must take effect in seconds, not
+"whenever their token expires," so large systems run short expiries plus
+a small, fast revoked-token blocklist — deliberately accepting a pinch of
+state to buy back control.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Stateless tokens vs instant revocation.** Self-contained tokens scale
+  beautifully and can't be individually recalled; sessions revoke
+  instantly and demand shared state. Most real systems land in the
+  middle: short-lived JWTs + revocable refresh tokens.
+- **Short expiry vs refresh traffic.** 5-minute tokens shrink the theft
+  window but multiply refresh calls and user-visible failure moments;
+  24-hour tokens are calm and dangerous. Sensitive apps (banking) sit at
+  minutes; social apps sit at hours.
+- **Convenience vs blast radius.** "Sign in with Google" everywhere is
+  wonderfully convenient — and concentrates risk: one compromised
+  account, or one auth-provider outage, touches everything downstream.
+- **Fat tokens vs chatty servers.** More claims inside the token = fewer
+  lookups but heavier requests and staler data (a role change isn't seen
+  until re-issue). Lean tokens = fresh data, more lookups.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How does token-based authentication work, and
+why not sessions?"* — here's a clean, spoken answer:
+
+> "The user proves identity once — username and password over HTTPS — and
+> the auth server issues a short-lived access token, sent on every
+> request in the Authorization header, plus a longer-lived refresh token
+> for silently obtaining new access tokens. With self-contained signed
+> tokens like JWTs, any API server verifies the signature and expiry
+> locally — no session lookup — which fits stateless, horizontally scaled
+> backends: no sticky sessions, no shared session store on the hot path.
+> The costs are the mirror image: a signed token can't be individually
+> revoked before expiry, so you keep expiries short and enforce
+> revocation at the refresh step, sometimes adding a small blocklist for
+> instant bans. Classic sessions invert the tradeoff — trivial revocation,
+> but per-request state. Security hygiene either way: HTTPS only, never
+> put tokens in URLs, store them out of reach of page scripts, and keep
+> authentication — who you are, 401 — distinct from authorization — what
+> you may do, 403."
+
+Interviewers are listening for: the **stateless-verification vs
+revocation** tradeoff, the **access/refresh split**, and whether your
+tokens expire.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the auth for a simple note-taking app with a web and mobile
+client:
+
+1. Choose access token lifetime and refresh token lifetime. Justify both
+   numbers in one sentence each.
+2. Write the exact sequence of requests when a user's access token
+   expires mid-session. Which status code triggers the refresh?
+3. A user reports "someone stole my phone." List every step your backend
+   takes so the thief is locked out — and identify the window during
+   which the thief can still act. How would you shrink it?
+4. Decide for each error which code you return: (a) request with no
+   token, (b) request with an expired token, (c) valid token but trying
+   to read another user's note.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Show your ID once. Wear the wristband everywhere. And remember —
+whoever wears it, IS you."**
+
+Login is the entrance gate; every request after is just a glance at the
+wrist. Expiry keeps a stolen band nearly worthless, the refresh token is
+your trip back to the entrance, and the whole design exists so a thousand
+stateless gate keepers never have to phone the office.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the fair wristband story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the token flow diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Idempotency and API versioning — safe retries and changing APIs without breaking anyone."
+    href="/docs/module-2/lesson-6-idempotency-and-api-versioning"
+  />
+</Cards>

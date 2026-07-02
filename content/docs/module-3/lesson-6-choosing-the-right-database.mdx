@@ -1,0 +1,321 @@
+---
+title: "Choosing the Right Database"
+description: Fridge, spice rack, bookshelf — matching PostgreSQL, MySQL, MongoDB, Redis, Cassandra, DynamoDB, and Elasticsearch to the right job.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+There is no "best database" — there are seven famous tools, each shaped
+for a different **access pattern**, and choosing well means matching the
+tool to how your data will actually be written and read.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Look around your kitchen at home. Notice something: **nothing is stored
+in just one kind of container.**
+
+- **The steel dabba set** — neat, labelled, uniform containers for dal,
+  rice, atta. Everything organized, everything findable, rules followed.
+- **The fridge** — for things you need *fresh and fast*, right now. Milk
+  doesn't live in the storeroom; the walk is too long and it would spoil.
+- **The big storeroom shelf** — huge sacks of rice and wheat. Not fancy,
+  but it holds *enormous* amounts, and you mostly just add more sacks.
+- **The spice rack next to the stove** — tiny amounts, grabbed dozens of
+  times while cooking. Speed of grabbing is everything.
+- **The recipe notebook with an index** — when you ask "which recipes use
+  paneer?", you don't open every container; you search the notebook.
+
+Now imagine a family that stored *everything* in the fridge: sacks of
+rice (doesn't fit), the recipe notebook (why?), the steel dabbas (wasted
+cold space). Or a family with *only* dabbas: warm milk spoiling in a
+dabba, no way to search recipes.
+
+**Silly in a kitchen — yet apps do this daily**, when they force every
+kind of data into whichever database the team already knew.
+
+The seven databases in this lesson are kitchen containers:
+
+- **PostgreSQL / MySQL** — the steel dabba set: organized, labelled,
+  strict, right for the household's core supplies.
+- **Redis** — the spice rack: tiny, lightning-fast grabs, right beside
+  the stove.
+- **MongoDB** — a flexible tiffin bag: each compartment can hold a
+  differently-shaped item.
+- **Cassandra** — the storeroom: built to keep absorbing sacks forever.
+- **DynamoDB** — a storeroom you *rent*, where staff restock and expand
+  shelves for you.
+- **Elasticsearch** — the indexed recipe notebook: exists purely so you
+  can *search*.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+Each database, its family, and its home ground:
+
+| Database | Family | Superpower | Reach for it when... |
+|---|---|---|---|
+| **PostgreSQL** | SQL (relational) | Full ACID, rich queries, joins, famously extensible (JSON, geo-location, and more) | The default for core business data: users, orders, payments. When unsure — Postgres. |
+| **MySQL** | SQL (relational) | Same family as Postgres; battle-tested for decades, huge hosting and tooling ecosystem, superb read-heavy replication story | Same jobs as Postgres — often chosen for team familiarity and ecosystem. Powers much of the classic web. |
+| **MongoDB** | NoSQL — document | Flexible JSON documents, easy start, built-in sharding | Varying data shapes (catalogs, content, user-generated structures) read mostly as whole documents. |
+| **Redis** | NoSQL — key-value, **in memory** | Data lives in RAM: reads in well under a millisecond | Caching (Module 4), sessions, rate limiting, leaderboards, queues. Almost always *alongside* another database. |
+| **Cassandra** | NoSQL — wide-column | Massive write throughput across many machines, no single leader, no single point of failure | Relentless write floods at scale: activity feeds, messages, sensor/IoT data, time-series. |
+| **DynamoDB** | NoSQL — key-value/document, **managed by AWS** | Same distributed DNA as Cassandra, but zero servers to run; single-digit-millisecond lookups at any scale | Massive scale with predictable key-based access, when you'd rather pay AWS than operate clusters. |
+| **Elasticsearch** | Search engine | **Full-text search** — understands words inside text ("running" matches "run"), relevance ranking, typo tolerance, faceted filters | Search bars, log searching, "filter by 12 things" product listings. Fed *from* a primary database, not used as one. |
+
+Jargon, immediately explained:
+
+- **In-memory** (Redis) — data is kept in RAM instead of on disk. RAM is
+  ~1000x faster and ~10x more expensive per GB, and its contents can be
+  lost on restart unless snapshotted — hence: cache, not vault.
+- **Managed** (DynamoDB) — the cloud provider runs the machines,
+  replication, and sharding; you call an API and pay per use. You trade
+  control (and sometimes cost at huge volume) for freedom from
+  operations.
+- **Full-text search** (Elasticsearch) — regular databases match values
+  exactly or by prefix; a search engine breaks text into words, builds an
+  index from each word to every document containing it (an **inverted
+  index** — the recipe notebook), and ranks results by relevance.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why seven tools instead of one perfect database? Because Lessons 1–5 were
+a tour of **tradeoffs that cannot all be won at once**: strict schemas vs
+flexible shapes, rich queries vs raw speed, strong consistency vs
+effortless distribution, memory speed vs disk durability. Every database
+picks a side on each dial — and picking sides is precisely what makes
+each one *great* at something.
+
+- Cassandra is phenomenal at absorbing writes *because* it gave up joins,
+  rich transactions, and flexible querying.
+- Redis is absurdly fast *because* it gave up disks as its home.
+- Postgres can answer any question about your data *because* it insists
+  on structure up front.
+- Elasticsearch finds "shose" when you meant "shoes" *because* it doesn't
+  even try to be your source of truth.
+
+That's why real systems practice **polyglot persistence** (Lesson 1's
+term): one product, several stores, each doing the job it was shaped
+for — like one kitchen with dabbas, a fridge, a storeroom, and a spice
+rack.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+One e-commerce app using four stores, each for what it's shaped for:
+
+```mermaid
+flowchart TB
+    U[User request] --> API[Backend API]
+    API --> PG[(PostgreSQL:\nusers, orders, payments\nthe source of truth)]
+    API --> RD[(Redis:\nsessions, cart cache\nsub-millisecond reads)]
+    API --> ES[(Elasticsearch:\nproduct search bar\ntypo-tolerant, ranked)]
+    API --> CA[(Cassandra:\nclickstream events\nflood of writes)]
+    PG -- sync product changes --> ES
+```
+
+Note the arrow from PostgreSQL to Elasticsearch: search indexes are
+**derived data**, continuously fed from the source of truth — if
+Elasticsearch is lost, it's rebuilt from Postgres, never the other way
+around.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+One user shopping — watch each request land on the right container:
+
+1. **She opens the app.** Her login session is checked in **Redis** —
+   session lookups happen on *every* request, so they live in the
+   fastest, cheapest-to-read place.
+2. **She types "blutooth headphones"** (typo included) into search.
+   **Elasticsearch** tokenizes, forgives the typo, ranks results by
+   relevance. Postgres could never do this well; that's not its shape.
+3. **She opens one product.** Details come from **PostgreSQL** (or its
+   read replica — Lesson 4), the source of truth for price and stock.
+4. **Every view, scroll, and tap** is logged to **Cassandra** — millions
+   of tiny writes a day that must never slow the shopping experience.
+   The recommendations team reads them later.
+5. **She places the order.** A **PostgreSQL transaction** (Lesson 3)
+   atomically creates the order, decrements stock, records payment. This
+   moment is why the source of truth is ACID.
+6. **The stock change syncs to Elasticsearch** a few seconds later so
+   sold-out items drop from search — derived data, eventually consistent,
+   perfectly acceptable *here*.
+
+One user journey, four databases — and swapping any two of them would
+make something slow, fragile, or both.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Discord** has publicly blogged its message-storage journey — a
+textbook case of shape-matching at scale. They started on **MongoDB**,
+which was fine early on but strained as messages grew past billions.
+They migrated to **Cassandra** — the write-flood specialist — and ran
+trillions of messages on it, then later migrated again to ScyllaDB (a
+Cassandra-compatible engine) to fix operational pain like latency spikes
+during garbage collection. Meanwhile, like most companies, their other
+workloads live on other stores fit to purpose.
+
+*This is a simplified, educational summary based on Discord's own public
+engineering blog posts — not internal confidential detail.*
+
+Two takeaways: the right database **changes as scale changes** — MongoDB
+wasn't a mistake at small scale — and even famous companies re-choose;
+your first pick is not a life sentence, though migrations are expensive
+enough to make good early defaults worth having.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Choosing by hype instead of access pattern.** "Netflix uses Cassandra,
+  so we should" — Netflix has planet-scale write volume; your 5,000-user
+  app has a Postgres-sized problem and now a Cassandra-sized operations
+  bill.
+- **Using Redis as the only database.** It's in-memory: restarts and
+  memory limits can eat data. Cache and session store — yes; system of
+  record for orders — no.
+- **Using Elasticsearch as the source of truth.** It's built for search
+  speed, not durability guarantees. Truth lives in the primary database;
+  Elasticsearch is a rebuildable index of it.
+- **Running SQL-style workloads on DynamoDB/Cassandra.** These stores
+  demand you know your queries *up front* and design keys around them.
+  Teams wanting flexible ad-hoc queries discover, painfully, that they
+  chose the wrong shape.
+- **Five databases on day one.** Polyglot persistence is a scale-earned
+  pattern, not a starting point. Every extra store is an extra thing to
+  secure, back up, monitor, and keep in sync. Start with one boring SQL
+  database; add stores when a *measured* pain justifies each.
+- **Ignoring the sync problem.** The moment data lives in two places
+  (Postgres + Elasticsearch, Postgres + Redis), keeping them consistent
+  is *your* job — stale caches and missing search results are the
+  classic bugs of polyglot systems.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One PostgreSQL (or MySQL) database. Sessions in it, search
+with SQL `LIKE` queries, events in a plain table. Boring, correct, free.
+Resist all other urges.
+
+**10,000 users:** Two additions earn their keep: **Redis** for sessions
+and caching hot reads (your database thanks you), and — if search is a
+real feature — **Elasticsearch** fed from your SQL database, because
+`LIKE '%blutooth%'` neither scales nor forgives typos. Core data stays
+relational.
+
+**1,000,000 users:** Now the specialized tools justify themselves. The
+event/clickstream flood outgrows a SQL table — **Cassandra** (you run
+it) or **DynamoDB** (AWS runs it) absorbs it. Core relational data scales
+via replicas (Lesson 4) and, if truly needed, sharding (Lesson 5). You
+now operate a polyglot system, and the new full-time job is the glue:
+sync pipelines, per-store monitoring and backups, and one clear answer —
+written down — to the question "which store is the source of truth for
+each piece of data?"
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Query flexibility vs scale-out simplicity.** Postgres/MySQL answer
+  any question but make you work to scale writes; Cassandra/DynamoDB
+  scale writes almost effortlessly but only answer the questions you
+  designed keys for.
+- **Speed vs durability.** Redis reads in microseconds because data
+  lives in RAM; that same fact is why it's not where the money lives.
+- **Managed vs self-hosted.** DynamoDB removes 3 AM cluster emergencies
+  and adds per-request billing and vendor lock-in. Cassandra is the
+  reverse. Same DNA, opposite bills.
+- **One database vs many.** Fewer stores = simpler ops, one source of
+  truth, some jobs done awkwardly. More stores = every job done by a
+  specialist, plus a sync-and-consistency tax on you forever.
+- **Familiar vs optimal.** A database your team knows deeply often beats
+  a theoretically better one they'll misconfigure. Boring technology is
+  a legitimate engineering strategy.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How do you choose a database for a new
+system?"* — here's a clean, spoken answer:
+
+> "I start from access patterns, not products: what's the read/write
+> ratio, does the data have fixed or varying shape, do I need
+> transactions and joins, what are the latency targets, and what scale is
+> realistic? My default for core business data is PostgreSQL or MySQL —
+> relational, ACID, flexible querying — which covers most systems far
+> longer than people expect. Then I add specialists per workload: Redis
+> for caching, sessions, and other sub-millisecond hot reads; MongoDB
+> when records are naturally flexible documents read as a whole;
+> Elasticsearch for full-text search, always as a derived index fed from
+> the source of truth; and for massive write-heavy, key-access workloads
+> like events or messaging at scale, a wide-column or managed key-value
+> store — Cassandra if we operate it ourselves, DynamoDB if we'd rather
+> have AWS run it. The discipline is one clear source of truth, each
+> additional store justified by a measured need, and owning the sync
+> between them."
+
+Interviewers are listening for: do you decide from **access patterns and
+tradeoffs**, default to **boring relational**, and treat extra databases
+as **costs to justify**, not badges to collect?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+You're designing the storage for a Swiggy-like food delivery app. Here
+are six pieces of data — assign each to one of the seven databases from
+this lesson, with a one-sentence reason:
+
+1. User accounts, wallet balances, and payment records
+2. Restaurant menus (every restaurant structures items and options
+   differently)
+3. The "search dishes and restaurants" bar, with typo tolerance
+4. Live rider GPS pings — one write per rider every 3 seconds
+5. Login sessions, checked on every single request
+6. Order history shown to users ("your past orders")
+
+Then the twist: **which single database could serve ALL six acceptably at
+10,000 users?** (Hint: it's relational, and this question is the whole
+lesson.)
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Don't store rice sacks in the fridge."**
+
+Dabbas for the organized essentials (Postgres/MySQL), the spice rack for
+lightning grabs (Redis), the flexible tiffin bag for odd shapes
+(MongoDB), the storeroom for endless sacks (Cassandra — or DynamoDB if
+you rent it), and the indexed recipe notebook for finding things
+(Elasticsearch). A good kitchen — and a good system — is containers
+matched to contents.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the kitchen containers story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="See the four-database e-commerce diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 4: Caching — the spice rack, in full depth."
+    href="/docs/module-4"
+  />
+</Cards>

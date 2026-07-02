@@ -1,0 +1,393 @@
+---
+title: "Design a Chat App"
+description: "1:1 and group messaging — real-time delivery, message ordering, and what happens when you're offline."
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+A chat app lets two people (or a group of people) send text messages to each other and see them almost instantly. If your friend is online, your message appears on their screen in under a second. If they're offline, the message waits patiently and gets delivered the moment they come back. You also see little status marks — sent, delivered, read — and things like "Riya is typing..." This lesson covers the *general* building blocks of any chat system. (This course also has a separate [WhatsApp case study](/docs/module-14/01-whatsapp) that goes deeper into one specific product — here we focus on the reusable machinery underneath all of them: Slack, Discord, Messenger, Teams.)
+
+**Class-2 analogy:** Imagine passing notes in class, but through the class monitor. You write a note for Riya and hand it to the monitor. The monitor keeps a seating chart, so she knows exactly which desk Riya sits at, and walks the note over. If Riya is absent today, the monitor doesn't throw the note away — she puts it in a tray with Riya's name on it, and hands over the whole tray tomorrow morning when Riya walks in. The monitor also numbers every note between you and Riya — note 1, note 2, note 3 — so even if two notes get handed over out of order, Riya can arrange them correctly. That monitor, her seating chart, her numbered notes, and her tray for absent students — that's the entire chat system in miniature.
+
+## 2. Requirements
+
+Let's clarify like a real interview conversation:
+
+> **You:** Is this 1:1 chat only, or groups too?
+> **Interviewer:** Both. 1:1 and group chats up to 500 members.
+>
+> **You:** Do we need delivery and read receipts — the "delivered" and "seen" marks?
+> **Interviewer:** Yes, sent / delivered / read for 1:1. For groups, keep it simple — delivered when it reaches the server.
+>
+> **You:** What if the recipient is offline? Do we store and deliver later?
+> **Interviewer:** Absolutely. Offline delivery is core. Also send a push notification to their phone.
+>
+> **You:** Can one user be logged in on multiple devices — phone and laptop at once?
+> **Interviewer:** Yes. Messages must appear on all of a user's devices, and stay in sync.
+>
+> **You:** Do we store message history forever, or is it disappearing-message style?
+> **Interviewer:** Store history. Users can scroll back through old messages.
+>
+> **You:** Latency target?
+> **Interviewer:** If both users are online, a message should arrive in well under a second — say, 200–500 ms end to end.
+>
+> **You:** Media — photos, videos?
+> **Interviewer:** Mention how it would work, but focus on text.
+
+**Functional requirements:**
+
+- 1:1 chat and group chat (up to 500 members)
+- Delivery states: sent → delivered → read
+- Offline delivery + push notifications
+- Multi-device support with sync
+- Persistent, scrollable message history
+- Typing indicators and online/offline presence
+
+**Non-functional requirements:**
+
+- **Low latency** — online-to-online delivery in a few hundred milliseconds
+- **No lost messages** — once the server says "sent," that message must never disappear
+- **Ordering** — messages inside one conversation appear in the same order for everyone
+- **High availability** — chat is a "always on" product; people notice a 2-minute outage immediately
+- **Scale** — hundreds of millions of users, millions connected at once
+
+<Callout type="info">
+**Jargon check — latency.** Latency is simply "how long you wait" — the time between you pressing send and your friend's phone showing the message. Chat lives or dies by low latency; a 3-second delay makes a conversation feel broken.
+</Callout>
+
+## 3. Scale estimation
+
+Slow, step-by-step math:
+
+**Users:**
+- 200 million DAU (daily active users — people who open the app on a given day)
+
+**Messages:**
+- Say each active user sends 40 messages/day (chat is chatty)
+- Messages/day = 200 million × 40 = **8 billion messages/day**
+- Seconds in a day ≈ 86,400 (round to 100,000 for easy math)
+- Average = 8,000,000,000 ÷ 100,000 = **~80,000 messages/sec**
+- Peak (evenings, big events) is 3–5× average → plan for **~300,000 messages/sec**
+
+**Concurrent connections:**
+- At any moment, maybe 25% of DAU have the app open or connected in the background
+- 200 million × 25% = **50 million simultaneous connections**
+- A well-tuned server can hold roughly 100,000–500,000 open connections (connections are mostly idle — they cost memory, not CPU). Take 200,000 per server as a safe number.
+- 50,000,000 ÷ 200,000 = **~250 chat servers** just to hold connections. Real fleets add headroom, so think 400–500.
+
+**Storage:**
+- Average message ≈ 100 bytes of text + ~100 bytes of metadata (IDs, timestamps, status) ≈ 200 bytes
+- Per day = 8 billion × 200 bytes = 1.6 TB/day
+- Per year ≈ 1.6 TB × 365 ≈ **~580 TB/year** — very manageable for a distributed store, but far too much for one machine. Media (photos/videos) goes to object storage like S3 and would dwarf this; messages just carry a link to the media.
+
+The two numbers that shape everything: **50 million open connections** (a connection-handling problem) and **300k messages/sec** (a routing + storage problem). Notice these are *different* problems — which is exactly why the design separates them.
+
+## 4. API design
+
+Chat is unusual: the most important "API" isn't a normal request-response endpoint. It's a **WebSocket** — think of it as a phone line between your app and the server that stays open, so either side can speak at any moment without redialing. Normal HTTP is more like sending a letter and waiting for a reply; you can't receive anything unless you asked first.
+
+**1. Connect (WebSocket):**
+
+```text title="WebSocket connect"
+WS  /connect          → open the persistent connection; authenticate with a token
+```
+
+**2. Frames sent over the WebSocket** (a frame is one small packet of data on that open line):
+
+```text title="WebSocket frames"
+client → server:  { type: "send",  clientMsgId: "uuid-abc",
+                    conversationId: "c42", text: "hi!" }
+
+server → client:  { type: "ack",   clientMsgId: "uuid-abc",
+                    serverMsgId: "m-991", seq: 105 }        // "got it, it's message #105"
+
+server → client:  { type: "message", conversationId: "c42",
+                    seq: 105, senderId: "u1", text: "hi!" }  // delivered to the recipient
+
+client → server:  { type: "typing", conversationId: "c42" }  // ephemeral, never stored
+```
+
+**3. Regular HTTP endpoints** for everything that isn't real-time:
+
+```http title="HTTP API"
+GET   /conversations/{id}/messages?cursor=xyz&limit=50
+      → scroll back through history (cursor-based pagination — the cursor
+        is an opaque bookmark saying "continue from message #55")
+
+POST  /conversations/{id}/read      → body: { upToSeq: 105 }  // mark read
+POST  /groups                       → { name, memberIds[] }   // create group
+```
+
+<Callout type="info">
+**Jargon check — WebSocket vs polling.** *Polling* means the app asks the server "any new messages?" every few seconds — like a kid asking "are we there yet?" on repeat. It wastes work and adds delay. A *WebSocket* keeps one line open so the server can push the message the instant it arrives. Tradeoff: open lines are cheap per-line but the server must hold millions of them, and it must now *remember* who is connected — that's the price we pay in section 5.
+</Callout>
+
+## 5. Data model
+
+**`users`**
+
+| Field | Notes |
+|---|---|
+| user_id | primary key |
+| name, avatar_url | profile basics |
+| last_seen_at | for "last seen" display |
+
+**`conversations`**
+
+| Field | Notes |
+|---|---|
+| conversation_id | primary key |
+| type | "direct" or "group" |
+| name | group name (null for 1:1) |
+| last_seq | the highest sequence number handed out so far — the heart of ordering |
+
+**`conversation_members`**
+
+| Field | Notes |
+|---|---|
+| conversation_id + user_id | composite key |
+| role | member / admin |
+| last_read_seq | "I have read up to message #98" — this one number powers read receipts and unread counts |
+
+**`messages`** — the big table, keyed by conversation + sequence
+
+| Field | Notes |
+|---|---|
+| conversation_id | **partition key** — all messages of one chat live together |
+| seq | sequence number within the conversation — sort key |
+| message_id | globally unique server ID |
+| client_msg_id | the sender's own UUID, kept for deduplication |
+| sender_id, text, sent_at | the content |
+
+**`inbox`** (per-user undelivered queue)
+
+| Field | Notes |
+|---|---|
+| user_id | partition key |
+| conversation_id, seq | pointer to the waiting message |
+
+This is the monitor's **tray for absent students** — rows are written when a recipient can't be reached, and deleted once their device confirms delivery.
+
+**Session registry (in Redis, not the database):**
+
+```text title="Session registry"
+session:u42  →  { server: "chat-07", deviceId: "phone", connectedAt: ... }   TTL 60s
+```
+
+Redis (a very fast in-memory data store) holds the **seating chart**: which user is currently connected to which chat server. It has a short TTL (time-to-live — the entry auto-deletes unless refreshed) so a crashed server's stale entries vanish on their own.
+
+<Callout type="warn">
+Why key messages by `conversation_id + seq` instead of by time? Because "give me the last 50 messages of chat c42" is *the* query this system runs billions of times a day. With this key, all of a conversation's messages sit next to each other on one partition, in order — one cheap sequential read. Design for the access pattern, not for tidy normalization.
+</Callout>
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    C1[Phone A] --> LB[Load Balancer]
+    C2[Phone B] --> LB
+    C3[Laptop B] --> LB
+    LB --> S1[Chat Server 1]
+    LB --> S7[Chat Server 7]
+    S1 <--> R[(Redis:\nsession registry\n+ pub/sub)]
+    S7 <--> R
+    S1 --> MS[(Message Store:\nCassandra-style,\npartitioned by chat)]
+    S7 --> MS
+    S1 --> PN[Push Service\nAPNs / FCM]
+    MS -.history via HTTP.-> API[History API]
+```
+
+The pieces:
+
+- **Chat servers** are *stateful* — unusual! Most web servers are stateless (any server can handle any request). Here, each server holds real open WebSocket connections, so "which server is user B on?" is a question that matters. The Redis registry answers it.
+- **Message store** holds all history, partitioned by conversation.
+- **Push service** talks to APNs (Apple Push Notification service) and FCM (Firebase Cloud Messaging, for Android) — the *only* way to reach a phone whose app is closed, because only Apple and Google are allowed to keep a permanent line open to the device.
+
+**One message's journey — A sends "hi!" to B:**
+
+1. A's phone sends a `send` frame over its WebSocket to **Chat Server 1** (wherever A happens to be connected).
+2. Server 1 checks A is actually a member of conversation c42.
+3. Server 1 asks the conversation's sequencer for the next number → **seq 105** — and **writes the message to the store**. Only *now* does it ack A ("sent" — single tick).
+4. Server 1 looks up B in the Redis registry → "B is on Server 7, laptop also on Server 7."
+5. Server 1 publishes the message to Server 7 (via Redis pub/sub or a direct connection). Server 7 pushes it down B's two WebSockets.
+6. B's phone sends back a delivery ack → this flows to A → A sees "delivered" (double tick).
+7. B opens the chat, the app sends `read up to seq 105` → A sees "read."
+8. If step 4 had found *no* registry entry (B offline): write a row to B's **inbox** and fire a push notification instead. The tray, not the desk.
+
+Write-then-ack in step 3 is the durability promise: the moment A sees one tick, the message is safely on disk. If we acked first and wrote after, a crash in between would silently eat the message.
+
+## 7. Deep dives
+
+### a) Message ordering — why client clocks lie
+
+It's tempting to sort messages by the phone's timestamp. Don't. Phone clocks drift, users change time zones, some people set their clock 5 minutes fast on purpose, and two phones almost never agree to the millisecond. If A's clock is 30 seconds ahead of B's, B's *reply* can carry an earlier timestamp than A's *question* — and the conversation renders backwards.
+
+The fix: **the server assigns a per-conversation sequence number.** The first message in a chat is seq 1, the next seq 2, forever. One authority (the server handling that conversation) numbers the notes, exactly like the class monitor. Timestamps are still stored — but only for *display* ("sent at 9:41 PM"), never for *ordering*.
+
+```mermaid
+sequenceDiagram
+    participant A as Phone A
+    participant S as Chat Server
+    participant B as Phone B
+    A->>S: send "Dinner?" clock says 21:00:30
+    S->>S: assign seq 105, store
+    S-->>A: ack seq 105
+    S->>B: deliver seq 105
+    B->>S: send "Yes!" clock says 21:00:05
+    S->>S: assign seq 106, store
+    S->>B: ack seq 106
+    S->>A: deliver seq 106
+    Note over A,B: Clocks disagree, but 105 before 106 — everyone renders the same order
+```
+
+Sequence numbers give a second superpower: **gap detection.** If B's phone has seq 104 and suddenly receives seq 107, it *knows* 105 and 106 are missing and can fetch them from the history API. Timestamps can never tell you something is missing.
+
+Tradeoff: someone must hand out numbers without duplicates, which means per-conversation writes funnel through one sequencer (an atomic counter in Redis, or the DB's own counter). For one conversation that's fine — even a hyperactive group produces a few messages per second. It only hurts for mega-channels (see the hot-partition problem in section 8).
+
+### b) Routing across chat servers — A is on server 1, B is on server 7
+
+With 400+ chat servers, the sender and recipient are almost never on the same machine. Server 1 needs to find Server 7. Two common answers:
+
+**Option 1 — registry lookup + direct delivery.** Server 1 reads `session:B` from Redis, sees "chat-07," and sends the message straight to Server 7 (over an internal connection or a Redis pub/sub channel that only Server 7 subscribes to). Precise, minimal traffic.
+
+**Option 2 — broadcast pub/sub.** Every server subscribes to a shared channel; Server 1 publishes "message for B," and whichever server holds B's connection delivers it, everyone else ignores it. Simpler — no registry needed for routing — but every server processes every message, which stops scaling long before 300k msg/sec.
+
+```mermaid
+flowchart LR
+    S1[Chat Server 1\nholds user A] -->|1. where is B?| R[(Redis registry)]
+    R -->|2. chat-07| S1
+    S1 -->|3. forward msg| S7[Chat Server 7\nholds user B]
+    S7 -->|4. push on WebSocket| B[Phone B]
+```
+
+Most large systems use option 1, or a hybrid: pub/sub *channels per user or per server* so publishes are targeted, not broadcast. Slack has publicly described a similar shape — stateful "channel servers" plus a routing layer that knows where each client's persistent connection lives.
+
+### c) Offline delivery — the tray, the push, the sync
+
+Three cooperating mechanisms:
+
+1. **Inbox write.** No registry entry for B → append `user: B, conversation: c42, seq: 105` to the inbox table. Durable; survives anything.
+2. **Push notification.** Ask APNs/FCM to show "A: hi!" on B's lock screen. Crucial honesty check: the push is a *doorbell, not the mail*. Pushes can be delayed, throttled, or dropped by the OS — they are best-effort. The inbox is the truth; the push just says "come check."
+3. **Sync on reconnect.** B opens the app → WebSocket connects → registry updated → client says "my latest is seq 104 in c42" → server drains the inbox / reads everything after 104 from the store → pushes it all down → client acks → inbox rows deleted.
+
+**Multi-device sync falls out of the same design for free.** Each *device* keeps its own "synced up to seq N" cursor per conversation. B's phone might be at 105 while B's laptop, asleep all day, is at 88. When the laptop wakes, it syncs 89→105 exactly like an offline user coming back. One more rule: messages B *sends* from the phone must also be delivered *to B's own laptop* — you fan out to all of the user's sessions, not just to other people.
+
+### d) Group fanout — the write amplification problem
+
+A message to a 500-member group is one write... that must reach 500 inboxes and screens. This multiplication is called **write amplification** or **fanout** — one action ballooning into many. At 300k msg/sec with big groups, fanout is where chat systems melt. Two strategies:
+
+<CompareDiagrams>
+<CompareCol label="Fanout on write — small groups">
+
+```mermaid
+flowchart TB
+    M[1 message\nto group of 8] --> F[Fanout worker]
+    F --> I1[Inbox u1]
+    F --> I2[Inbox u2]
+    F --> I3[Inbox u3]
+    F --> I4[...u4 to u8]
+```
+
+Store once, then push/inbox-write **per member** immediately. Delivery is instant and reads are cheap. Cost: 8 writes per message — fine for 8, painful for 50,000.
+
+</CompareCol>
+<CompareCol label="Fanout on read — huge channels">
+
+```mermaid
+flowchart TB
+    M[1 message\nto 50k channel] --> T[(Channel timeline\nstored ONCE)]
+    U1[Member opens app] -->|pulls new msgs| T
+    U2[Member opens app] -->|pulls new msgs| T
+```
+
+Store the message **once** in the conversation's timeline. Members *pull* new messages when they connect or open the channel; only currently-online members get a live push. Cost: nothing at write time; reads do slightly more work.
+
+</CompareCol>
+</CompareDiagrams>
+
+Real systems use both, switched by group size: fanout-on-write below some threshold (say, a few hundred members), fanout-on-read above it. Notice this is the same push-vs-pull tradeoff as a social media feed (the celebrity problem) — chat groups are just feeds with fewer readers. Discord operates giant servers this way, and their engineering blog on storing **trillions of messages** (migrating Cassandra → ScyllaDB, both wide-column stores partitioned by channel) is the best public read on message storage at this scale.
+
+## 8. What breaks and how we handle it
+
+**A chat server dies and drops 200,000 connections.** All 200k clients notice within seconds and try to reconnect *at once* — a **reconnect storm** (also called a thundering herd) that can knock over the next server too. Fix: clients reconnect with **exponential backoff plus jitter** — wait 1s, then 2s, 4s, 8s... each with a random extra delay so 200k phones don't all dial back in the same instant. On reconnect, the sync-from-seq flow (deep dive c) replays anything missed. No messages are lost — only liveness pauses.
+
+**Stale session registry.** Server 7 crashed, but Redis still says B is on chat-07 — messages get routed into a void. Fix: registry entries carry a short **TTL** and servers refresh them with heartbeats every ~30s. A dead server stops heartbeating, its entries expire within a minute, and routing falls back to the offline path (inbox + push). Delivery to that user degrades to "slightly delayed," never "lost."
+
+**Push notifications are late or dropped.** APNs/FCM offer no hard guarantees. Because the inbox is the source of truth, a lost push only means the user finds out when they next open the app. Never make correctness depend on a push arriving.
+
+**Duplicate messages on retry.** A sends, the server writes and acks — but the ack is lost in a network blip. A's phone, seeing no ack, retries. Without protection the message stores twice and B sees "hi!" "hi!". Fix: the **client-generated `clientMsgId`** (a UUID minted on the phone). On retry the ID is identical; the server sees it already stored and just re-acks. This turns *at-least-once delivery* (retry until acked — may duplicate) into *effectively exactly-once* via deduplication. True network-level exactly-once doesn't exist; at-least-once + dedupe is how everyone fakes it.
+
+**Hot conversation partition.** One 100k-member announcement channel puts all its messages on a single partition and its seq counter on a single sequencer — that partition glows red-hot while thousands sit idle. Mitigations: fanout-on-read for big groups (already helps), rate-limit posting in mega-channels (many real products literally slow you down in huge groups), and time-bucket the partition key — `conversation_id + week` — so one endless channel spreads across partitions over time. Discord's blogs describe exactly this class of hot-partition pain in Cassandra and how bucketing helped.
+
+## 9. Tradeoffs and alternatives
+
+**WebSocket vs long polling vs SSE:**
+
+| | WebSocket | Long polling | SSE |
+|---|---|---|---|
+| How it works | One line, open both ways | Ask and *wait*; server answers when there's news; repeat | One open line, server→client only |
+| Latency | Best — instant push | Good, small gaps between polls | Good for receiving |
+| Server cost | Millions of held connections + session state | Repeated requests, more overhead | Held connections; sends still need HTTP |
+| When it wins | Real chat at scale | Fallback for networks/proxies that block WebSockets | Feeds that are read-mostly, like live scores |
+
+Serious chat apps use WebSockets with long polling as a fallback. SSE (Server-Sent Events — a one-way push channel over plain HTTP) suits notifications more than conversations.
+
+**Store-and-forward vs end-to-end encryption.** Everything above is *store-and-forward*: the server reads and stores plaintext, which enables server-side search, and new devices can download full history. With **E2EE** (end-to-end encryption — only sender and recipient hold the keys; the server relays sealed envelopes it cannot open), you gain real privacy but the server can no longer search messages, moderate content, or hand history to a new device — history must sync device-to-device or via encrypted backups. Signal and WhatsApp accepted those costs; Slack, being a workplace tool where search *is* the product, did not. There's no free lunch — pick per product.
+
+**Cassandra-style wide-column vs sharded SQL for messages.** Wide-column stores (Cassandra, ScyllaDB, HBase — data grouped into wide partitioned rows) are built for exactly this shape: append-heavy writes, reads of "recent rows in one partition," easy horizontal scale. Downsides: no joins, no transactions across partitions, eventual-consistency sharp edges. Sharded Postgres/MySQL (split by conversation_id) also genuinely works — simpler mental model, real transactions inside a shard — until resharding and per-shard hot spots become your part-time job. Discord's trillions-of-messages journey is the wide-column poster child; plenty of successful chat products run on sharded SQL and never blog about it because it's boring — boring is a feature.
+
+**Push fanout vs pull for groups.** Covered in deep dive (d): push = instant but write-amplified; pull = cheap writes but read-time work. The honest answer is a size-based hybrid, and stating the threshold *is* the interview answer.
+
+<Callout type="success">
+A humbling public fact worth knowing: WhatsApp famously ran a service with hundreds of millions of users on a **tiny engineering team** (famously ~50 engineers around the 2014 acquisition, per widely published accounts), largely thanks to Erlang — a language built for holding millions of cheap concurrent connections. Great architecture choices can replace entire departments.
+</Callout>
+
+## 10. Final architecture summary
+
+- **WebSockets, not polling** — a phone line held open so the server can push instantly; the cost is stateful servers.
+- **Session registry in Redis** — the seating chart: user → server, heartbeat-refreshed, TTL-expired.
+- **Write, then ack, then route** — durability first; "sent" means "on disk."
+- **Per-conversation server-assigned sequence numbers** — ordering and gap detection; client clocks are only decoration.
+- **Inbox + push + sync-on-reconnect** — the offline story; push is the doorbell, the inbox is the mail.
+- **Per-device sync cursors** — multi-device support is just "everyone is sometimes offline."
+- **Hybrid group fanout** — write-fanout for small groups, read-pull for huge ones.
+- **Wide-column message store partitioned by conversation** — with time-bucketing for endless hot channels.
+- **Client message IDs for dedupe** — at-least-once delivery made safe.
+- **Presence and typing are ephemeral** — broadcast to online members, never stored; losing a typing indicator costs nothing.
+
+```mermaid
+flowchart TB
+    A[Phone A] --> LB[Load Balancer]
+    B[Phone B] --> LB
+    L[Laptop B] --> LB
+    LB --> CS1[Chat Server 1]
+    LB --> CS7[Chat Server 7]
+    CS1 <--> REG[(Redis:\nsessions + seq\n+ pub/sub)]
+    CS7 <--> REG
+    CS1 --> DB[(Message Store\nby conversation_id + seq)]
+    CS7 --> DB
+    CS1 --> INBOX[(Per-user inbox\noffline queue)]
+    CS1 --> PUSH[Push Service] --> FCM[APNs / FCM] --> B
+    HIST[History API\ncursor pagination] --> DB
+    A -.scroll back.-> HIST
+```
+
+## 11. Interview tips
+
+Interviewers use chat design to test whether you understand *stateful* real-time systems. They reliably probe:
+
+1. **"How do you guarantee order?"** Say "server-assigned per-conversation sequence numbers" and explain *why* client timestamps fail — clock drift, time zones. Bonus points for gap detection ("seq 104 then 107 means fetch 105–106"). Sorting by timestamp is the classic trap answer.
+2. **"Exactly-once or at-least-once?"** The mature answer: at-least-once delivery + client-generated dedupe IDs = effectively exactly-once. Claiming true exactly-once over an unreliable network signals you haven't hit this in practice.
+3. **"A is on server 1, B is on server 7 — how does the message cross?"** This is the session-registry question. Name the Redis lookup, the forward to the right server, and what happens when the entry is stale (TTL + heartbeats + fallback to the offline path).
+4. **"Walk me through offline."** Show all three legs: durable inbox, best-effort push ("doorbell, not mail"), and sync-from-last-seq on reconnect. Explicitly saying push is unreliable earns real credit.
+5. **"Now make the group 100,000 people."** They're testing whether you know write fanout stops scaling. Give the hybrid: fanout-on-write small, fanout-on-read big, plus rate limits and partition bucketing for hot channels.
+6. **State the tick meanings precisely.** Sent = stored on the server. Delivered = acked by the recipient's device. Read = recipient's `last_read_seq` moved past it. Muddling these three suggests muddled thinking about the whole flow.
+
+Anchor with public examples — Discord's trillions-of-messages storage blog, Slack's architecture talks, WhatsApp's small-team Erlang story — and always say "based on their public engineering blogs," never pretend to know internals.
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design Live Location Tracking — high-frequency updates, Uber-style." href="/docs/module-14/18-live-location" />
+</Cards>

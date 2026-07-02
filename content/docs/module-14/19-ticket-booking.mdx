@@ -1,0 +1,577 @@
+---
+title: "Design a Ticket Booking System"
+description: "Seat holds, oversell prevention, and surviving the moment 1 million fans hit Buy at once."
+---
+
+*This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
+
+## 1. What are we building?
+
+A ticket booking system sells seats for things that happen at a fixed time
+and place — movies, concerts, trains, flights. A user browses events, opens
+a seat map, picks a seat, pays, and gets a ticket. The one unbreakable rule:
+**a seat must never be sold twice.** Two people holding tickets for the same
+chair at the same show is the worst possible failure — worse than being slow,
+worse than being down.
+
+**Class-2 analogy:** Imagine a school play with numbered chairs. The teacher
+has a simple rule: if you want chair number 7, you put your **name tag** on
+it, and then you have **5 minutes** to run home and get money. While your tag
+is on the chair, nobody else can put theirs on it. If you don't come back in
+5 minutes, the teacher removes your tag and the chair is free again. And the
+teacher's golden rule, never broken: **two name tags never go on one chair.**
+
+That's the whole system. The name tag is a *hold*. The 5-minute timer is a
+*hold expiry*. The teacher checking "is there already a tag here?" before
+letting you place yours is *locking*. Everything else in this lesson is just
+making the teacher work when a million kids rush the chairs at once.
+
+## 2. Requirements
+
+A good interview starts by pinning down the rules of the game:
+
+> **You:** "Are seats assigned — like a numbered chair — or general
+> admission, where we just sell N tickets and everyone stands anywhere?"
+>
+> **Interviewer:** "Support both. Assigned seats for cinema and trains,
+> general admission for a standing concert."
+>
+> **You:** "When a user picks a seat, do we hold it while they pay?"
+>
+> **Interviewer:** "Yes. Hold it for 5–10 minutes. If they don't pay, it
+> goes back on sale."
+>
+> **You:** "How much oversell can we tolerate? Airlines famously overbook
+> on purpose."
+>
+> **Interviewer:** "For this design: **zero**. Never sell the same seat
+> twice. Deliberate overbooking is a business policy layered on top, not a
+> bug we allow."
+>
+> **You:** "How big are the traffic spikes?"
+>
+> **Interviewer:** "Big. A famous concert on-sale: 1 million users show up
+> in minutes for 50,000 seats. Think Ticketmaster on-sales or IRCTC's
+> tatkal opening."
+>
+> **You:** "So for the booking path itself, I'll choose **consistency over
+> availability** — I'd rather show a user an error than double-sell a seat.
+> But browsing seat maps can be slightly stale. OK?"
+>
+> **Interviewer:** "Exactly right."
+
+**Functional requirements:**
+
+- Browse events and shows, view seat maps
+- Hold a seat (or N general-admission tickets) for 5–10 minutes
+- Pay and confirm the booking
+- Cancel a booking; expired holds release automatically
+- Both assigned seats and general-admission counters
+
+**Non-functional requirements:**
+
+- **Zero oversell** — the hard constraint everything else bends around
+- **Consistency over availability** for the write path (booking a seat)
+- Availability and speed for the read path (browsing) — stale by a few
+  seconds is fine
+- Survive on-sale spikes 100–1000x normal traffic
+- Payment must be **exactly-once** in effect: never charge twice, never
+  charge without a ticket (or refund fast if it happens)
+
+## 3. Scale estimation
+
+Do this arithmetic out loud — it drives every design choice.
+
+**Catalog size:**
+
+- 10,000 venues × ~5 shows/day = 50,000 shows per day
+- Average 500 seats per show → 25 million seat records per day
+- A seat-status row is small (~200 bytes): 25M × 200 B = **5 GB/day** of
+  seat state. Bookings and payments add a few GB more. Storage is easy —
+  this is not a storage problem.
+
+**Normal traffic:**
+
+- 5 million bookings/day ÷ 86,400 seconds ≈ **~60 bookings/sec** average,
+  maybe 300/sec at evening peak. Any decent database handles this.
+
+**The on-sale spike — the real problem:**
+
+- 1,000,000 users arrive for **50,000 seats** in ~10 minutes.
+- 1M users ÷ 600 seconds ≈ **1,700 arrivals/sec**, all refreshing the same
+  seat map, all trying to grab the same few hundred "good" seats.
+- Notice: only 50,000 can ever succeed. **95% of that traffic is guaranteed
+  to fail.** Our job is to make it fail politely and cheaply, without
+  crushing the database that the winning 5% needs.
+
+**Read : write ratio on seat maps:**
+
+- Every user views the seat map many times (refresh, refresh, refresh) but
+  books at most once. Easily **100:1 reads to writes**, and during a spike
+  more like 1000:1. Conclusion: seat-map reads must come from cache, and
+  the database is reserved for the moment of truth — the hold and the
+  confirm.
+
+## 4. API design
+
+Five core endpoints:
+
+```http title="API design"
+GET  /shows?city=...&date=...            → list shows (cached, paginated)
+GET  /shows/{showId}/seats               → seat map with statuses (cached, ~2–5s stale OK)
+POST /shows/{showId}/holds               → hold seats
+POST /bookings                           → confirm a hold + pay
+DELETE /bookings/{bookingId}             → cancel
+```
+
+**Create hold:**
+
+```json
+POST /shows/sh_991/holds
+{ "seatIds": ["A7", "A8"], "userId": "u_123" }
+
+→ 201 { "holdId": "h_555", "expiresAt": "2026-07-02T20:15:00Z" }
+→ 409 { "error": "SEAT_TAKEN", "seats": ["A7"] }   // someone beat you to it
+```
+
+The response always tells the client *when the hold dies*, so the app can
+show a countdown timer — the same timer you see on IRCTC and Ticketmaster.
+
+**Confirm booking:**
+
+```json
+POST /bookings
+Idempotency-Key: idem_abc123
+{ "holdId": "h_555", "paymentToken": "tok_..." }
+
+→ 201 { "bookingId": "b_777", "status": "CONFIRMED" }
+→ 410 { "error": "HOLD_EXPIRED" }   // took too long — seat is back on sale
+```
+
+The **idempotency key** is a unique receipt number the client generates
+once per attempt — so if the network drops and the app retries, doing it
+twice counts only once. Without it, a retry could charge the card twice.
+
+**What happens when a hold expires:** nothing the user does — the system
+flips the seats back to AVAILABLE (Section 7a explains exactly how), and
+any later confirm with that holdId gets `410 HOLD_EXPIRED`. The user starts
+over. Annoying, but safe.
+
+## 5. Data model
+
+```text title="Data model"
+events        (event_id, name, category)
+shows         (show_id, event_id, venue_id, starts_at, mode)   -- mode: ASSIGNED | GENERAL
+seats         (seat_id, venue_id, row, number)                 -- physical layout, rarely changes
+
+seat_status   (show_id, seat_id, status, hold_id, version)
+              -- status: AVAILABLE | HELD | BOOKED
+              -- version: integer for optimistic locking
+              -- UNIQUE (show_id, seat_id)          ← the last line of defense
+
+holds         (hold_id, show_id, user_id, seat_ids[], expires_at, status)
+bookings      (booking_id, hold_id, user_id, show_id, seat_ids[], status, idempotency_key UNIQUE)
+payments      (payment_id, booking_id, provider_ref, amount, status)
+
+ga_inventory  (show_id, total, remaining)                      -- general admission counter
+```
+
+Three things to say out loud in an interview:
+
+1. **`UNIQUE (show_id, seat_id)` on seat_status** — there is exactly ONE
+   row per seat per show, and all state transitions happen on that one row.
+   Even if every lock, cache, and service has a bug, two BOOKED records for
+   the same seat **cannot physically exist**. This constraint is the last
+   line of defense; everything else is performance optimization on top.
+2. **`version` column** — a counter that goes up on every change, used for
+   optimistic locking (Section 7b).
+3. **`idempotency_key UNIQUE` on bookings** — the database itself rejects a
+   duplicate confirm, even if two retries race.
+
+<Callout type="info">
+Notice the pattern: the two hardest guarantees in the system — no double
+seat, no double booking — are both enforced by **unique constraints**, not
+by application code. Databases are very good at "only one of these may
+exist." Lean on that.
+</Callout>
+
+## 6. High-level design
+
+```mermaid
+flowchart TB
+    C[Clients\nweb + mobile] --> CDN[CDN + Cache\nseat maps, show lists]
+    C --> WR[Waiting Room\nonly during on-sales]
+    WR --> BK[Booking Service]
+    CDN --> BK
+    BK --> R[(Redis\nholds with TTL)]
+    BK --> DB[(Seat Inventory DB\nsource of truth)]
+    BK --> PAY[Payment Service\nStripe, Razorpay, etc]
+    BK --> Q[Queue\nconfirmations, emails]
+    Q --> N[Notification Workers\ntickets, emails, SMS]
+    SW[Sweeper Job\nreleases dead holds] --> DB
+```
+
+**Happy-path booking, step by step:**
+
+1. User browses shows and opens a seat map — served from **CDN/cache**, a
+   few seconds stale, database untouched.
+2. User taps seat A7 → `POST /holds`. The booking service does the real
+   check against the **source of truth** (DB row or Redis hold — Section
+   7b compares) and flips A7 to HELD with a 7-minute expiry.
+3. Client shows a countdown. User enters card details.
+4. `POST /bookings` with an idempotency key → booking service verifies the
+   hold is still alive, creates a booking row, calls the **payment
+   service**.
+5. Payment succeeds → seat flips HELD → BOOKED, booking → CONFIRMED, and a
+   message goes on the **queue** so workers send the ticket email — that
+   part can be async because the seat is already safe.
+6. If the user walks away, the hold's expiry fires and A7 quietly returns
+   to AVAILABLE. Nobody sold it twice; nobody lost it forever.
+
+The cache serves the crowd. The database serves the truth. Keep those two
+jobs separate and the design mostly writes itself.
+
+## 7. Deep dives
+
+### 7a. The seat hold state machine
+
+Every seat, for every show, is in exactly one of three states:
+
+```mermaid
+stateDiagram-v2
+    [*] --> AVAILABLE
+    AVAILABLE --> HELD: user creates hold
+    HELD --> AVAILABLE: hold expires or user cancels
+    HELD --> BOOKED: payment confirmed
+    BOOKED --> AVAILABLE: booking cancelled or refunded
+```
+
+The dangerous arrow is **HELD → AVAILABLE on expiry**, because nobody
+clicks a button to make it happen — the system must do it by itself. Two
+mechanisms, and production systems use **both**:
+
+- **TTL** (time-to-live — an automatic self-destruct timer on a piece of
+  data). A Redis key `hold:sh_991:A7` with `EX 420` simply vanishes after
+  7 minutes. Fast and automatic.
+- **Sweeper job** — a small background task that runs every ~30 seconds:
+  `UPDATE seat_status SET status='AVAILABLE' WHERE status='HELD' AND
+  hold expired`. This is the safety net for holds that only live in the
+  database, or when Redis and DB disagree.
+
+And one rule that costs nothing but saves everything: the confirm step
+**re-checks the expiry timestamp** before flipping to BOOKED. Never trust
+that "the expiry cleanup must have run." Check `expires_at > now()` in the
+same statement that does the transition.
+
+### 7b. Two users click the same seat at the same millisecond
+
+This is *the* question of this design. Ravi and Meena both tap A7 within
+the same millisecond. Exactly one may win. Three honest options:
+
+<CompareDiagrams>
+<CompareCol label="Pessimistic locking — lock first, ask questions later">
+
+```mermaid
+flowchart TB
+    R1[Ravi: SELECT A7\nFOR UPDATE] --> L[Row locked\nby Ravi]
+    M1[Meena: SELECT A7\nFOR UPDATE] --> W[Meena WAITS\nfor the lock]
+    L --> R2[Ravi checks status\nsets HELD, commits]
+    R2 --> W2[Lock released]
+    W2 --> M2[Meena reads: HELD\ngets SEAT_TAKEN]
+```
+
+</CompareCol>
+<CompareCol label="Optimistic locking — everyone tries, DB picks one winner">
+
+```mermaid
+flowchart TB
+    R1[Ravi: UPDATE A7 to HELD\nWHERE status = AVAILABLE] --> D[(DB applies\none at a time)]
+    M1[Meena: same UPDATE] --> D
+    D --> R2[Ravi: 1 row updated\nWINS]
+    D --> M2[Meena: 0 rows updated\nSEAT_TAKEN]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+**Option 1 — Pessimistic locking.** `SELECT ... FOR UPDATE` means "give me
+this row and make everyone else wait until I'm done." It's like the teacher
+physically holding the chair while one child decides. Simple to reason
+about, impossible to get wrong — but under a spike, thousands of requests
+queue up behind the lock, connections pile up, and the database chokes.
+
+**Option 2 — Optimistic locking.** Don't lock at all. Just run a
+*conditional update*:
+
+```sql
+UPDATE seat_status
+SET status = 'HELD', hold_id = 'h_555', version = version + 1
+WHERE show_id = 'sh_991' AND seat_id = 'A7'
+  AND status = 'AVAILABLE';        -- the condition IS the lock
+```
+
+The database executes updates on one row one at a time, so exactly one
+request matches `status = 'AVAILABLE'` and updates 1 row (the winner);
+everyone else updates 0 rows and gets SEAT_TAKEN instantly — no waiting.
+The `version` column serves the same purpose for read-then-write flows:
+"update only if version is still what I read." Losers fail fast instead of
+queueing. This is usually the right default for seat maps.
+
+**Option 3 — Redis holds with TTL.** Do the fight in Redis instead:
+`SET hold:sh_991:A7 u_123 NX EX 420`. `NX` means "only if the key does
+not already exist" — atomic, one winner — and `EX 420` is the built-in
+7-minute self-destruct. Blazing fast (~100k+ ops/sec on one node), keeps
+hold churn off the database entirely. The catch: Redis is memory-first —
+if it crashes, holds can vanish (seats look free too early) and you must
+still write BOOKED to the durable database at confirm time, with the
+unique constraint catching any disagreement.
+
+| | Pessimistic (FOR UPDATE) | Optimistic (conditional update) | Redis TTL holds |
+|---|---|---|---|
+| Losers experience | wait, then fail | fail instantly | fail instantly |
+| Spike behavior | lock queue, DB pain | good | best |
+| Durability of holds | full (it's the DB) | full | weak — Redis can lose them |
+| Free expiry | no — need sweeper | no — need sweeper | yes — TTL built in |
+| Complexity | lowest | low | medium (two systems to reconcile) |
+| Good for | low contention, internal tools | the sensible default | huge on-sales |
+
+The losing request, in sequence form (optimistic case):
+
+```mermaid
+sequenceDiagram
+    participant Meena
+    participant API as Booking Service
+    participant DB as Seat DB
+    Meena->>API: POST /holds seat A7
+    API->>DB: UPDATE ... WHERE status = AVAILABLE
+    DB-->>API: 0 rows updated
+    API-->>Meena: 409 SEAT_TAKEN + fresh seat map
+    Note over Meena: UI instantly suggests A9, B7 nearby
+```
+
+That last note matters for product: a fast, graceful "taken — here are
+neighbors" turns a race loss into a two-second detour instead of rage.
+
+**General admission is easier:** no seat map, just a counter. One atomic
+decrement with a floor:
+
+```sql
+UPDATE ga_inventory SET remaining = remaining - 2
+WHERE show_id = 'sh_991' AND remaining >= 2;   -- never go negative
+```
+
+0 rows updated = sold out. Or in Redis, `DECRBY` then check for a negative
+result and increment back. Either way the invariant is the same as chairs:
+**inventory never goes below zero.**
+
+### 7c. Payment vs inventory — money and seats must agree
+
+Order of operations is everything: **hold the seat first, THEN charge the
+card.** Never the reverse — taking money for a seat you might not have is
+far worse than holding a seat you might not sell.
+
+But payments are slow (seconds) and involve an outside company, so ugly
+timing gaps appear:
+
+**Gap 1 — payment succeeded, our confirm crashed.** The payment provider
+charged the card, then our server died before flipping the seat to BOOKED.
+Fixes, layered:
+
+- Payment providers send **webhooks** (an automatic callback message —
+  "payment X succeeded") and retry them until acknowledged. Our webhook
+  handler finishes the booking.
+- A **reconciliation job** (a periodic auditor that compares two lists)
+  runs every few minutes: fetch recent payments from the provider, compare
+  with our bookings table, repair any "paid but not confirmed" orphans —
+  confirm the booking if the hold is still valid, refund otherwise.
+
+**Gap 2 — the payment webhook arrives AFTER the hold expired.** User's
+card was slow to authorize; by the time "success" reaches us, A7 already
+went back to AVAILABLE — and maybe someone else booked it. We cannot
+un-sell the new owner. The only honest answer: **automatic refund**, an
+apology, and ideally a short "priority window" to pick another seat. This
+path must be built, tested, and monitored — it *will* happen at scale.
+
+**Gap 3 — the double webhook.** Providers deliver webhooks *at least
+once*, meaning duplicates are normal, not a bug. Our confirm must be
+**idempotent**: the `idempotency_key UNIQUE` constraint on bookings means
+the second delivery hits a duplicate-key error, we return the existing
+booking, and nothing double-fires.
+
+```mermaid
+flowchart TB
+    H[Seat HELD] --> P[Charge card]
+    P -->|success in time| B[Seat BOOKED\nticket issued]
+    P -->|success too late| RF[Auto refund\napology + retry window]
+    P -->|failure| A[Hold released\nseat AVAILABLE]
+    REC[Reconciliation job\nevery few minutes] -.repairs orphans.-> B
+    REC -.-> RF
+```
+
+### 7d. The on-sale spike — 1 million fans, 50,000 seats
+
+Brute force dies here. The pattern the industry converged on (Ticketmaster
+has described theirs publicly; vendors like Queue-it sell it as a product)
+is the **virtual waiting room**:
+
+```mermaid
+flowchart LR
+    F[1M fans] --> WR[Waiting Room\nyou are number 41,235 in line]
+    WR -->|controlled drip\nfew thousand at a time| BK[Booking Service]
+    BK --> DB[(Seat DB\nsees calm traffic)]
+    F -->|meanwhile| CDN[Cached seat map\nupdated every few seconds]
+```
+
+How it works:
+
+1. Before the on-sale, arriving users land in a lightweight **queue page**
+   — just a token and a position number, served almost statically. Holding
+   a million people on this page is cheap.
+2. Positions are randomized among everyone who arrived before the start
+   (so bots gain nothing by hammering refresh at 09:59:59), then it's
+   first-come-first-served.
+3. The waiting room **drips** users into the real booking flow at a rate
+   the database can handle — say 2,000 at a time. Each admitted user gets
+   a short-lived access token the booking service requires.
+4. Everyone still waiting watches a **cached seat map** — regenerated
+   every few seconds and pushed to the CDN, so a million viewers cost the
+   database one query per refresh cycle, not a million.
+
+The insight: you cannot make the database 1000x faster, but you can make
+the crowd arrive 1000x slower — without anyone losing their place. IRCTC's
+tatkal opening (10 AM, when next-day train quota unlocks for all of India)
+is the same shape of problem, publicly famous for exactly this stampede.
+
+<Callout type="warn">
+A waiting room protects fairness and infrastructure, but it does NOT
+replace locking. The drip reduces contention; the conditional update and
+the unique constraint still decide every individual seat. Layers, not
+substitutes.
+</Callout>
+
+## 8. What breaks and how we handle it
+
+- **The hold-expiry job dies.** Holds stop being released; seats pile up
+  stuck in HELD and the show looks sold out while chairs sit empty. Fix:
+  belt and suspenders — Redis TTL expires holds automatically even with
+  the sweeper down, the sweeper repairs the DB when it returns, and the
+  confirm path re-checks `expires_at` itself. Alert on "HELD older than
+  2x hold duration" — that metric should always be near zero.
+- **The payment provider sends the same webhook twice.** Normal at-least-
+  once behavior. The `idempotency_key UNIQUE` constraint makes the second
+  delivery a no-op that returns the existing booking. No double ticket, no
+  double email.
+- **The cache shows a stale seat map.** A user taps a seat that was booked
+  4 seconds ago. That's fine *by design*: the cache is for browsing, never
+  for truth. The hold request performs the real check, and the user gets a
+  fast SEAT_TAKEN with fresh alternatives. Selling from cache is the bug;
+  showing from cache is the feature.
+- **Database failover mid-booking.** The primary dies between "card
+  charged" and "seat BOOKED." In-flight transactions roll back — which is
+  safe, because the unique constraint means no half-sold seat can exist.
+  The webhook retry and reconciliation job then complete or refund the
+  orphaned payment. Use synchronous replication for seat_status so a
+  committed BOOKED is never lost in failover.
+- **Users gaming holds to block seats.** Scalpers script "hold 8 best
+  seats, never pay, re-hold on expiry" to starve real buyers. Fixes:
+  per-user limits (e.g., one active hold per show, max 6–10 seats),
+  rate-limit hold creation per user and per IP, a short cool-down before
+  the same user may re-hold a seat they just let expire, and bot defenses
+  (CAPTCHA, device signals) at the waiting-room door.
+
+## 9. Tradeoffs and alternatives
+
+- **Strong consistency for seat writes vs eventual for seat-map reads.**
+  We deliberately split the system: writes are strictly consistent (zero
+  oversell), reads are a few seconds stale (cacheable, cheap, spike-proof).
+  Making reads strongly consistent too would melt the database during
+  on-sales for almost no user benefit.
+- **Redis TTL holds vs DB holds.** Redis: very fast, free expiry, absorbs
+  spike churn — but a crash can drop holds, briefly showing seats free
+  that someone thought they held. DB holds: durable and simple — but every
+  hold and expiry is database write load, painful at spike scale. Common
+  hybrid: Redis for the fight and the timer, DB for BOOKED and as final
+  arbiter via the unique constraint. Small systems should just use the DB.
+- **Queue-based serialization per show vs row locking.** Alternative
+  design: push all booking commands for one show through a single ordered
+  queue with one consumer — no lock contention at all, trivially correct.
+  Cost: one consumer per show is a throughput ceiling and an extra moving
+  part; latency grows with queue depth. Great for extreme single-show
+  contention; overkill for a normal cinema Tuesday.
+- **One service vs microservice split.** Splitting search/browse, booking,
+  and payments lets you scale the read-heavy browse tier independently and
+  isolate the payment blast radius — at the price of distributed failure
+  modes (Section 7c exists *because* payment is a separate system). A
+  modular monolith with a separate payment integration is a perfectly good
+  interview answer at moderate scale.
+
+## 10. Final architecture summary
+
+- **Reads from cache, truth from the database.** Seat maps and show lists
+  come from CDN/cache, a few seconds stale; every hold and confirm hits
+  the source of truth.
+- **Hold, then pay.** Seats go AVAILABLE → HELD with a 5–10 minute expiry
+  while the user pays; expiry returns them automatically via TTL plus a
+  sweeper job.
+- **One winner per seat.** Optimistic conditional updates (or Redis
+  `SET NX`) pick a winner in a race; `UNIQUE (show_id, seat_id)` is the
+  constraint that makes oversell physically impossible even if all other
+  code is wrong.
+- **Money and seats reconcile.** Idempotency keys make confirm safe to
+  retry; webhooks plus a reconciliation job repair crashes; late payments
+  get automatic refunds.
+- **Spikes hit a waiting room,** not the database — a fair queue drips
+  users in at a survivable rate while everyone else watches a cached map.
+- **General admission** is just an atomic counter that never goes
+  negative.
+
+```mermaid
+flowchart TB
+    U[Users] --> CDN[CDN + Cache\nshow lists, seat maps]
+    U --> WR[Virtual Waiting Room\non-sale spikes only]
+    WR --> API[Booking Service]
+    CDN -.stale reads OK.-> U
+    API --> R[(Redis\nSET NX holds, TTL expiry)]
+    API --> DB[(Seat Inventory DB\nunique constraint = truth)]
+    API --> PAY[Payment Provider]
+    PAY -.webhooks, retried.-> API
+    API --> Q[Queue] --> W[Workers\ntickets, emails]
+    SWP[Sweeper + Reconciliation\nrelease dead holds, repair orphans] --> DB
+    SWP -.-> PAY
+```
+
+## 11. Interview tips
+
+Interviewers use this design to test whether you can protect an invariant
+under concurrency. Where they probe:
+
+- **"How exactly do you prevent two people getting the same seat?"** Name
+  a concrete mechanism — `SELECT ... FOR UPDATE`, a conditional
+  `UPDATE ... WHERE status='AVAILABLE'` checking rows-updated, or Redis
+  `SET NX` — and compare at least two. Vague "we use locking" fails here.
+- **"What guarantees zero oversell if everything else breaks?"** The
+  answer they want: the **database unique constraint** on
+  `(show_id, seat_id)` with single-row state transitions. Application
+  locks are performance; the constraint is correctness.
+- **Hold expiry mechanics.** Say TTL *plus* sweeper *plus* re-checking
+  `expires_at` at confirm time. Bonus points for "alert on stuck HELD
+  seats" — it shows you've operated systems, not just drawn them.
+- **Idempotent payment confirm.** Walk the ugly paths without being asked:
+  duplicate webhook (idempotency key), crash after charge (webhook retry +
+  reconciliation), webhook after hold expiry (auto refund). Handling money
+  edge cases calmly is a strong senior signal.
+- **The spike story.** Don't promise a 1000x-faster database. Say: cached
+  seat maps for the crowd, a virtual waiting room to shape arrival rate,
+  locking for each individual seat. Naming the layers in order shows you
+  understand *which tool solves which problem*.
+
+One closing line that lands well: *"The cache lets a million people look;
+the lock lets one person hold; the unique constraint makes sure the
+database itself refuses a double sale — three layers, each allowed to fail
+without breaking the promise."*
+
+<Cards>
+  <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
+  <Card title="Next case study →" description="Design a Wallet System — balances, double-entry ledger, exactly-once money movement." href="/docs/module-14/20-wallet-system" />
+</Cards>
+

@@ -1,0 +1,368 @@
+---
+title: "Fraud Detection and Payment Security Basics"
+description: The watchful shopkeeper, the locker receipt, and how systems move money without ever really holding your card.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Payment security** means never storing what thieves want (real card
+numbers — use tokens instead), and **fraud detection** means scoring every
+transaction for "does this look like the real customer?" — because a
+perfectly authenticated account can still be a thief who stole the login.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Two shop stories.
+
+**Story 1 — the watchful shopkeeper (fraud detection).**
+
+Uncle Verma has run the corner shop for twenty years. He knows his
+regulars without thinking about it: Priya buys milk and bread most
+mornings, pays about ₹200, always around 8 AM.
+
+One day someone comes in *with Priya's wallet and Priya's ID*, at 3 AM,
+and tries to buy **fifty phone recharge cards** worth ₹40,000.
+
+Every *credential* checks out. But Uncle Verma's eyebrows go up anyway,
+because the **behavior** is all wrong: wrong time, wrong items, wrong
+amount, items that are basically cash (recharge cards can be resold
+instantly). He doesn't refuse outright — maybe it really is an emergency —
+so he does something smarter: *"Let me just call Priya's home to
+confirm."* A real Priya says "yes, that's my cousin, it's fine." A thief
+hangs up.
+
+That's fraud detection: **judging the transaction, not just the ID** —
+and when suspicious, adding one extra confirmation step instead of
+guessing.
+
+**Story 2 — the locker receipt (payment tokens).**
+
+Now imagine every shop you visit demanded to **photocopy your house key**
+"to make next time faster." Soon fifty shops hold copies of your key. Any
+one careless shop getting robbed = your house is open.
+
+The sane alternative: a trusted **bank locker** holds your key. Shops get
+only a **numbered receipt** — "locker 883." A shop shows the receipt to
+the bank, the bank does the key-work on their behalf, and here's the
+beautiful part: **locker 883's receipt only works when that one shop
+presents it to that one bank.** Steal a drawer full of receipts and
+you've stolen paper.
+
+That's payment tokenization: shops keep a **token**, the real card number
+lives only inside heavily-guarded vaults, and a stolen token is nearly
+worthless.
+
+**Together: never hold the real key (tokenize), and keep Uncle Verma's
+eyebrows on every transaction (fraud scoring).**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Shop story piece | Software piece | What it does |
+|---|---|---|
+| Uncle Verma's raised eyebrow | **Fraud scoring** | Software that rates each transaction's riskiness from signals: amount, time, location, device, past behavior |
+| "Let me call Priya's home" | **Step-up verification** | An extra check triggered only on suspicion — an OTP, a bank app approval. Known in cards as **3-D Secure** |
+| The bank locker | **Payment processor / vault** | A specialist company (Stripe, Razorpay, PayPal, the card networks) that stores real card data in certified vaults and moves the money |
+| The numbered receipt | **Payment token** | A stand-in value your app stores instead of the card number; useless outside its intended shop-and-vault pair |
+| Rules for shops that hold keys | **PCI DSS** | The card industry's security standard — a strict rulebook for anyone touching real card data. Storing only tokens keeps most of it off your plate |
+
+A few more terms you'll meet immediately:
+
+- **Chargeback** — the customer tells their *bank* "I didn't make this
+  purchase," and the bank claws the money back from the merchant. Too
+  many chargebacks and card networks fine or expel the merchant — this is
+  why fraud is the *merchant's* urgent problem, not just the bank's.
+- **False positive** — blocking a *real* customer's genuine purchase
+  because it looked suspicious. The silent killer: the customer rarely
+  complains, they just buy elsewhere.
+- **Idempotency key** — a unique ID the client attaches to a payment
+  request so that if the network hiccups and the request is retried, the
+  processor recognizes the duplicate and charges **once**, not twice.
+  (Module 9's delivery guarantees, now with money on the line.)
+
+## 4. Why this exists
+
+<a id="why" />
+
+Because with payments, every ordinary engineering problem becomes a
+money-losing problem:
+
+- **Authentication isn't enough.** Lessons 1–4 built great locks, but
+  credentials get phished and leaked wholesale. Fraudsters *log in
+  successfully* with stolen passwords and pay with stolen cards. The last
+  line of defense has to judge **behavior**, because the credentials all
+  check out.
+- **Stored card numbers are treasure.** A database of card numbers is
+  directly convertible to cash, making you a magnet for the most
+  motivated attackers. Tokenization removes the treasure: there's nothing
+  in your vault worth robbing.
+- **Compliance is mandatory, not advisory.** PCI DSS applies to anyone
+  handling card data; full compliance means audits, network segregation,
+  and serious cost. The standard industry escape hatch: let the
+  processor's certified vault hold the cards, keep only tokens, and your
+  compliance burden shrinks dramatically.
+- **Mistakes don't average out — they compound.** A double-charge bug
+  costs money *and* trust *and* chargebacks *and* support hours. A fraud
+  wave can get your merchant account suspended — the internet equivalent
+  of your shop losing its cash register. This is why payment code is the
+  most paranoid, most reviewed, most idempotent code in any company.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+One checkout, with both guards on duty — notice the card number's path
+never touches the shop's servers:
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant S as Shop backend
+    participant F as Fraud scoring
+    participant P as Payment processor vault
+    participant B as Bank
+    C->>P: Card number entered in processor's secure form
+    P-->>S: Token only, e.g. tok_883
+    S->>F: Score this order: device, amount, history
+    alt Low risk
+        F-->>S: Score 12 of 100, proceed
+        S->>P: Charge tok_883, idempotency key ord_551
+        P->>B: Verify and move money
+        B-->>P: Approved
+        P-->>S: Success
+        S-->>C: Order confirmed
+    else Suspicious
+        F-->>S: Score 78 of 100, step up
+        S-->>C: Confirm with bank OTP
+        C->>B: Enters OTP, bank approves
+        S->>P: Charge proceeds as above
+    end
+```
+
+Two things to spot: the **card number goes straight from the customer to
+the vault** (the shop only ever sees `tok_883`), and suspicion triggers
+**one extra step, not a refusal** — real customers get a 10-second OTP,
+thieves get a wall.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+Priya buys headphones for ₹3,000 on a shopping app:
+
+1. **Checkout: the card form isn't the shop's.** The number field is an
+   embedded secure frame served by the payment processor, so the digits
+   travel from Priya's browser directly to the processor's vault. The
+   shop's servers never see, log, or store them. The vault returns a
+   **token**.
+2. **Fraud scoring runs before the charge.** Dozens of signals in
+   milliseconds: Priya's usual device? Usual city? Amount typical? Is
+   this card suddenly appearing across many accounts (a classic fraud
+   ring signal)? Score: **12/100 — low risk**, proceed.
+3. **The shop requests the charge** — "charge tok_883, ₹3,000,
+   idempotency key ord_551." The processor talks to Priya's bank; the
+   bank approves; money moves.
+4. **Failure case A — the network hiccups** right after the charge but
+   before the shop hears back. The shop's retry carries the **same
+   idempotency key**, so the processor answers "already done — here's the
+   original result." One charge, not two. Without that key, this exact
+   hiccup double-charges customers every day.
+5. **Failure case B — three weeks later, Priya's card details leak from
+   some other website.** A fraudster with her stolen card logs into a
+   fresh account at 3 AM, ships to a never-seen address, orders five
+   phones. Score: **81/100 — step up.** The bank pushes an OTP to Priya's
+   phone. The fraudster can't provide it. Charge dead. Priya sleeps
+   through the whole thing.
+6. **Failure case C — the one that got through.** No system catches
+   everything; some fraud completes, the real cardholder files a
+   **chargeback**, the shop loses the goods and the money and pays a fee.
+   This loss gets measured (fraud rate, chargeback rate) and fed back
+   into the scoring model — every miss makes tomorrow's eyebrow sharper.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Stripe** — one of the world's largest payment processors — publicly
+documents both halves of this lesson as products. Its card fields
+tokenize by design: card numbers go from the customer's browser to
+Stripe's certified vault, and the merchant receives only tokens, which is
+also how Stripe helps merchants minimize their PCI DSS scope. Its fraud
+product, **Stripe Radar**, publicly describes scoring every payment with
+machine-learning models trained across the whole Stripe network — so a
+card seen in fraud at one business raises flags at another — and letting
+risky transactions trigger 3-D Secure step-up instead of outright
+blocking. Stripe's public API docs also make **idempotency keys** a
+first-class feature, for exactly the double-charge retry problem above.
+
+*This is a simplified, educational summary based on Stripe's own public
+documentation and product pages — not internal confidential detail.*
+
+The deeper lesson: fraud detection improves with **network scale** — a
+vault that sees millions of merchants spots a stolen card faster than any
+single shop ever could. That's why almost nobody builds this alone.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Storing raw card numbers "just for convenience."** The cardinal sin:
+  maximum liability, full PCI burden, treasure for attackers. Store
+  tokens. Let the vault be someone else's certified problem.
+- **No idempotency on payment endpoints.** Networks retry; users
+  double-click "Pay." Without idempotency keys, both become double
+  charges — and refund tickets, and chargebacks.
+- **Treating fraud as block-or-allow.** Binary decisions guarantee either
+  fraud losses or lost customers. The pros use three buckets: allow,
+  **step up**, block — and step-up does most of the real work.
+- **Optimizing only against fraud, ignoring false positives.** Declining
+  10% of genuine customers to stop 0.1% fraud is lighting revenue on fire
+  quietly — the blocked customers don't file tickets, they just leave.
+- **Card details in logs.** The accidental leak (Lesson 4's warning, now
+  with card numbers): a debug log printing the full request body of a
+  payment call. Mask everything, always.
+- **Trusting client-side prices.** The app sends "total: ₹1" and the
+  server charges it without re-computing from its own database. Prices,
+  totals, and discounts are always recalculated server-side.
+- **Skipping reconciliation.** Nobody compares "orders we think we
+  charged" against "money the processor actually settled" — until the
+  books are mysteriously short. Payment systems need a daily
+  match-up job, because at scale, *some* webhook always goes missing.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** Integrate a processor (Stripe, Razorpay), use their hosted
+card fields, store only tokens, pass an idempotency key on every charge.
+Fraud "detection" is the processor's built-in screening plus your own two
+eyes on the day's orders. Genuinely fine at this size.
+
+**10,000 users:** Fraud arrives with success. You add house rules on top
+of the processor's scoring — velocity checks ("same device, five cards,
+one hour"), first-order limits on expensive resellable goods, step-up on
+risky combinations. **Refund and chargeback handling** becomes real
+workflow with a dashboard and someone who owns it. Reconciliation becomes
+a nightly job, not a vibe.
+
+**1,000,000 users:** Fraud is now an adversarial arms race — organized
+rings test stolen cards against your cheapest product at 4 AM, and every
+defense you deploy is probed within weeks. You run ML-based scoring on
+rich behavioral signals (typing cadence, device fingerprints, address
+networks), with a **manual review team** for the gray zone and measured
+tradeoffs: fraud rate vs false-positive rate vs review cost, tuned like
+any other system metric. Payments become their own service with the
+company's strictest engineering rules — idempotent everything,
+append-only money ledgers (never `UPDATE balance`, always add entries),
+multi-processor failover so one payment provider's outage doesn't zero
+your revenue, and audits everywhere. The corner-shop eyebrow is now a
+department — but it's still asking Uncle Verma's exact question: *"does
+this look like the real customer?"*
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Fraud caught vs customers lost.** Tighten scoring and you block real
+  buyers; loosen it and you eat chargebacks. There is no zero-fraud
+  setting — only a chosen balance, measured in both directions.
+- **Friction vs safety.** Every OTP and verification step deters thieves
+  *and* abandons some carts. Risk-based step-up — friction only for
+  suspicious cases — is the industry's answer, and it's a tradeoff, not a
+  cure.
+- **Build vs buy.** Processors take a cut of every transaction — painful
+  at scale. But handling raw cards yourself means full PCI compliance,
+  vault-grade security, and fraud models without network effects. Nearly
+  everyone buys; the giants who build measure the decision in
+  years and hundreds of engineers.
+- **Privacy vs signal.** Better fraud detection wants more behavioral
+  data — device fingerprints, location history. Every signal collected is
+  also a privacy obligation and a regulatory surface.
+- **Speed vs certainty.** Instant checkout delights customers; holding
+  suspicious orders for review catches fraud. Pick per price-tag: nobody
+  reviews a ₹100 order, everybody reviews a ₹2,00,000 one.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How would you design the payments part of an
+e-commerce system, and how do you handle fraud?"* — here's a clean,
+spoken answer:
+
+> "First rule: never touch raw card data. I'd use a payment processor's
+> hosted fields so the card number goes from the customer's browser
+> straight to the processor's vault, and my system stores only a token —
+> that keeps card treasure out of my database and shrinks PCI DSS scope
+> dramatically. Every charge call carries an idempotency key, so network
+> retries and double-clicks can never double-charge. Amounts are always
+> recomputed server-side, money records are append-only ledger entries,
+> and a daily reconciliation job matches my orders against the
+> processor's settlements. For fraud: authentication alone can't stop
+> it, because stolen credentials authenticate perfectly — so every
+> transaction gets a risk score from signals like device, location,
+> velocity, and order pattern. Low risk flows straight through; high
+> risk gets step-up verification like 3-D Secure or an OTP rather than a
+> hard block, so a real customer loses ten seconds while a fraudster
+> hits a wall; only the worst scores get blocked outright. And I'd track
+> both fraud rate and false-positive rate, because over-blocking real
+> customers is a silent revenue leak — the goal is a tuned tradeoff, not
+> zero fraud."
+
+Interviewers are listening for: **tokenization and PCI scope**,
+**idempotency keys**, the insight that **valid credentials can still be
+fraud**, **step-up instead of binary blocking**, and awareness of the
+**false-positive cost**.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+You run a small online store selling phone accessories. On paper:
+
+1. List **five signals** you'd feed into a fraud score for each order,
+   and mark which one signal you'd trust *most* and why.
+2. Write your three-bucket policy: what score range flows through
+   untouched, what range triggers an OTP, what range you block. One
+   sentence on how you'd notice if your OTP range is losing real
+   customers.
+3. A customer's payment request times out and their app auto-retries.
+   Walk through, in three steps, exactly how your idempotency key
+   prevents a double charge.
+4. Failure drill: your payment processor goes down for two hours during
+   a sale. Write down what your checkout page shows, what happens to
+   orders placed in that window, and one thing you wish you'd built last
+   month.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Hold the receipt, never the key — and keep Uncle Verma's eyebrow on
+every order."**
+
+Payment security is *refusing to store what thieves want* (tokens, not
+cards). Fraud detection is *judging behavior when credentials lie* (score,
+step up, block). And the quiet third hero — the idempotency key — makes
+sure that in a world of retries, the money only ever moves **once**.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the shopkeeper and locker receipt stories." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the checkout sequence diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 11: Reliability — availability, failover, and designing for the day things break."
+    href="/docs/module-11"
+  />
+</Cards>

@@ -1,0 +1,341 @@
+---
+title: "Ranking & Elasticsearch/OpenSearch"
+description: How search decides what comes first, and the engines that do all of this for you.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Ranking** gives every matching document a relevance score so the best
+answers appear first — and **Elasticsearch/OpenSearch** are the
+ready-made engines that handle indexing, ranking, and scaling so you don't
+build them yourself.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+You walk up to a fruit seller in a big market and say: *"Give me good
+mangoes."*
+
+He has **200 mangoes**. Every single one of them "matches" your request —
+they're all mangoes. But he doesn't dump all 200 into your bag in random
+order. He **picks the best ones first**, and watch how he decides:
+
+- **How well it matches what you asked.** You said *good mangoes*, so a
+  ripe, unbruised mango beats a green, dented one. The closer to your
+  words, the higher it goes.
+- **How special the match is.** If you'd asked for *Alphonso* mangoes and
+  he has only 5 of those among 200, those 5 shoot straight to the top —
+  a **rare** match is worth more than a common one. "Mango" matches
+  everything; "Alphonso" really *tells* him something.
+- **His own knowledge of quality.** Between two equally ripe mangoes, he
+  gives you the one from the farm everyone loves — the one other customers
+  keep coming back for.
+
+So every mango silently gets a **score** in his head, and the top scorers
+go in your bag first. That scoring-and-sorting is **ranking**.
+
+Now, one more idea. Suppose you don't want to hire your own expert mango
+picker, train him, and manage him. Instead, there's a famous **market
+company** that already employs armies of trained pickers, has stalls in
+every city, keeps duplicate stock in case one stall burns down, and gives
+you one simple counter to shout your order at.
+
+That ready-made market company is **Elasticsearch** (or its twin,
+**OpenSearch**). The picker's skill is ranking. The many stalls are
+sharding. The duplicate stock is replication. You just ask; the machinery
+is already built.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Market piece | Software piece | What it does |
+|---|---|---|
+| All 200 mangoes match | **Matching** | The inverted index finds every document containing the query terms (Lesson 2) |
+| Score in the seller's head | **Relevance score** | A number the engine computes per matching document; results are sorted by it |
+| Ripe beats bruised | **Term frequency — TF** | A document mentioning your term more often is likely more about it |
+| Alphonso beats plain mango | **Inverse document frequency — IDF** | Rare terms carry more meaning than terms that appear everywhere |
+| The trusted farm | **Boosting / business signals** | Extra score for things like matches in the title, high seller rating, popularity, or freshness |
+| The market company | **Elasticsearch / OpenSearch** | Full search engines built on Apache Lucene, with sharding, replication, and an HTTP API built in |
+
+**How the score is actually computed.** The classic recipe is **TF-IDF**,
+and modern engines use a refined version called **BM25** (Elasticsearch's
+default). In plain words:
+
+- **TF (term frequency):** the more times a document contains your term,
+  the higher its score — but with **diminishing returns**: the jump from 1
+  to 3 mentions matters a lot; from 50 to 100 barely matters. (BM25's main
+  refinement over raw TF-IDF is exactly this flattening, plus not letting
+  very long documents win just for being long.)
+- **IDF (inverse document frequency):** terms that appear in *few*
+  documents are worth more. In a query like "red iphone case," the word
+  "case" appears in half the catalog — nearly useless — while "iphone"
+  narrows things down. IDF automatically weights "iphone" higher, with no
+  human tuning.
+- **Field boosts:** a match in the product *title* usually beats the same
+  match buried in the description, so engines let you multiply scores per
+  field ("title matches count 3x").
+- **Business signals:** pure text relevance isn't enough for real products.
+  Real ranking blends in rating, popularity, distance, freshness, or
+  in-stock status — usually as score functions added on top of BM25.
+
+**What Elasticsearch/OpenSearch are, precisely:** distributed search
+engines built on **Apache Lucene** (the library that implements the
+inverted index and BM25). They add everything Lucene doesn't have: a JSON
+HTTP API, automatic **sharding** (splitting the index across machines),
+**replication** (keeping copies for safety and extra read capacity),
+cluster coordination, aggregations, and monitoring. OpenSearch is a fork
+of Elasticsearch (it split off in 2021 over licensing, and AWS backs it) —
+for learning purposes, treat them as the same thing.
+
+## 4. Why this exists
+
+<a id="why" />
+
+**Ranking exists** because matching alone is useless at scale. "phone
+case" on Amazon matches hundreds of thousands of products, and a user
+looks at maybe the top ten. If those ten aren't the right ones, the search
+*failed* — even though technically every result "matched." At scale, the
+ordering **is** the product.
+
+**Elasticsearch/OpenSearch exist** because building all of this yourself —
+inverted indexes, analyzers, BM25 scoring, shard routing, replica
+failover, merging results from twenty machines — is years of engineering
+that has nothing to do with your actual product. These engines package
+that machinery behind a simple API, the same way you use PostgreSQL
+instead of writing your own database. The build-vs-buy answer for search
+is almost always: buy (well — download; both are open source).
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+One search request travelling through an Elasticsearch/OpenSearch cluster:
+
+```mermaid
+flowchart TB
+    U[User: biryani near me] --> APP[Backend app]
+    APP --> C[Coordinating node:\nreceives the query]
+    C --> S1[Shard 1:\nmatch and score locally]
+    C --> S2[Shard 2:\nmatch and score locally]
+    C --> S3[Shard 3:\nmatch and score locally]
+    S1 --> M[Merge: combine all\nlocal top-10 lists]
+    S2 --> M
+    S3 --> M
+    M --> R[Final ranked top 10]
+    R --> APP
+    R1[Replica of shard 1] -.takes over if\nshard 1 dies.-> S1
+```
+
+Each shard holds a slice of all documents and ranks its own slice using
+BM25. The coordinating node only has to merge a few small "local top 10"
+lists — never the full match set — which is why this stays fast at any
+size.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+What happens when a user searches "wireless headphones" on a store running
+Elasticsearch:
+
+1. **The backend sends a JSON query** to the cluster: match "wireless
+   headphones" against the `title` and `description` fields, boost `title`
+   3x, and add a score bump for average rating.
+2. **A coordinating node** (whichever node received the request) fans the
+   query out to every shard of the products index, in parallel.
+3. **Each shard analyzes the query** (`wireless`, `headphone` — same
+   analyzer as at index time), pulls the posting lists, intersects them,
+   and computes a **BM25 score** for each of its local matches: term
+   frequency up, rare terms weighted higher, long documents not unfairly
+   favored.
+4. **Boosts and business signals are applied** — title matches multiplied,
+   rating folded in — producing a final score per document.
+5. **Each shard returns only its own top N** (say, its best 10) with
+   scores — not its thousands of matches.
+6. **The coordinator merges** these small lists into one global top 10 and
+   fetches the full documents for just those winners.
+7. **If a shard's machine is down**, the coordinator uses that shard's
+   **replica** on another machine. The user never notices.
+8. **The backend returns results**, usually enriching them with live data
+   (exact stock, price) from the main database.
+
+Total time: commonly 20–100 ms, even over hundreds of millions of
+documents.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Zomato restaurant search** is a great real-world picture of ranking
+beyond plain text. Zomato's engineering team has publicly written about
+using **Elasticsearch** to power restaurant and dish search across
+thousands of cities.
+
+Think about what "biryani" typed in Bengaluru must return. Text matching
+is the easy part — thousands of restaurants serve biryani. The *ranking*
+is where the product lives: results must blend **text relevance** (does
+the name or menu actually match?), **distance** (a great biryani place 40
+km away is a bad result), **rating and popularity**, and **availability**
+(closed restaurants sink or disappear). That's exactly the BM25-plus-
+business-signals pattern — text score as the base, geo and quality signals
+layered on top. Zomato has also publicly described the operational side:
+keeping such indexes fresh as menus, prices, and open/closed status change
+constantly across a huge catalog.
+
+*This is a simplified, educational summary based on Zomato's public
+engineering blog posts — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Sorting search results by date or price by default.** If you sort by
+  anything other than relevance score, you throw ranking away entirely —
+  the newest or cheapest match is rarely the *best* match. Offer other
+  sorts as options; default to relevance.
+- **Ranking on text alone for a real product.** Pure BM25 will happily
+  rank an out-of-stock, one-star item first because its title matched
+  well. Real search blends business signals from day one.
+- **Hand-tuning boosts by gut feeling, endlessly.** Teams fiddle with
+  "title 3x or 5x?" for months with no measurement. Judge ranking with
+  data — click-through rates, or a labeled set of query→expected-results
+  pairs — not by whoever argued loudest.
+- **Too many shards, too early.** Beginners create 50 shards "for future
+  scale" on data that fits in one. Every query then pays fan-out and merge
+  cost across 50 mostly-empty slices. Start small; you can reindex later.
+- **Treating the cluster as a database.** Storing your only copy of data
+  in Elasticsearch, doing frequent per-document updates, or expecting
+  transactions. It's a search copy, not the source of truth (Lesson 1's
+  rule still applies).
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One Elasticsearch/OpenSearch node, one index, one shard.
+Default BM25, no tuning. Honestly, even this may be overkill — but if you
+know you'll grow, it's a fine start.
+
+**10,000 users:** A few million documents, steady search traffic. You add
+2–3 nodes and one replica per shard — now a node can die without search
+going down, and replicas also serve reads, doubling capacity. First real
+relevance work begins: field boosts, synonyms ("sneakers" = "running
+shoes"), and blending in ratings.
+
+**1,000,000 users:** Hundreds of millions of documents, thousands of
+queries per second, plus a constant stream of index updates. Now the real
+problems are: **shard sizing** (too few = each too big and slow; too many
+= merge overhead), **hot shards** (one popular slice of data getting
+hammered), **reindexing** (changing the analyzer means rebuilding the
+whole index — you build a new one alongside and switch over), and
+**relevance at scale** (big companies run A/B tests on ranking changes and
+often add machine-learned re-ranking on top of BM25 for the final top
+results). The engine still does the heavy lifting — your job shifts to
+feeding it well and measuring relevance honestly.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Relevance vs predictability.** Score-based ranking gives users the
+  best results but makes ordering hard to explain ("why is my product
+  #4?"). Sorting by price or date is perfectly predictable and usually
+  much worse. Most products offer both, defaulting to relevance.
+- **Simple ranking vs learned ranking.** BM25 plus a few boosts is
+  understandable, debuggable, and good enough for most products.
+  Machine-learned ranking squeezes out more relevance but needs training
+  data, pipelines, and people. Don't start there.
+- **More replicas: capacity vs cost.** Every replica adds read capacity
+  and safety, and multiplies your hardware bill and index-write work.
+- **Managed vs self-hosted.** Cloud-managed clusters (AWS OpenSearch
+  Service, Elastic Cloud) remove operational pain for a higher bill;
+  self-hosting is cheaper on paper and costs you engineer time in
+  practice.
+- **Elasticsearch vs OpenSearch.** Functionally near-identical for
+  everything in this course. The choice is usually about licensing,
+  cloud provider, and ecosystem — not features a beginner will notice.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How does a search engine decide what to show
+first, and where does Elasticsearch fit?"* — here's a clean, spoken
+answer:
+
+> "Matching finds every document containing the query terms via the
+> inverted index; ranking then assigns each match a relevance score and
+> sorts by it. The standard scoring function is BM25 — an improved TF-IDF:
+> term frequency raises the score with diminishing returns, inverse
+> document frequency weights rare terms above common ones, and document
+> length is normalized so long documents don't win unfairly. On top of
+> that base score you add field boosts — a title match outweighs a
+> description match — and business signals like rating, popularity,
+> distance, or freshness. Elasticsearch and OpenSearch are distributed
+> engines built on Lucene that package all of this: they shard the index
+> across nodes, replicate shards for fault tolerance, fan each query out
+> to all shards in parallel, have each shard score locally with BM25, and
+> merge the per-shard top results into the final list. So you get
+> indexing, ranking, and horizontal scaling through one API instead of
+> building them yourself."
+
+Interviewers are listening for: **matching vs ranking as separate steps**,
+a working grasp of **TF-IDF/BM25 intuition**, and the **shard → local
+score → merge** query path.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Be the ranking algorithm. A user on a food app searches **"cheap biryani"**.
+Four restaurants match:
+
+1. *Biryani Palace* — the word "biryani" in the name, 4.5★, 2 km away,
+   ₹₹₹ (pricey)
+2. *Hyderabad House* — "biryani" appears 6 times in the menu, 4.2★, 1 km,
+   ₹ (cheap)
+3. *Cheap Eats Corner* — "cheap" in the name, one biryani on the menu,
+   3.1★, 0.5 km, ₹
+4. *Royal Biryani* — "biryani" in the name, 4.8★, 18 km away, ₹₹
+
+On paper:
+
+1. Give each restaurant a text score (name matches count double), then a
+   final score after blending rating, price fit, and distance.
+2. Write your final order, and one sentence justifying #1.
+3. Now imagine you'd ranked by rating alone — which bad result reaches the
+   top, and why would the user be annoyed?
+
+There is no single right answer — which is precisely the point. Ranking is
+tradeoffs made explicit, and you just did a search team's daily job.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Everything matches. Ranking decides what deserves the bag first."**
+
+The fruit seller doesn't hand you 200 random mangoes; he scores and picks.
+Matching finds the mangoes, ranking picks the best, and
+Elasticsearch/OpenSearch is the whole market — pickers, stalls, and spare
+stock — already built for you.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the mango seller story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the cluster query diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Autocomplete and filters — the search features users touch before they even finish typing."
+    href="/docs/module-8/lesson-4-autocomplete-and-filters"
+  />
+</Cards>

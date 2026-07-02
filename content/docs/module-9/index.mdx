@@ -1,0 +1,92 @@
+---
+title: "Module 9: Real-Time Systems"
+description: WebSockets, long polling, Server-Sent Events, push notifications, presence, and chat architecture.
+---
+
+Normal web traffic is "ask, answer, goodbye." Real-time systems flip that:
+the **server** speaks first, the instant something happens — a chat message
+lands, your Uber driver moves, an opponent fires in a game. This module
+builds that skill from the ground up, ending with a full WhatsApp-style
+chat design.
+
+## The lessons
+
+<Cards>
+  <Card
+    title="Lesson 1: WebSockets vs Long Polling vs SSE"
+    description="The three ways a server can push updates — a phone call, a patient knock, and a radio station — with the mandatory side-by-side comparison."
+    href="/docs/module-9/lesson-1-websockets-long-polling-sse"
+  />
+  <Card
+    title="Lesson 2: Push Notifications"
+    description="How a message reaches your phone when the app is closed — the postal service run by Apple and Google."
+    href="/docs/module-9/lesson-2-push-notifications"
+  />
+  <Card
+    title="Lesson 3: Presence — Online, Offline, Last Seen"
+    description="The green dot problem: heartbeats, TTLs, and why 'online right now' is always a slightly stale guess."
+    href="/docs/module-9/lesson-3-presence-online-offline"
+  />
+  <Card
+    title="Lesson 4: Chat Architecture"
+    description="Everything assembled — store-and-forward, acks, ticks, ordering, and group fan-out in a WhatsApp-style system."
+    href="/docs/module-9/lesson-4-chat-architecture"
+  />
+</Cards>
+
+## What you'll be able to do after this module
+
+- Pick the right delivery technique (WebSocket, long polling, or SSE) for
+  any live feature — and defend the choice in an interview
+- Explain how push notifications work through APNs/FCM, and why they're
+  best-effort, not guaranteed
+- Design a presence system with heartbeats, TTLs, and debounce
+- Sketch a complete chat architecture with delivery guarantees, receipts,
+  and group fan-out
+- Reason about the real examples: WhatsApp, Uber live location, and
+  multiplayer games
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="Interview judgment call: you are building a live sports scoreboard — data flows only from server to viewers. Which transport do you pick?"
+  options={[
+    "WebSockets, because they are the most powerful real-time option available",
+    "Server-Sent Events — one-way server-to-client flow over plain HTTP, with reconnection built in",
+    "Short polling every second, since scores only change occasionally",
+    "Push notifications, so viewers get each score change on their lock screen"
+  ]}
+  answer={1}
+  explanation="When data flows one way, SSE is the radio station: simpler than a WebSocket phone call, works over normal HTTP, and reconnects automatically. WebSockets earn their extra complexity only when the client also needs to talk back."
+/>
+
+<Quiz
+  question="Why can't a presence system just mark users offline when it receives a disconnect event?"
+  options={[
+    "Disconnect events are too expensive to process at millions of users",
+    "Users would see each other go offline too quickly, which feels rude",
+    "Phones rarely say goodbye — apps crash, batteries die, tunnels happen — so the green dot would stay on for hours",
+    "WebSocket connections cannot detect disconnections at all"
+  ]}
+  answer={2}
+  explanation="A clean disconnect signal often never arrives. The honest design is heartbeats plus a TTL: the client keeps saying 'still here,' and silence past the expiry means offline — which is why 'online now' is always a slightly stale guess."
+/>
+
+<Quiz
+  question="A chat user loses signal in a tunnel for two minutes. How do the messages sent to them during that gap actually arrive?"
+  options={[
+    "The WebSocket connection buffers them and delivers everything once the line is back",
+    "The sender's app keeps retrying until the recipient's phone answers",
+    "They are lost — real-time systems only deliver to connected users",
+    "The server stored them, and on reconnect the client fetches everything it missed"
+  ]}
+  answer={3}
+  explanation="WebSocket delivery is not storage — anything pushed into a dead connection is gone. Chat systems use store-and-forward: persist every message, and make reconnect include a catch-up fetch of what was missed."
+/>
+
+<Cards>
+  <Card title="← Back to Module 8" description="Search Systems." href="/docs/module-8" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>

@@ -1,0 +1,346 @@
+---
+title: "What Happens When You Open an App"
+description: The full journey — DNS, IP, HTTPS, request, response — stitched into one story, from your thumb to the backend and back.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+When you open an app, your device **finds the server's address (DNS),
+opens a secure line to it (IP + HTTPS), asks for what it needs (request),
+and draws whatever comes back (response)** — all in about one second.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+You're hungry, and you want to order from a **new restaurant** your friend
+recommended — "Anna's Kitchen." You've never ordered from them before.
+Watch what you actually do, step by step:
+
+1. **Find their number.** You don't know it, so you look up "Anna's
+   Kitchen" in a food directory. The directory gives you a phone number.
+   *(You just did a DNS lookup: name → number.)*
+2. **Dial the number.** The phone network uses the *number* — not the name
+   — to connect your call across exchanges to their phone. *(That's IP
+   routing: the number gets you a path to the right place.)*
+3. **Check you got the real restaurant.** "Hello, is this Anna's
+   Kitchen?" — "Yes, this is Anna's Kitchen." You recognize the greeting
+   from their ad. Also, you're speaking on a private line, not shouting
+   across the street where everyone hears your card number. *(That's the
+   HTTPS handshake: identity check + private channel.)*
+4. **Place your order in the usual way.** "One veg biryani, delivery to
+   House 42." You both speak "restaurant-order language" — item, quantity,
+   address. *(That's the HTTP request: a fixed format both sides know.)*
+5. **They confirm and deliver.** "Order confirmed, 30 minutes." Then food
+   arrives at your door. *(That's the response — and the app drawing it on
+   your screen.)*
+6. **Next time is faster.** You saved their number in your contacts, and
+   they saved your address — so tomorrow's order skips steps 1 and half of
+   3. *(That's caching.)*
+
+Six everyday steps. Nothing exotic. And here's the punchline:
+
+**Opening Instagram, Swiggy, or any app is exactly this phone-order —
+performed automatically, in under a second, every single time you tap the
+icon.** This lesson replays the whole call in slow motion.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+The full mapping — this table *is* the module:
+
+| Ordering food | Opening an app | Lesson |
+|---|---|---|
+| You, the hungry customer | **Client** — your app or browser | Lesson 1 |
+| Anna's Kitchen answering calls | **Server** — the backend that listens and answers | Lesson 1 |
+| Looking up the number in the directory | **DNS lookup** — `api.instagram.com` → an IP address | Lesson 3 |
+| The phone number and the call routing | **IP address + routing** — packets hop router to router | Lesson 2 |
+| "Is this really Anna's Kitchen?" on a private line | **TLS handshake** — certificate check + encryption | Lesson 4 |
+| Placing the order in order-language | **HTTP request** — `GET /feed`, headers, token | Lesson 4 |
+| Confirmation + food delivered | **HTTP response** — status `200` + your feed data | Lesson 4 |
+| Saving the number in contacts | **Caching** — skip repeated lookups next time | Module 4 |
+
+One new idea ties it together: opening an app is **never just one
+request**. The first response is like the menu arriving — it immediately
+tells the client it needs more: images, profile pictures, video
+thumbnails. A typical app-open or page-load fires **dozens of
+requests**, many in parallel, each one running the same
+DNS → connect → request → response cycle (with the expensive steps cached
+after the first).
+
+And one honest note: on the server side, "Anna's Kitchen" is rarely one
+cook. Your single request may pass through a load balancer to one of many
+servers, which asks a database, a cache, and other services before
+answering. That whole kitchen-side world is Modules 2–5. Today we stand at
+the front door.
+
+## 4. Why this exists
+
+<a id="why" />
+
+Why learn the full flow as *one story* when you've already met each piece?
+
+- **Because every system design conversation starts here.** "Walk me
+  through what happens when a user opens the app" is one of the most
+  common interview openers ever — it tests whether your knowledge is
+  connected or just a pile of facts.
+- **Because debugging is walking this path.** "The app is slow" or "the
+  site is down" always means *some specific step* of this journey failed
+  or crawled. Engineers who hold the whole flow in their head can ask: Is
+  it DNS? Connection? Server time? Response size? Everyone else just
+  refreshes and hopes.
+- **Because every later module hangs off one step.** Databases (Module 2)
+  live inside step "server does the work." Caching (Module 4) shortcuts
+  half the steps. Load balancers (Module 5) sit right where the request
+  arrives. This flow is the skeleton the whole course attaches to.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The whole journey in one picture — every lesson of this module is one or
+two arrows here:
+
+```mermaid
+sequenceDiagram
+    participant App as Your app
+    participant DNS as DNS resolver
+    participant LB as Load balancer
+    participant BE as Backend server
+    participant DB as Database
+
+    App->>DNS: 1. IP for api.myapp.com?
+    DNS-->>App: 2. It's 203.0.113.7
+    App->>LB: 3. Connect + TLS handshake
+    LB-->>App: 4. Certificate verified, line secured
+    App->>LB: 5. GET /feed with auth token
+    LB->>BE: 6. Forward to a healthy server
+    BE->>DB: 7. Fetch this user's feed data
+    DB-->>BE: 8. Rows of posts
+    BE-->>LB: 9. 200 OK + feed as JSON
+    LB-->>App: 10. Response delivered
+    App->>App: 11. Draw the screen, fetch images
+```
+
+Steps 1–2 are Lesson 3 (DNS). Step 3's routing is Lesson 2 (IP). Steps
+3–5 and 9–10 are Lesson 4 (HTTPS, request, response). The client/server
+roles throughout are Lesson 1. Steps 6–8 are your preview of Modules 2
+and 5.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+You tap the Instagram icon. Stopwatch running:
+
+1. **~0 ms — The app wakes up** and needs your feed from
+   `api.instagram.com`. It's a client with a question (Lesson 1).
+2. **~1–50 ms — DNS.** Cached from this morning? ~1 ms. Cold lookup
+   through the resolver hierarchy? 20–120 ms (Lesson 3). Result: an IP.
+3. **~50–150 ms — Connect + secure.** Packets race router-to-router to
+   that IP (Lesson 2); the TLS handshake verifies the certificate and
+   seals the line (Lesson 4). Reused connection from a minute ago? Skip
+   almost all of this.
+4. **~150 ms — The request leaves:** `GET /feed`, headers, your login
+   token. A few kilobytes of sealed envelope.
+5. **~150–400 ms — The server side works.** Load balancer picks a healthy
+   server; the server validates your token, pulls your feed from
+   databases and caches, assembles JSON. This window is where *all* of
+   backend engineering lives — and where Modules 2–5 will take you.
+6. **~400–500 ms — The response arrives:** `200 OK` + feed data. The app
+   draws the layout: text appears, gray boxes where images will go.
+7. **~500 ms onward — The swarm.** The feed JSON references dozens of
+   images and videos, so the app fires parallel requests for them — mostly
+   to **CDN** servers (*Content Delivery Network* — copies of images and
+   videos stored in cities near users, so heavy files travel kilometers
+   instead of continents; Module 4 territory). Photos pop in one by one.
+8. **Failure cases at every step — and what you see:**
+   - DNS fails → "No internet connection" *even though your WiFi is
+     fine* (remember Facebook 2021).
+   - Connection fails or server is down → endless spinner, then a retry
+     screen.
+   - Token expired → a `401` response, silent re-login, or the login
+     screen.
+   - Server errors with `500` → "Something went wrong, tap to retry."
+   - Only the CDN struggles → text loads fine but images stay gray —
+     that oddly specific brokenness you've definitely seen.
+
+That's it. Roughly half a second, five lessons deep, every time your
+thumb touches an icon.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Amazon** made this whole journey famous as a *business* problem, not
+just a technical one. Figures shared publicly by Amazon engineers —
+repeated in countless talks since — found that around **100 milliseconds
+of extra page-load delay measurably cut sales** (roughly 1%), and Google
+similarly reported that going from 400 ms to 900 ms of delay reduced
+searches. Whole engineering programs exist at these companies to shave
+tens of milliseconds off exactly the steps you just learned: faster DNS,
+reused connections, TLS shortcuts, servers and CDN copies placed
+physically closer to users.
+
+*This is a simplified, educational summary based on figures Amazon and
+Google speakers shared publicly at industry conferences — not internal
+confidential detail.*
+
+The design lesson: **latency** (the delay between asking and receiving)
+is money. Every arrow in today's diagram is a place milliseconds hide,
+and companies pay engineers well to hunt them there.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Explaining the flow with missing steps.** In interviews, jumping
+  straight from "user types the URL" to "the server returns the page"
+  skips DNS, connection, and TLS — exactly the parts that prove you
+  understand the system. Walk every arrow.
+- **Assuming "app open" = one request.** It's dozens. Treating it as one
+  hides why apps feel slow even when the *first* response was fast.
+- **Blaming the server for everything slow.** Half the journey happens
+  before your request even arrives — DNS, distance, handshakes. Measuring
+  *where* time goes beats guessing.
+- **Forgetting the user's network is the wild west.** Your office WiFi is
+  not a train through rural Karnataka on 2G. Real clients live with slow,
+  flaky, high-latency networks — design and test for them.
+- **Ignoring partial failure.** Beginners design for "it all works" or
+  "it's all down." Reality is the in-between: text without images, feed
+  without stories. Good apps degrade gracefully instead of blanking out.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+Watch the *same journey* evolve as the app grows — each step sprouts its
+own scaling answer:
+
+**100 users:** One server, one IP, a domain name, default everything. The
+whole diagram is: phone → DNS → your single server → its one database.
+Fine. Genuinely fine.
+
+**10,000 users:** The journey mostly holds, but hot spots appear at known
+arrows: the single server saturates at step 6 (add servers + a load
+balancer — Module 5), the database groans at step 7 (add a cache —
+Module 4), and images make responses heavy at step 11 (move them to a
+CDN).
+
+**1,000,000 users, worldwide:** *Every* arrow of the diagram has been
+scaled:
+
+- **DNS** answers by geography, steering each user to the nearest region
+  (Lesson 3's Geo-DNS).
+- **Connections** terminate at nearby edge servers, so handshakes happen
+  close to users even when data lives far away.
+- **Load balancers** spread requests across fleets of stateless servers
+  (Lesson 4's statelessness paying off).
+- **Databases** are replicated and sharded (Module 3).
+- **CDNs** serve nearly all images and video from within the user's own
+  country.
+
+Here's the beautiful part: **the diagram never changed.** A million-user
+system runs the *same eleven steps* as a hundred-user system — each step
+just got its own team, its own hardware, and its own module in this
+course.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Speed vs freshness — at every single step.** Cache DNS, reuse
+  connections, cache responses, cache images: each shortcut makes the
+  journey faster *and* risks serving something slightly out of date. The
+  whole flow is one long negotiation between fast and fresh.
+- **Fewer round trips vs simplicity.** Bundling data into fewer, bigger
+  requests cuts network overhead but makes each response heavier and the
+  API more tangled. Many small requests are simpler but pay the
+  round-trip toll repeatedly.
+- **Doing work on the client vs the server.** Send raw data and let the
+  phone assemble the screen (flexible, but slow phones suffer), or send
+  ready-made screens (fast to draw, but rigid and heavier)? Every app
+  team fights this one.
+- **Global closeness vs cost and complexity.** Servers and CDN copies in
+  20 regions make the journey short for everyone — and multiply your
+  infrastructure, your data-syncing headaches, and your bill. You buy
+  milliseconds with money and complexity.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+The classic: *"What happens when you type a URL and press Enter?"* — the
+clean, spoken answer:
+
+> "First, the browser resolves the domain via DNS — checking its own
+> cache, then the OS, then a recursive resolver that walks root, TLD, and
+> authoritative servers if needed — and gets back an IP address. It then
+> opens a TCP connection to that IP, and for HTTPS performs a TLS
+> handshake: verifying the server's certificate and establishing
+> encryption keys. Over that secure connection it sends an HTTP request —
+> say, GET on the path, with headers and any auth token. On the server
+> side, that typically hits a load balancer, which forwards to an
+> application server; it validates the request, talks to databases or
+> caches, and returns a response with a status code and body. The browser
+> parses the response and then fires many more requests — for scripts,
+> styles, and images, often served from a CDN — repeating the same cycle
+> with caching at every layer: DNS cache, connection reuse, HTTP cache.
+> And each step is a failure point: DNS down means unreachable even with
+> healthy servers, an expired certificate blocks the connection, and 4xx
+> versus 5xx tells you which side went wrong."
+
+Interviewers are listening for: **completeness in order** (DNS →
+connection → TLS → request → server work → response → subresources),
+**caching awareness at each layer**, and **failure literacy** — you know
+what breaks where.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Time to *watch* the journey for real:
+
+1. Open Chrome DevTools (`F12`) → **Network** tab → check "Disable cache"
+   → visit any major site. Count the total requests for one page load.
+   More or fewer than you guessed?
+2. Click the very first request and open its **Timing** tab. You'll see
+   the journey itemized: DNS, connecting, TLS, waiting, receiving. Which
+   step took longest?
+3. Now *uncheck* "Disable cache" and reload. Watch the request count and
+   timings collapse. That difference is caching — the hero of Module 4.
+4. Capstone, on paper, no peeking: draw the full open-an-app diagram from
+   memory — client, DNS, IP routing, TLS, request, load balancer, server,
+   database, response, CDN. Label which lesson taught each arrow. If you
+   can draw this, Module 1 lives in your head now.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Look up the number, dial it, check who answered, place the order,
+receive the food — and save the number for next time."**
+
+DNS, IP, HTTPS, request, response, cache. Every tap of every icon, half a
+second, five lessons, one phone call to a restaurant. You now know what
+the internet does. Next module: what the *kitchen* does — where all that
+data actually lives.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the restaurant phone-order story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the classic URL-to-page interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the full journey sequence diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 2: Databases — where all the data actually lives."
+    href="/docs/module-2"
+  />
+</Cards>

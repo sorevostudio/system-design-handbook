@@ -1,0 +1,310 @@
+---
+title: "Service Discovery & API Gateway"
+description: How services find each other's changing addresses, and why every food court needs one main entrance.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+**Service discovery** is a live phone book that tells services where to
+find each other, and an **API gateway** is the single front door through
+which all outside requests enter — together they make a crowd of
+microservices usable.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Go back to our food court from Lesson 1. Two problems show up on day one.
+
+**Problem 1: the stalls keep moving.** This is a strange food court —
+stalls open, close, and change counters all day. The dosa stall was at
+counter 7 this morning; it's at counter 12 now, and a second dosa stall
+just opened at counter 3. If the juice stall needs to send someone to the
+dosa stall (say, to borrow chutney), how does it know where to go?
+
+The food court solves this with a **reception desk with a live
+whiteboard**. Every stall, when it opens, walks to the desk and says
+"Dosa stall, counter 12, open for business." Every few minutes the desk
+calls each stall: "Still alive?" If a stall doesn't answer, the desk wipes
+it off the board. Anyone who needs the dosa stall just checks the board.
+
+**That whiteboard is service discovery.**
+
+**Problem 2: customers hate running around.** A family wants a full meal:
+dosa, biryani, juice, ice cream. Without help, they'd have to visit four
+counters, stand in four queues, pay four times, and show their membership
+card four times.
+
+So the food court builds **one main entrance with a front desk**. You
+give the front desk your whole order and show your membership card *once*.
+The desk checks your card, splits your order, sends runners to the right
+stalls (checking the whiteboard for where they are today), collects
+everything, and hands you one tray with one bill. The desk also stops
+troublemakers at the door and limits people who try to order 500 dosas at
+once.
+
+**That front desk is the API gateway.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+In microservices, services run as many copies on many machines, and those
+machines change constantly — copies are added during rush hour, removed at
+night, and replaced when they crash. So a service's IP address (its
+numeric network address, like a phone number for a machine) is **not
+stable**. Hard-coding "the payment service is at 10.0.3.7" breaks within
+days.
+
+**Service discovery** fixes this with two parts:
+
+- A **service registry** — a small, highly available database of "service
+  name → list of live addresses." Examples: Consul, etcd, Eureka, or the
+  built-in DNS inside Kubernetes.
+- **Health checks** — the registry (or the services themselves) regularly
+  confirm each copy is alive. Dead copies are removed automatically, so
+  nobody calls a ghost.
+
+Callers then look up by *name* ("payment-service") instead of by address,
+and get back a fresh list of live copies to pick from.
+
+**An API gateway** is a server that sits between the outside world and
+all your services. Every external request passes through it, and it
+handles the jobs *every* service would otherwise have to repeat:
+
+| Front desk job | Gateway job |
+|---|---|
+| Check membership card once | **Authentication** — verifying who the user is |
+| Stop the 500-dosa guy | **Rate limiting** — capping requests per user (Lesson 6) |
+| Split the order between stalls | **Routing** — sending /orders to the order service, /pay to payments |
+| Hand back one tray | **Aggregation** — combining several service responses into one |
+| Speak the customer's language | **Protocol translation** — outside speaks simple HTTPS, inside may differ |
+
+Examples: NGINX, Kong, Amazon API Gateway, Envoy. Note the difference
+from a load balancer (Module 2): a load balancer spreads copies of the
+*same* app; a gateway routes between *different* services and adds
+security logic.
+
+## 4. Why this exists
+
+<a id="why" />
+
+**Why discovery exists:** in the cloud, machines are cattle, not pets —
+they are created and destroyed automatically all day. A config file of
+addresses would be wrong within hours, and a human updating it can't keep
+up. The system needs a self-updating phone book, or services simply can't
+find each other.
+
+**Why the gateway exists:** without one, three bad things happen:
+
+- **Every service reimplements security.** Login checks, rate limits, and
+  input filtering copied into 30 services means 30 chances to get it
+  wrong. One gateway does it once.
+- **Clients must know your internal layout.** The mobile app would need
+  the address of every service — and would break every time you split or
+  renamed one. With a gateway, the outside world sees one stable address
+  forever, while you rearrange stalls freely behind it.
+- **Chatty screens get slow.** One app screen might need data from five
+  services. Five round trips from a phone on mobile data is painfully
+  slow; the gateway can make those five calls inside the fast data-center
+  network and return one combined answer.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    U[Mobile App] --> GW[API Gateway\nauth, rate limit, route]
+    GW --> O[Order Service\ncopy 1 and copy 2]
+    GW --> P[Payment Service]
+    O --> R[Service Registry\nlive whiteboard]
+    P --> R
+    O -. where is payments? .-> R
+    O --> P
+    R -. health check: still alive? .-> P
+```
+
+The registry sits at the side, not in the request path: services *ask* it
+for addresses, then call each other directly. The gateway sits *in* the
+path — every outside request flows through it.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+What happens when you tap "Order" in a food delivery app built on
+microservices:
+
+1. **The app sends one HTTPS request** to `api.fooddelivery.com` — the
+   only address it ever knows. That's the gateway.
+2. **The gateway checks your login token** (are you really you?) and your
+   rate limit (have you sent 100 requests this second?). Bad requests are
+   rejected right here, never touching the services.
+3. **The gateway routes** the request: the path `/orders` means it goes to
+   the order service. It asks the registry "who is order-service right
+   now?" and gets three live addresses, picking one.
+4. **The order service needs the payment service.** It asks the registry
+   the same question, gets a fresh list, and calls one copy directly.
+5. **Meanwhile, a payment-service copy crashes.** Within seconds it misses
+   a health check and the registry wipes it off the board. New lookups
+   never see it — callers just use the remaining copies. No human did
+   anything.
+6. **Responses flow back** through the gateway as one clean answer to your
+   phone. The app never learned that four services and a registry were
+   involved.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**Netflix** built and open-sourced two of the most famous tools in this
+space. **Eureka** is its service registry: every one of its thousands of
+service copies registers itself and sends heartbeats, and callers look up
+live addresses by name. **Zuul** was its API gateway (they later moved to
+newer gateway tech): all traffic from TVs, phones, and browsers entered
+through it, where Netflix applied authentication, routing, and protection
+logic before requests fanned out to internal services.
+
+*This is a simplified, educational summary based on Netflix's public
+engineering blog and open-source projects — not internal confidential
+detail.*
+
+The pattern spread so widely that platforms like Kubernetes now build
+discovery in by default — you get the whiteboard for free.
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Hard-coding service addresses** "just for now." It works in the demo
+  and breaks the first time a machine is replaced. Names, not numbers.
+- **No health checks, or too-slow ones.** A registry full of dead
+  addresses is worse than none — callers keep dialing disconnected
+  numbers. But checks that are too aggressive can also wrongly remove a
+  service that was just briefly busy.
+- **Putting business logic in the gateway.** The gateway should route,
+  authenticate, and protect. The moment it starts calculating discounts,
+  it becomes a hidden monolith that every team fights over.
+- **Making the gateway a single point of failure.** One gateway machine
+  means one crash takes down *everything*. Gateways must run as multiple
+  copies behind a load balancer, like any other critical service.
+- **The registry itself going down with no plan.** If the phone book is
+  unreachable, services should keep using their last-known addresses
+  (cached), not instantly forget everyone they know.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** You likely have a monolith (Lesson 1) — no discovery
+needed, and a simple reverse proxy like NGINX in front is your whole
+"gateway."
+
+**10,000 users:** A handful of services now. Kubernetes' built-in DNS
+covers discovery, and one small gateway layer handles auth and routing.
+The main risk at this stage is forgetting to run the gateway itself as
+multiple copies.
+
+**1,000,000 users:** Hundreds of services, thousands of copies, addresses
+changing every minute. The registry is now serious infrastructure — it
+must itself be replicated (Module 11), because if the phone book dies,
+the whole court goes quiet. The gateway layer runs many copies across
+regions and handles millions of auth checks per minute, so its own
+performance is engineered as carefully as any service. Many companies add
+a **service mesh** at this size — tiny helper proxies beside every
+service copy that handle discovery, retries, and encryption between
+services automatically, so application code doesn't have to.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **One front door vs one choke point.** The gateway centralizes security
+  beautifully — and adds a network hop of latency to every request, and a
+  component that *must never* fully fail.
+- **Freshness vs stability in discovery.** Fast health checks remove dead
+  copies quickly but may kick out healthy-but-busy ones; slow checks are
+  forgiving but leave dead addresses on the board longer.
+- **Smart gateway vs thin gateway.** Every job you move into the gateway
+  (aggregation, caching, transformations) saves the services work — and
+  makes the gateway team a bottleneck for every product change.
+- **Extra moving parts vs manual chaos.** Registry and gateway are two
+  more systems to run and monitor. The alternative — config files and
+  clients calling services directly — is simpler on paper and unmanageable
+  in practice beyond a few services.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"How do services find each other, and what does
+an API gateway do?"* — here's a clean, spoken answer:
+
+> "In a microservices system, service instances are created and destroyed
+> constantly, so their network addresses aren't stable. Service discovery
+> solves this with a service registry — a highly available store mapping
+> service names to live instance addresses. Instances register on startup
+> and are removed when they fail health checks, so callers always resolve
+> a name to a fresh, healthy address; in Kubernetes this comes built in
+> via DNS. The API gateway solves a different problem: it's the single
+> entry point for external traffic. It authenticates requests, applies
+> rate limiting, routes each request to the right internal service, and
+> can aggregate multiple service responses into one, so clients see a
+> stable, simple API while the internals evolve freely. The main cautions
+> are keeping the gateway highly available since it's in every request
+> path, and keeping business logic out of it so it doesn't become a
+> bottleneck team."
+
+Interviewers are listening for: do you understand *why* addresses change
+(dynamic infrastructure), and do you know the gateway is for
+cross-cutting concerns, not business logic?
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Design the front door for a small ride-hailing app with four services:
+riders, drivers, trips, payments.
+
+1. List **four checks or jobs** your API gateway should do before any
+   request reaches a service.
+2. The trips service needs to call the payments service. Write the two
+   steps it takes using a registry (lookup, then call).
+3. A payments copy freezes but doesn't fully crash — it's alive but
+   answers nothing. Will a simple "are you alive?" ping catch this? What
+   *kind* of health check would?
+4. Your gateway crashes at peak hour. Write one sentence on what users
+   experience, and one sentence on how you'd prevent it.
+
+The goal is to feel how the gateway and registry quietly carry the whole
+system's weight.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"The whiteboard knows where everyone is. The front desk decides who
+gets in."**
+
+Service discovery is the live phone book inside; the API gateway is the
+single guarded door outside. Lose the phone book and services go deaf;
+lose the door and the whole court is closed.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the whiteboard and front desk story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Database per Service, Saga & Outbox — who owns the data, and how to keep it consistent."
+    href="/docs/module-13/lesson-3-database-per-service-saga-and-outbox"
+  />
+</Cards>

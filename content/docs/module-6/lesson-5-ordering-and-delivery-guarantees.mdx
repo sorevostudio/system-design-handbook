@@ -1,0 +1,358 @@
+---
+title: "Ordering, At-Least-Once vs Exactly-Once Delivery"
+description: Numbered lunch tokens, a letter that might arrive twice, and the promises a queue can and cannot make.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+Queues can promise messages arrive **at least once** (never lost, but maybe
+duplicated) or **at most once** (never duplicated, but maybe lost) —
+"exactly once" is nearly impossible to promise, so real systems deliver
+at-least-once and make **duplicates harmless** instead.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Two lunchtime stories.
+
+**Story 1: the lunchbox line (ordering).** At lunch, the canteen gives out
+numbered tokens: you get token 7, your friend gets token 8. Meals are
+served in token order, so events happen in a sensible sequence — nobody
+gets dessert before their meal.
+
+Now the canteen gets busy and opens a **second counter** to go faster. You
+(token 7) stand at counter A; your friend (token 8) at counter B. Counter B
+is quicker today — your friend gets food *first*. Order broken! Not because
+anyone was careless — but because **two counters working in parallel cannot
+promise one global order**. The only way to keep perfect order is one
+counter serving one person at a time... which is exactly the slow thing you
+were trying to escape.
+
+The clever fix: order doesn't need to be global. It needs to be **per
+family**. Send everyone from the Sharma family to counter A, always. Then
+Sharma kids are served in token order among themselves — while the Verma
+family flows through counter B in *their* own order. Order where it
+matters, speed everywhere else.
+
+**Story 2: the letter that might arrive twice (delivery).** You mail your
+cousin an invitation. But post can fail — so which promise do you want from
+the post office?
+
+- **"We'll deliver it at most once."** They send it one time; if it's lost,
+  too bad. No duplicates ever — but your cousin might never be invited.
+- **"We'll deliver it at least once."** If they're not *sure* it arrived,
+  they send another copy. Nothing is ever lost — but your cousin might
+  receive the invitation **twice**.
+- **"We'll deliver it exactly once."** Sounds perfect — but how? If the
+  postman delivers it and crashes his bike before recording the delivery,
+  the post office doesn't know whether it arrived. Their only safe move is
+  to send again... creating a possible duplicate. **"Exactly once" cannot
+  be truly promised when things can fail.**
+
+So your smart cousin solves it herself: two invitations arrive, she notices
+they're the *same* invitation, and she just... comes to the party once. The
+duplicate did no harm. **That's the real answer: deliver at-least-once, and
+make duplicates harmless.**
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Lunch/post piece | Software piece | What it means |
+|---|---|---|
+| Numbered tokens, one counter | **Ordering guarantee** | Messages are processed in the sequence they were sent |
+| Two counters serving in parallel | **Parallel consumers** | Multiple workers processing simultaneously — fast, but global order is lost |
+| "All Sharmas to counter A" | **Partition key** | Messages with the same key (e.g., same order ID) always go to the same lane/consumer, keeping order *within* that key |
+| Lost letter, never resent | **At-most-once delivery** | No duplicates, but messages can be lost — acceptable almost nowhere |
+| Resend when unsure | **At-least-once delivery** | Nothing lost, occasional duplicates — the default of SQS, RabbitMQ, Kafka, and Pub/Sub |
+| Cousin ignoring the second invitation | **Idempotent consumer** | Processing the same message twice has the same effect as once |
+
+Jargon expanded:
+
+- **Idempotent** (the most important word in this lesson): an operation you
+  can safely do twice. "Set order #512's status to DELIVERED" is
+  idempotent — doing it again changes nothing. "Add ₹500 to wallet" is
+  **not** — doing it twice adds ₹1,000. The standard trick: give every
+  message a unique ID, and have the consumer remember processed IDs —
+  *"already seen message abc-123? Skip it."* That remembered ID is called
+  an **idempotency key**.
+- Why duplicates are unavoidable in at-least-once: the worker processes a
+  message, then crashes *just before* sending the "done" acknowledgment.
+  The queue can't tell "processed but didn't confirm" from "died before
+  processing" — so it must re-deliver. Same postman-crashing-his-bike
+  problem.
+- **"Exactly-once" in the wild:** Kafka offers *exactly-once semantics*
+  within specific boundaries (its own transactions between Kafka topics),
+  and SQS FIFO offers deduplication windows — genuinely useful, but neither
+  extends to arbitrary outside effects like "send an SMS." The moment you
+  touch the outside world, you're back to at-least-once + idempotency.
+
+**Real examples:** an OTP SMS delivered twice — mildly annoying, harmless.
+A payment confirmation email sent twice — slightly embarrassing. A "charge
+the card" message processed twice — **a customer charged double**. Same
+duplicate, wildly different damage. That's why idempotency matters most
+exactly where money moves.
+
+## 4. Why this exists
+
+<a id="why" />
+
+These guarantees exist because two comfortable illusions die at scale:
+
+- **Illusion 1: "messages naturally arrive in order."** They do — while you
+  have one producer, one queue lane, one consumer. The moment you add
+  parallel consumers or partitions for speed (which scale *forces* you to
+  do), global ordering dies. Systems therefore offer **per-key ordering** —
+  order within one order ID, one chat, one user — which is almost always
+  what the business actually needs. Your food order must go `placed →
+  preparing → delivered` *for that order*; nobody cares how it interleaves
+  with a stranger's order.
+- **Illusion 2: "the system will deliver everything exactly once."**
+  Networks drop acknowledgments, workers crash mid-task, timeouts lie. Any
+  system that never loses messages *must* sometimes re-deliver. The
+  industry's honest contract is: **we promise never to lose it; you promise
+  to survive seeing it twice.**
+- And the reason both matter together: a **duplicated, out-of-order**
+  stream of status updates could show your food as "delivered" and then
+  "being prepared." Guarantees exist so engineers can reason precisely
+  about which weirdness is possible and defend against it — instead of
+  being surprised in production.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+<CompareDiagrams>
+<CompareCol label="Ordering — partition key keeps each order in sequence">
+
+```mermaid
+flowchart TB
+    P[Producer] -->|order 512 events| L1[[Lane A]]
+    P -->|order 777 events| L2[[Lane B]]
+    L1 --> C1[Worker 1:\n512 placed then\n512 delivered]
+    L2 --> C2[Worker 2:\n777 placed then\n777 delivered]
+```
+
+</CompareCol>
+<CompareCol label="At-least-once — crash before ack causes a duplicate">
+
+```mermaid
+flowchart TB
+    Q[[Queue]] -->|deliver msg 9| W[Worker]
+    W -->|sends SMS ok| S[SMS Service]
+    W -->|crashes before\nsending ack| X[No ack received]
+    X -->|queue re-delivers\nmsg 9| W2[Worker 2]
+    W2 -->|checks seen IDs\nmsg 9 already done| SKIP[Skip:\nidempotency saves us]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Left: same order ID → same lane → same worker → perfect sequence *per
+order*, full speed across orders. Right: the crash-before-ack moment that
+makes duplicates inevitable — and the idempotency check that makes them
+harmless.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+A wallet top-up of ₹500, surviving a duplicate:
+
+1. **Payment succeeds** at the payment gateway. A message is enqueued:
+   *"credit ₹500 to wallet of user #88"* — with a unique message ID,
+   `topup-88-20260702-xyz`.
+2. **Worker 1 picks it up.** It first checks a "processed messages" table:
+   is `topup-88-20260702-xyz` there? No. Proceed.
+3. **Worker 1 credits ₹500** and — in the same database transaction —
+   records `topup-88-20260702-xyz` as processed. (Same transaction, so the
+   money and the record can never disagree.)
+4. **Worker 1 crashes** a millisecond before acknowledging the queue.
+5. **The queue waits, then re-delivers** the message to Worker 2 — from the
+   queue's view, the message was never handled. This is at-least-once
+   doing its job: better a repeat than a loss.
+6. **Worker 2 checks the table:** `topup-88-20260702-xyz` is already there.
+   **Skip everything**, just acknowledge the queue. The user's wallet shows
+   ₹500 once — not ₹1,000, not ₹0.
+7. **Meanwhile, ordering:** the same user's events — `topup`, then
+   `purchase` — carry the partition key `user-88`, so they flow through the
+   same lane, in sequence. The purchase can never be processed before the
+   money that pays for it, even with fifty workers running.
+
+Remove step 2/6 (idempotency) and this story ends with a double credit.
+Remove step 7 (partition key) and a purchase might bounce for
+"insufficient balance" that was actually already there. Small mechanisms,
+enormous consequences.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+Two public examples, one per idea. **Amazon SQS** openly ships the delivery
+tradeoff as two products: *Standard queues* are documented as at-least-once
+delivery with best-effort ordering (huge throughput, occasional duplicates,
+occasional reordering), while *FIFO queues* — First-In-First-Out — promise
+strict order per **message group ID** (Amazon's name for a partition key)
+plus deduplication within a 5-minute window, in exchange for a documented
+throughput limit. The pricing page and docs literally make you choose your
+guarantee. And **Stripe's** public API docs require an
+**idempotency key** header on payment requests precisely so a client that
+times out can safely retry a charge without double-billing a customer —
+industry-standard proof that "at-least-once + idempotency" is how money
+systems really work.
+
+*This is a simplified, educational summary based on AWS's and Stripe's
+public documentation — not internal confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Believing your queue gives exactly-once out of the box.** Almost none
+  do, and none can once you call external services. If your consumer isn't
+  idempotent, you have a duplicate bug waiting for its first busy day.
+- **Writing non-idempotent consumers for money.** "Increment balance" and
+  "append a row" duplicate disastrously. Use unique message IDs +
+  a processed-IDs check, or naturally idempotent writes ("set status to X").
+- **Demanding global ordering you don't need.** Forcing one lane for
+  *everything* means one consumer, no parallelism, and a giant bottleneck.
+  Ask "order *within what*?" — the answer is almost always "within one
+  order/user/chat," which partition keys give you for free.
+- **Choosing partition keys that create hot spots.** Key = restaurant ID
+  sounds fine until one viral restaurant funnels half your traffic into a
+  single lane. Pick keys that spread load (order ID over restaurant ID).
+- **Deduplicating with an unbounded memory.** The "seen IDs" store grows
+  forever if you never expire entries. Keep IDs for a sensible window
+  (hours or days), matching how late a duplicate could realistically
+  arrive.
+- **Testing only the happy path.** Duplicates and reordering appear under
+  crashes and load — simulate them in tests (deliver every message twice;
+  shuffle unrelated messages) or production will run the test for you.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** one worker per queue. Everything is naturally in order,
+duplicates are rare, and a duplicate welcome email harms nobody. You can
+mostly ignore this lesson — except for payments, where you add idempotency
+keys from day one (it's 20 lines of code now, a refund-processing nightmare
+later).
+
+**10,000 users:** you add parallel workers for speed — and ordering quietly
+breaks for the first time. A user sees "order delivered" before "order
+picked up." Fix: partition keys per order ID. Duplicates now happen weekly
+somewhere; every consumer that touches data gets an idempotency check.
+
+**1,000,000 users:** guarantees become architecture. Kafka topics carry
+partition keys chosen to balance both *correctness* (per-order sequence)
+and *load spread* (no hot partitions). Payment flows use idempotency keys
+end-to-end — from the mobile app's retry, through the API, into the queue,
+down to the bank call. Deduplication stores get their own TTLs and
+monitoring. And your team reviews every new consumer with two questions
+that summarize this whole module: *"What happens if this message arrives
+twice?"* and *"What happens if these two messages swap places?"* If both
+answers are "nothing bad," the design is sound.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Ordering vs parallelism.** Strict global order means one lane, one
+  worker — safe and slow. Per-key ordering buys back nearly all the speed
+  while keeping the order that actually matters. At-most throughput with
+  zero ordering is fastest of all — fine for independent events like
+  metrics.
+- **At-least-once vs at-most-once.** Never lose vs never duplicate — you
+  can't have both from the transport. Since lost payments are worse than
+  repeated ones, the world chose at-least-once and pushed duplicate-safety
+  into consumers.
+- **"Exactly-once" features vs their fine print.** Kafka transactions and
+  SQS FIFO dedup are real and useful — within their boundaries, at a cost
+  in throughput and complexity. Outside those boundaries (any external
+  API), idempotency remains your only true friend.
+- **Idempotency vs bookkeeping cost.** Every dedup check is an extra read;
+  every idempotency store needs storage and expiry. For a like-counter,
+  maybe you accept tiny error instead. For a wallet, you pay the
+  bookkeeping every single time.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"Explain message ordering and
+at-least-once vs exactly-once delivery — how do you handle these in a real
+system?"* — here's a clean, spoken answer:
+
+> "Delivery guarantees describe what a queue promises under failure.
+> At-most-once means a message is delivered once or lost — no duplicates,
+> but data loss, so it's rarely acceptable. At-least-once means the system
+> re-delivers whenever it isn't sure — nothing is lost, but duplicates
+> happen, for example when a worker processes a message and crashes before
+> acknowledging. True exactly-once delivery is essentially impossible
+> across a network with failures; systems like Kafka offer exactly-once
+> semantics within their own transactional boundaries, but the moment you
+> call an external service you're back to at-least-once. So the practical
+> pattern is at-least-once delivery plus idempotent consumers: every
+> message carries a unique ID, the consumer records processed IDs — ideally
+> in the same transaction as its side effect — and skips anything it's
+> already seen. Stripe's idempotency keys are the classic example. For
+> ordering: global order forces a single consumer and kills parallelism,
+> so real systems guarantee order per partition key — all events for one
+> order or one user go to the same partition and stay in sequence, while
+> different keys process in parallel. My design review questions are
+> always: what breaks if this message arrives twice, and what breaks if
+> two of these swap order?"
+
+Interviewers are listening for: **why duplicates are unavoidable** (the
+crash-before-ack story), **idempotency as the fix**, and **per-key ordering
+instead of global ordering**.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Take these five messages from a food delivery app. For each, answer:
+(a) is a duplicate harmless, annoying, or dangerous? (b) does it need
+ordering, and *within what key*? (c) if dangerous, write the one-line
+idempotency rule that defuses it.
+
+1. "Send OTP 4821 to user #88"
+2. "Charge ₹450 to user #88's card for order #512"
+3. "Update order #512 status to PREPARING"
+4. "Update order #512 status to DELIVERED"
+5. "Add 10 loyalty points to user #88"
+
+Bonus: messages 3 and 4 arrive swapped at the notification service. What
+does the user's screen show over time, and which single design choice from
+this lesson prevents it?
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"The post office may send it twice. Be the cousin who only comes to the
+party once."**
+
+Order per key, not globally. Deliver at least once, never at most once.
+And make every consumer shrug at a duplicate — that shrug is idempotency,
+and it's the closest thing to exactly-once that real systems ever get.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the lunch tokens and twice-delivered letter story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the ordering and duplicate diagrams again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Module 7 — the next stop on the roadmap."
+    href="/docs/module-7"
+  />
+</Cards>

@@ -1,0 +1,345 @@
+---
+title: "The Inverted Index"
+description: The back-of-the-textbook index — the one data structure that makes all search fast.
+---
+
+<a id="top" />
+
+## 1. One-line idea
+
+An **inverted index** is a map from every word to the list of documents
+that contain it — built once at write time, so that every search becomes a
+quick lookup instead of a slow scan.
+
+## 2. Class 2 explanation
+
+<a id="simple" />
+
+Pick up any school textbook and turn to the **very last pages**. There's a
+section called the **Index**. It looks like this:
+
+```text title="Book index"
+Gravity ........... pages 12, 45, 89
+Magnet ............ pages 23, 67
+Photosynthesis .... pages 101, 102, 145
+Volcano ........... pages 55, 56, 200
+```
+
+Now think about what this little section actually does for you.
+
+If your teacher says *"read everything about volcanoes,"* you have two
+options:
+
+- **Without the index:** start at page 1 and read all 300 pages, hunting
+  for the word "volcano." Takes hours.
+- **With the index:** flip to the back, find "Volcano → pages 55, 56, 200,"
+  and go straight there. Takes ten seconds.
+
+The book's *normal* order is **page → words** ("page 55 contains these
+words"). The index at the back **flips that around** into **word → pages**
+("the word volcano lives on these pages"). That flip — that *inversion* —
+is why it's called an **inverted** index.
+
+One more thing to notice: **somebody had to build that index.** When the
+book was being made, someone went through every page and recorded, for
+every important word, where it appears. That was slow, boring work — done
+**once**. And because it was done once, every reader afterward saves hours,
+forever.
+
+Now imagine the same trick, but instead of one book with 300 pages, it's
+**every product on Amazon** or **every profile on LinkedIn** — millions of
+"pages," with an index entry for every word. That is exactly what a search
+engine builds.
+
+## 3. Real software meaning
+
+<a id="real-software" />
+
+| Textbook piece | Software piece | What it does |
+|---|---|---|
+| A page of the book | **Document** | One searchable thing — a product, a restaurant, a profile |
+| A word worth indexing | **Term** | A single normalized word ("run", "shoe") after cleanup |
+| "Volcano → pages 55, 56, 200" | **Posting list** | The list of document IDs that contain a term |
+| The whole back-of-book index | **Inverted index** | All terms with their posting lists — the search engine's core data structure |
+| The person who built the index | **Analyzer + indexer** | The code that processes text and files it into the index at write time |
+
+Building the index has a crucial preparation step called **analysis** —
+turning messy human text into clean, matchable terms. Take a product
+titled `"Nike Men's Running Shoes"`:
+
+1. **Tokenization** — split the text into individual words (each word is
+   called a **token**): `Nike`, `Men's`, `Running`, `Shoes`.
+2. **Lowercasing** — so "Nike" and "nike" match: `nike`, `men's`,
+   `running`, `shoes`.
+3. **Stemming** — cut words down to their root form so different forms
+   match each other: `running` → `run`, `shoes` → `shoe`.
+4. **Stop-word removal** (optional) — drop extremely common words like
+   "the", "a", "of" that appear everywhere and help nobody.
+
+The final terms — `nike`, `men`, `run`, `shoe` — each get this document's
+ID added to their posting list:
+
+```text title="Posting lists"
+nike  → [doc 42, ...]
+men   → [doc 42, ...]
+run   → [doc 42, doc 87, doc 1050, ...]
+shoe  → [doc 42, doc 87, doc 993, ...]
+```
+
+At search time, the **query goes through the same analysis**. A user
+typing "Running Shoe" becomes `run` + `shoe` — and now the engine just:
+
+1. Looks up `run` → gets one posting list.
+2. Looks up `shoe` → gets another posting list.
+3. **Intersects** the two lists (keeps IDs in both) → documents matching
+   both words.
+
+Two lookups and a list intersection. No scanning. That's the entire trick
+behind sub-100-millisecond search over millions of documents.
+
+Real engines also store extras alongside each posting: **how many times**
+the term appears in that document, and **at which positions** (so the
+phrase "running shoes" can be matched as adjacent words, not just two words
+anywhere). These extras feed ranking — the next lesson.
+
+## 4. Why this exists
+
+<a id="why" />
+
+The inverted index exists because of one brutal piece of arithmetic:
+
+- **Reads massively outnumber writes.** A product is written once and
+  searched thousands of times. Paying extra cost at write time to make
+  every read cheap is one of the best trades in all of computing.
+- **Scanning doesn't scale, lookups do.** A scan gets slower as data grows
+  (twice the documents = twice the time). A term lookup stays roughly the
+  same speed whether you have ten thousand documents or a hundred million —
+  because you're jumping straight to one entry, not reading everything.
+- **Language needs normalizing somewhere.** Typo tolerance, plurals, and
+  case-insensitivity all become simple *if* text is normalized into terms
+  at index time. The inverted index is the natural home for that work.
+
+This same idea — precompute a reverse mapping so reads become lookups —
+shows up all over system design. The inverted index is just its most famous
+form.
+
+## 5. Simple diagram
+
+<a id="diagram" />
+
+The flip, visualized. Forward: documents point to words. Inverted: words
+point to documents.
+
+```mermaid
+flowchart LR
+    subgraph Docs[Documents]
+        D1[Doc 1:\nred running shoe]
+        D2[Doc 2:\nblue shoe]
+        D3[Doc 3:\nred jacket]
+    end
+    subgraph Index[Inverted index]
+        T1[red] --> P1[docs 1, 3]
+        T2[run] --> P2[docs 1]
+        T3[shoe] --> P3[docs 1, 2]
+        T4[blue] --> P4[docs 2]
+        T5[jacket] --> P5[docs 3]
+    end
+    Docs -- analyze and file\nat write time --> Index
+    Q[Query: red shoe] --> T1
+    Q --> T3
+    P1 --> X[Intersect:\ndoc 1 matches both]
+    P3 --> X
+```
+
+Follow the query "red shoe": it touches only the `red` and `shoe` entries,
+intersects `[1, 3]` with `[1, 2]`, and lands on **doc 1** — without ever
+reading docs 2 or 3.
+
+## 6. Step-by-step flow
+
+<a id="flow" />
+
+**At write time (indexing a new product):**
+
+1. The app saves `"Nike Men's Running Shoes"` as document 42 in the
+   database, then sends it to the search engine.
+2. The analyzer tokenizes, lowercases, and stems it into terms: `nike`,
+   `men`, `run`, `shoe`.
+3. For each term, the engine appends doc 42 to that term's posting list
+   (creating the entry if the term is new), recording positions and counts.
+4. The index change is written safely so a crash doesn't lose it.
+
+**At read time (a user searches "running shoes"):**
+
+5. The query passes through the **same analyzer** → `run`, `shoe`. (Same
+   analyzer on both sides is critical — if the index stored `run` but the
+   query looked up `running`, nothing would ever match.)
+6. The engine fetches the posting list for `run` and the posting list for
+   `shoe`. Posting lists are kept **sorted by document ID**, so
+   intersecting two lists is a fast single pass down both.
+7. The intersection gives all documents containing both terms; stored
+   positions confirm which have them side by side as a phrase.
+8. Matching documents get relevance scores (Lesson 3) and the top results
+   go back to the user — typically in a few dozen milliseconds.
+
+## 7. Real company example
+
+<a id="company-example" />
+
+**LinkedIn people search** runs on inverted indexes. LinkedIn's engineering
+team has publicly written about building their search stack — including a
+system they named **Galene** — on top of **Apache Lucene**, the open-source
+inverted-index library that also powers Elasticsearch and OpenSearch.
+
+Think about what a LinkedIn search like "software engineer bengaluru" must
+do: among roughly a billion member profiles, find the ones whose headline,
+title, or location contain those terms — in well under a second. With
+inverted indexes, that's a handful of posting-list lookups (`software`,
+`engineer`, `bengaluru`) and intersections, spread across many machines,
+instead of reading a billion profiles. LinkedIn has also publicly discussed
+the hard part that comes with it: **keeping indexes fresh**, so a member
+who updates their job title becomes findable under the new title quickly.
+
+*This is a simplified, educational summary based on LinkedIn's public
+engineering blog posts about their search systems — not internal
+confidential detail.*
+
+## 8. Common mistakes
+
+<a id="mistakes" />
+
+- **Analyzing the index and the query differently.** If documents were
+  stemmed but the query isn't (or vice versa), searches mysteriously return
+  nothing. The number one "why does my search find nothing?" bug.
+- **Indexing every field "just in case."** Every indexed field adds terms,
+  posting lists, memory, and write cost. Index the fields users actually
+  search; store the rest without indexing.
+- **Expecting instant visibility.** Most engines make new documents
+  searchable in near-real-time — typically about a second later, not the
+  same instant. Writing a document and immediately searching for it in a
+  test is a classic confusing failure.
+- **Forgetting that updates are really delete + re-add.** You can't edit a
+  document "in place" inside posting lists scattered across thousands of
+  terms. Engines mark the old version deleted and index a new version —
+  which is why update-heavy workloads are more expensive than they look.
+- **Treating stop-word removal as free.** Drop "the" from the index and
+  the band "The Who" or the phrase "to be or not to be" becomes almost
+  unsearchable. Every analysis choice removes some ability to match.
+
+## 9. Scaling problem
+
+<a id="scaling" />
+
+**100 users:** One machine holds the entire inverted index in memory.
+Indexing is instant, lookups are instant. Nothing to think about.
+
+**10,000 users:** A few million documents. The index still fits on one
+machine, but two pressures appear: indexing traffic (every product update
+triggers analysis and index writes) starts competing with search traffic,
+and popular terms like `phone` now have posting lists with hundreds of
+thousands of entries that take real work to intersect and score.
+
+**1,000,000 users:** Hundreds of millions of documents — the index no
+longer fits on one machine. The standard answer is **sharding**: split
+documents across many machines, each holding a complete mini-index for its
+share. A search now **fans out** to all shards in parallel, each returns
+its best local matches, and a coordinator merges them into one final list.
+Each shard also gets **replicas** (copies) so a dead machine doesn't take a
+slice of your catalog out of the search results. This shard-and-merge
+architecture is exactly what Elasticsearch and OpenSearch give you out of
+the box — next lesson.
+
+## 10. Tradeoffs
+
+<a id="tradeoffs" />
+
+- **Write cost for read speed.** Every document write triggers analysis
+  and updates to many posting lists. You pay at write time so millions of
+  reads are cheap. Search-heavy apps win big; write-heavy, rarely-searched
+  data may not be worth indexing at all.
+- **Storage doubles-ish.** The index is a second representation of your
+  text, often comparable in size to the data itself. Fast search costs
+  disk and memory.
+- **Freshness vs indexing efficiency.** Batching index updates is
+  efficient but delays when documents become searchable. Near-real-time
+  indexing keeps results fresh but costs more. Every engine exposes this
+  dial.
+- **Recall vs precision in analysis.** Aggressive stemming and fuzzy
+  matching find more things (higher **recall** — fewer misses) but include
+  more junk (lower **precision** — more irrelevant hits). Gentle analysis
+  does the opposite. There is no setting that maximizes both.
+
+## 11. Interview answer version
+
+<a id="interview" />
+
+If an interviewer asked, *"What is an inverted index and why is it fast?"*
+— here's a clean, spoken answer:
+
+> "An inverted index flips the natural document-to-words mapping into a
+> words-to-documents mapping: for every term, it stores a posting list of
+> document IDs containing that term, usually with term frequencies and
+> positions. It's built at write time by an analyzer that tokenizes,
+> lowercases, and stems the text — and the query goes through the same
+> analysis, so a search becomes a few posting-list lookups plus an
+> intersection of sorted ID lists, which stays fast regardless of corpus
+> size. That's why it beats a table scan: scan cost grows with the data,
+> lookup cost essentially doesn't. The price is paid on the write path —
+> every document update means re-analyzing and updating many posting lists,
+> plus roughly double the storage — which is the right trade for
+> read-heavy search workloads. At large scale you shard the index across
+> machines and fan out queries, merging per-shard results."
+
+Interviewers are listening for: the **word → documents flip**, the **same
+analyzer both sides** detail, and that you know the cost lives on the
+**write path**.
+
+## 12. Mini assignment
+
+<a id="assignment" />
+
+Build a tiny inverted index by hand. Take these three "documents":
+
+1. `"cheap running shoes for men"`
+2. `"running track near me"`
+3. `"cheap shoes online"`
+
+On paper:
+
+1. Tokenize and lowercase each one, and stem `running` → `run`, `shoes` →
+   `shoe`.
+2. Write the full inverted index: every term with its posting list of
+   document numbers.
+3. Now answer the query **"cheap shoe"** using only your index: which
+   posting lists do you fetch, and what does their intersection give you?
+4. Bonus: which document would you rank first, and what information in
+   your index helped you decide?
+
+If you can do this with 3 documents, you understand what Elasticsearch does
+with 300 million — the structure is identical, only the scale changes.
+
+## 13. Final memory hook
+
+<a id="memory-hook" />
+
+**"Nobody reads the whole textbook. Everybody flips to the back."**
+
+The inverted index is the back-of-the-book index, built once at write time
+so every reader forever after gets their answer in seconds. Word → list of
+documents. All of search sits on top of that one flip.
+
+---
+
+### What do you want next?
+
+<Cards>
+  <Card title="① More simple explanation" description="Re-read the back-of-the-textbook story." href="#simple" />
+  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
+  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
+  <Card title="④ Diagram only" description="Just look at the inverted index diagram again." href="#diagram" />
+  <Card
+    title="⑤ Next Lesson →"
+    description="Ranking and Elasticsearch — deciding which match deserves spot number one."
+    href="/docs/module-8/lesson-3-ranking-and-elasticsearch"
+  />
+</Cards>

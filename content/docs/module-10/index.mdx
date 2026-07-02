@@ -1,0 +1,100 @@
+---
+title: "Module 10: Security and Trust"
+description: Authentication, authorization, OAuth, JWT, sessions, rate limiting, encryption, hashing, and payment security basics.
+---
+
+Every module so far has assumed the person knocking on your system's door
+is friendly. This module drops that assumption. Six lessons on how systems
+decide **who you are**, **what you may do**, **how they remember you**,
+**how they keep secrets**, **how they survive floods of abuse**, and **how
+they move money without getting robbed** — each one built on a daily-life
+story you won't forget.
+
+## The lessons
+
+<Cards>
+  <Card
+    title="Lesson 1: Authentication vs Authorization"
+    description="The school ID card vs the permission slip — who you are vs what you're allowed to do, and why 401 and 403 are different words."
+    href="/docs/module-10/lesson-1-authentication-vs-authorization"
+  />
+  <Card
+    title="Lesson 2: Sessions vs JWT"
+    description="The cloakroom token vs the stamped wristband — the two ways an app remembers you after login, and the revocation problem."
+    href="/docs/module-10/lesson-2-sessions-vs-jwt"
+  />
+  <Card
+    title="Lesson 3: OAuth — Sign in with Google"
+    description="The valet key — how apps borrow limited, revocable access to your account without ever seeing your password."
+    href="/docs/module-10/lesson-3-oauth"
+  />
+  <Card
+    title="Lesson 4: Encryption, Hashing, and Password Storage"
+    description="The locked diary vs the smoothie you can't un-blend — and why passwords are hashed with salt, never encrypted."
+    href="/docs/module-10/lesson-4-encryption-hashing-passwords"
+  />
+  <Card
+    title="Lesson 5: Rate Limiting, API Keys, and DDoS Protection"
+    description="Wristbands, a lifeguard counting heads, and stopping ten thousand fake visitors miles from the gate."
+    href="/docs/module-10/lesson-5-rate-limiting-api-keys-ddos"
+  />
+  <Card
+    title="Lesson 6: Fraud Detection and Payment Security Basics"
+    description="The watchful shopkeeper and the locker receipt — tokenization, fraud scoring, step-up checks, and idempotency keys."
+    href="/docs/module-10/lesson-6-fraud-and-payment-security"
+  />
+</Cards>
+
+## The three comparisons everyone gets asked
+
+- **Authentication vs authorization** — who you are vs what you may do
+  (Lesson 1)
+- **JWT vs sessions** — carry the truth vs the server remembers
+  (Lesson 2)
+- **Encryption vs hashing** — reversible with a key vs one-way forever
+  (Lesson 4)
+
+## Check your understanding
+
+Answer these before moving on — no peeking back until you've picked.
+
+<Quiz
+  question="A logged-in user calls the API to delete someone else's post. Which check failed, and what should the server return?"
+  options={[
+    "Authentication failed — return 401, because the user is not who they claim to be",
+    "Authorization failed — return 403, because we know who they are, but they may not do this",
+    "Authentication failed — return 403, because their session must have expired",
+    "Nothing failed — if the delete button was hidden in the app, the API is already safe"
+  ]}
+  answer={1}
+  explanation="The ID card checked out (authentication), but the permission slip did not (authorization) — that is a 403, not a 401. And hiding the button never protects anything: attackers call endpoints directly."
+/>
+
+<Quiz
+  question="A product manager asks you to encrypt passwords 'so support can recover them for users who forget.' What is the right response?"
+  options={[
+    "Agree — encryption is the industry standard way to keep passwords safe",
+    "Refuse — passwords must be hashed with a per-user salt using a slow algorithm, and forgotten passwords get a reset link, never retrieval",
+    "Compromise — encrypt them, but keep the decryption key in a separate config file",
+    "Hash them with MD5 instead, since it is faster than encryption"
+  ]}
+  answer={1}
+  explanation="If anyone can read a password back, so can an attacker or an insider — hashing is the smoothie that cannot be un-blended. And fast hashes like MD5 make guessing cheap; use bcrypt, scrypt, or argon2 with salt."
+/>
+
+<Quiz
+  question="Interview judgment call: your app must be able to ban a user and cut their access instantly. Why does a plain JWT setup struggle with this?"
+  options={[
+    "JWTs are stored unencrypted, so banned users can edit their own token",
+    "JWTs are too large to check on every request, so bans are only enforced at login",
+    "A JWT stays valid until it expires — the server trusts the wristband without checking a list, so revoking it needs extra machinery",
+    "JWTs can only be issued by third parties like Google, who control the bans"
+  ]}
+  answer={2}
+  explanation="The stamped wristband carries its own truth, which is exactly what makes it fast — and hard to take back. Instant revocation needs server-side state again: short-lived tokens plus a denylist, or plain sessions."
+/>
+
+<Cards>
+  <Card title="← Back to Module 9" description="Real-Time Systems." href="/docs/module-9" />
+  <Card title="Full roadmap" description="See every module in the course." href="/docs" />
+</Cards>
