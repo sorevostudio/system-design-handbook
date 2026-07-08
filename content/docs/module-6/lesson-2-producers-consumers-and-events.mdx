@@ -5,36 +5,33 @@ description: A school notice board, one announcement read by many, and systems t
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Instead of one service *ordering* another around, a service simply
+  **announces what happened (an event), and every service that cares
+  subscribes and reacts on its own** — that is publish/subscribe, the heart
+  of event-driven architecture.
+</Callout>
 
-Instead of one service *ordering* another service around, a service simply
-**announces what happened** (an event), and every service that cares
-**subscribes and reacts on its own** — that is publish/subscribe, the heart
-of event-driven architecture.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine the school principal has news: *"Sports Day is on Friday."*
+The school principal has news: *"Sports Day is on Friday."*
 
-**The tiring way:** the principal walks to every classroom, one by one, and
-tells each teacher personally. The PT teacher needs to prepare the ground.
-The music teacher needs to arrange the band. The canteen needs extra
-snacks. The principal must remember *everyone* who needs to know, visit
-them all, and repeat the message 15 times. And if the school later adds a
-photography club that also needs to know? The principal must remember to
-add one more stop to the round.
+**The tiring way:** the principal walks to every classroom, one by one. The
+PT teacher needs to prepare the ground, the music teacher the band, the
+canteen extra snacks. The principal must remember *everyone* who needs to
+know and repeat the message 15 times — and if a new photography club forms
+next month, remember to add one more stop to the round.
 
 **The smart way: the notice board.** The principal writes ONE notice —
-*"Sports Day is on Friday"* — and pins it on the school notice board. Done.
+*"Sports Day is on Friday"* — and pins it on the board. Done.
 
-- The PT teacher checks the board, sees the notice, and starts marking the
-  ground.
+- The PT teacher checks the board and starts marking the ground.
 - The music teacher sees it and schedules band practice.
 - The canteen aunty sees it and orders extra samosas.
-- Next month, the new photography club simply starts *reading the board
-  too* — the principal doesn't even need to know the club exists.
+- The new photography club simply starts *reading the board too* — the
+  principal doesn't even need to know the club exists.
 
 Notice what changed:
 
@@ -45,13 +42,11 @@ Notice what changed:
   she reads it tomorrow and still reacts.
 
 The notice board is **publish/subscribe** (pub/sub for short). The
-principal **publishes**. The teachers **subscribe**. And the notice itself —
-"Sports Day is on Friday" — is an **event**: a plain statement of something
-that happened, not an instruction.
+principal **publishes**. The teachers **subscribe**. And the notice itself
+is an **event**: a plain statement of something that happened, not an
+instruction.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Names for each piece:
 
@@ -72,8 +67,7 @@ Two patterns, and the difference matters:
   react."
 
 **Event-driven architecture** is what you get when you build a whole system
-this way: services don't call each other directly with commands; they
-publish events and react to events. Compare the two mindsets:
+this way — compare the two mindsets:
 
 - **Command thinking:** the Order service *tells* the Email service "send a
   confirmation," *tells* the Kitchen service "start cooking," *tells* the
@@ -85,39 +79,13 @@ publish events and react to events. Compare the two mindsets:
 **Real example — food order status updates.** You order biryani. As your
 order moves through real life, each service publishes events:
 `order_placed` → `payment_confirmed` → `restaurant_accepted` →
-`food_being_prepared` → `rider_assigned` → `order_picked_up` →
-`order_delivered`. The notifications service subscribes to all of them and
-turns each one into the little status updates on your screen. The analytics
-service subscribes to the *same* events to count orders per hour. Neither
-service was ever "called" by anyone.
+`food_being_prepared` → `rider_assigned` → `order_delivered`. The
+notifications service subscribes to all of them and turns each one into the
+status updates on your screen. The analytics service subscribes to the
+*same* events to count orders per hour. Neither service was ever "called"
+by anyone.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Pub/sub and event-driven architecture exist because direct service-to-service
-commands create a tangle:
-
-- **The sender must know every receiver.** In command style, the Order
-  service's code contains a list of everyone to notify. Add a loyalty-points
-  feature? You must *edit and redeploy the Order service*. In event style,
-  the loyalty service just subscribes — the Order service is untouched.
-- **One slow receiver slows the sender.** If the Order service directly
-  calls five services and the analytics one is slow, placing an order
-  becomes slow. With events, the order completes instantly and the slow
-  subscriber lags behind *alone*.
-- **One dead receiver breaks the sender.** Direct calls fail when the
-  receiver is down. Published events wait (the message system stores them)
-  until the subscriber comes back.
-- **Fan-out is free.** One event, ten subscribers, ten independent
-  reactions — with zero extra work by the producer. This "one-to-many
-  delivery" is called **fan-out**.
-
-The one-word benefit is again **decoupling** — but now it's deeper than
-Lesson 1: not just "don't wait for each other," but "don't even know each
-other exists."
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -152,9 +120,43 @@ knows, calls, and depends on everyone. In the right picture it has **one
 arrow**: publish the event. Everything downstream can change, break, or
 multiply without the Order service ever noticing.
 
-## 6. Step-by-step flow
+<Callout title="Good to know">
+  One event with ten subscribers means ten independent reactions — with
+  zero extra work by the producer. This "one-to-many delivery" is called
+  **fan-out**, and it's what makes new features as cheap as adding one more
+  reader to the board.
+</Callout>
 
-<a id="flow" />
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Pub/sub and event-driven architecture exist because direct service-to-service
+commands create a tangle:
+
+- **The sender must know every receiver.** In command style, the Order
+  service's code contains a list of everyone to notify. Add a loyalty-points
+  feature? You must *edit and redeploy the Order service*. In event style,
+  the loyalty service just subscribes — the Order service is untouched.
+- **One slow receiver slows the sender.** If the Order service directly
+  calls five services and the analytics one is slow, placing an order
+  becomes slow. With events, the order completes instantly and the slow
+  subscriber lags behind *alone*.
+- **One dead receiver breaks the sender.** Direct calls fail when the
+  receiver is down. Published events wait (the message system stores them)
+  until the subscriber comes back.
+- **Fan-out is free.** One event, ten subscribers, ten independent
+  reactions — with zero extra work by the producer.
+
+The one-word benefit is again **decoupling** — but now it's deeper than
+Lesson 1: not just "don't wait for each other," but "don't even know each
+other exists."
+
+</Accordion>
+<Accordion title="Step by step: one biryani order, event by event" id="flow">
 
 Follow one biryani order through an event-driven food app:
 
@@ -183,9 +185,8 @@ Notice the chain: each event *triggers* the next action, which publishes
 the next event. Nobody is in charge of the whole flow — the flow **emerges**
 from small services reacting. That's event-driven architecture.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Uber" id="company-example">
 
 **Uber** has publicly described its platform as heavily event-driven: a
 single trip generates a stream of events (trip requested, driver matched,
@@ -203,9 +204,8 @@ The point: one `trip_completed` event fans out to the rider's receipt, the
 driver's earnings, the city's demand heatmap, and the fraud checker — four
 teams, four systems, zero direct calls between them.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Publishing commands, not events.** An event says what *happened*
   ("order_placed"), never what someone *should do* ("send_email_now"). If
@@ -226,9 +226,8 @@ teams, four systems, zero direct calls between them.
   event that makes B publish again… and the system chases its own tail.
   Draw the event graph; keep it a one-way river, not a whirlpool.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** one backend can call the email function directly. Events
 here are over-engineering — a simple queue for slow work (Lesson 1) is
@@ -249,9 +248,8 @@ processed twice? (Lesson 5.) What happens to events that keep failing?
 (Lesson 3.) The event-driven *shape* stays the same from 10K to 1M users;
 what grows is the machinery underneath it.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Flexibility vs visibility.** Adding features without touching producers
   is wonderful — but no single place shows the whole flow anymore. You
@@ -267,13 +265,8 @@ what grows is the machinery underneath it.
   event-driven version — the user is standing there waiting. Event-driven
   systems still keep direct synchronous calls for request/response needs.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Explain pub/sub and event-driven architecture —
-how is it different from services calling each other directly?"* — here's a
-clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "In a direct, command-style design, a service like Orders explicitly
 > calls every downstream service — email, notifications, analytics — so it
@@ -295,9 +288,8 @@ Interviewers are listening for: the **command vs event** distinction,
 **fan-out**, and the honest costs — **eventual consistency** and
 **traceability**.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design the event flow for an Instagram-style app when a user **uploads a
 photo**. On paper:
@@ -313,7 +305,10 @@ photo**. On paper:
    accessibility" — and write down exactly which existing services you had
    to modify. (Correct answer: none.)
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -324,16 +319,15 @@ readers join the board anytime — and the announcer never even knows.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the school notice board story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the command vs event diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The school notice board, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Kafka vs RabbitMQ vs SQS vs Pub/Sub — the tools, and when to pick which."
+    title="Next: Kafka vs RabbitMQ vs SQS →"
+    description="The tools, and when to pick which."
     href="/docs/module-6/lesson-3-kafka-rabbitmq-sqs-pubsub"
   />
 </Cards>

@@ -5,14 +5,14 @@ description: The fixed thali vs the build-your-own plate — asking for exactly 
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  GraphQL lets the client **write down exactly which pieces of data it
+  wants — across many related things — and get it all back in one single
+  request**, instead of ordering several fixed plates and throwing half
+  the food away.
+</Callout>
 
-GraphQL lets the client **write down exactly which pieces of data it
-wants — across many related things — and get it all back in one single
-request**, instead of ordering several fixed plates and throwing half the
-food away.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
@@ -20,39 +20,32 @@ Remember our restaurant from Lesson 1? It serves **fixed thalis** — set
 plates. The "Standard Thali" always comes with rice, dal, two sabzis,
 roti, papad, and a sweet. No changes allowed.
 
-Now imagine you only want **roti and dal**. Your options at the fixed-thali
-restaurant:
+Now imagine you only want **roti and dal**. Your options:
 
-- Order the full thali and **waste** the rice, sabzis, papad, and sweet.
-  (You got *too much* — this is called **over-fetching**.)
+- Order the full thali and **waste** the rest. (You got *too much* —
+  **over-fetching**.)
 - Or you discover the thali doesn't include curd, which you also want —
-  so you place a **second order** just for curd, and wait again.
-  (One order wasn't *enough* — this is called **under-fetching**.)
+  so you place a **second order** and wait again. (One order wasn't
+  *enough* — **under-fetching**.)
 
 Feeding one person just took two orders and a pile of wasted food.
 
-Now imagine a different restaurant across the street: a
-**build-your-own-plate counter**. You take a slip of paper and write:
+Across the street is a **build-your-own-plate counter**. You write on a
+slip: *"1 roti, small dal, small curd, no rice, no sweet."* One slip goes
+in, one plate comes back with exactly those things. Nothing wasted,
+nothing missing, one trip.
 
-> "1 roti, small dal, small curd, no rice, no sweet."
-
-You hand over **one slip**, and **one plate** comes back with exactly
-those things. Nothing wasted, nothing missing, one trip.
-
-There's a catch, though. The fixed-thali kitchen is blazingly fast —
-they pre-make identical thalis all day and can even keep a few ready on
-the counter. The build-your-own kitchen must **read every slip and
-assemble every plate individually**. A customer can also write a
-monster slip — "40 items, each in a custom size" — that ties up the
-kitchen while the queue grows behind them.
+There's a catch. The fixed-thali kitchen is blazingly fast — it pre-makes
+identical thalis all day. The build-your-own kitchen must **read every
+slip and assemble every plate individually** — and a customer can write a
+monster slip ("40 items, custom sizes") that ties up the kitchen while the
+queue grows.
 
 **REST is the fixed thali: fast, simple, sometimes wasteful. GraphQL is
 the build-your-own plate: exactly what you asked for, in one trip, but
 the kitchen works harder for every order.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 GraphQL (a *query language* for APIs, created at Facebook) changes who
 decides the shape of the response:
@@ -86,34 +79,11 @@ With REST this screen might need `GET /users/42`, then `GET
 trips, each returning extra unwanted fields. With GraphQL: **one request,
 one response, exactly those fields, nothing more.**
 
-(For changing data, GraphQL has **mutations** — the same idea, but for
-writes. And the schema is *typed*: the server publishes exactly what
-fields exist and their types, so tools can auto-complete queries and catch
+(For changing data, GraphQL has **mutations** — the same idea for writes.
+And the schema is *typed*: tools can auto-complete queries and catch
 mistakes before sending.)
 
-## 4. Why this exists
-
-<a id="why" />
-
-GraphQL was born from a very specific pain: **mobile apps on slow
-networks**. Around 2012, Facebook's mobile app needed rich screens
-(news feed: posts + authors + comments + like counts + photos...), but
-building them from fixed REST endpoints meant:
-
-- **Many round trips per screen.** On a 3G connection where every round
-  trip costs half a second, five sequential calls means a visibly slow
-  app.
-- **Over-fetching on metered data.** Fixed responses carried dozens of
-  fields the screen never displayed — wasted bytes users were paying for.
-- **Endpoint explosion.** Teams kept creating special-purpose endpoints
-  (`/feed_for_iphone_v3`) for each screen, which multiplied into an
-  unmaintainable pile.
-
-GraphQL flips the model: publish one flexible, typed catalog (the schema)
-and let each screen ask for its exact shape. New screen? No new endpoint —
-just a new query. Frontend and backend teams stop blocking each other.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -146,12 +116,38 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-Notice the databases underneath are the same. GraphQL changes the
-**conversation between client and server**, not how data is stored.
+<Callout title="Good to know">
+  The databases underneath are the same. GraphQL changes the
+  **conversation between client and server**, not how data is stored.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+GraphQL was born from a very specific pain: **mobile apps on slow
+networks**. Around 2012, Facebook's mobile app needed rich screens
+(news feed: posts + authors + comments + like counts + photos...), but
+building them from fixed REST endpoints meant:
+
+- **Many round trips per screen.** On a 3G connection where every round
+  trip costs half a second, five sequential calls means a visibly slow
+  app.
+- **Over-fetching on metered data.** Fixed responses carried dozens of
+  fields the screen never displayed — wasted bytes users were paying for.
+- **Endpoint explosion.** Teams kept creating special-purpose endpoints
+  (`/feed_for_iphone_v3`) for each screen, which multiplied into an
+  unmaintainable pile.
+
+GraphQL flips the model: publish one flexible, typed catalog (the schema)
+and let each screen ask for its exact shape. New screen? No new endpoint —
+just a new query. Frontend and backend teams stop blocking each other.
+
+</Accordion>
+<Accordion title="Step by step: one query loads the profile screen" id="flow">
 
 What happens when the app loads that profile screen via GraphQL:
 
@@ -175,9 +171,8 @@ What happens when the app loads that profile screen via GraphQL:
    succeed while another part fails. Powerful, but it breaks the
    status-code habits from Lesson 2, and clients must check the body.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: GitHub" id="company-example">
 
 **GitHub** ran a famous public REST API for years (Lesson 1) — and then
 also launched a public **GraphQL API** (its API v4), explaining openly
@@ -193,9 +188,8 @@ simple integrations still use REST; data-rich dashboards lean on GraphQL.
 *This is a simplified, educational summary based on GitHub's own public
 API documentation and announcements — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Adopting GraphQL because it's trendy.** If your API is a handful of
   simple, flat endpoints, GraphQL adds a schema, resolvers, and new
@@ -214,9 +208,8 @@ API documentation and announcements — not internal confidential detail.*
   Monitoring that only watches status codes will report a burning GraphQL
   service as perfectly healthy.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Either style is effortless. Honestly, REST is *less* work
 to set up — GraphQL's schema and resolvers are an upfront investment.
@@ -240,9 +233,8 @@ cacheable, predictable load per endpoint.
 **Neither wins outright at scale — they fail in different, well-known
 ways, and mature companies often run both.**
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Exact data vs server effort.** GraphQL eliminates over- and
   under-fetching, but every response is assembled to order. REST's fixed
@@ -260,12 +252,8 @@ ways, and mature companies often run both.**
   GraphQL shines. Simple resource CRUD, public API for third parties,
   heavy caching needs → REST shines.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"REST vs GraphQL — how do you choose?"* — here's
-a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "REST exposes fixed resources on multiple endpoints, and the server
 > decides response shapes; GraphQL exposes one endpoint with a typed
@@ -285,9 +273,8 @@ Interviewers are listening for: can you name **over-fetching,
 under-fetching, caching loss, and N+1** — and do you answer "it depends"
 with real criteria instead of picking a religion?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Take an Instagram-style profile screen: username, bio, follower count,
 and the 6 latest posts with their thumbnail and like count.
@@ -302,7 +289,10 @@ and the 6 latest posts with their thumbnail and like count.
 4. Decide: which style would you pick for this app if 90% of your users
    are on mobile? Defend it in two sentences.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -316,16 +306,15 @@ kitchen). Then ask which pain your app actually has.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the thali vs build-your-own-plate story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the REST vs GraphQL diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The thali vs build-your-own plate, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="WebSocket basics — when request/response isn't enough."
+    title="Next: WebSocket Basics →"
+    description="When request/response isn't enough."
     href="/docs/module-2/lesson-4-websocket-basics"
   />
 </Cards>

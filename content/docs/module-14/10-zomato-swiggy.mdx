@@ -5,13 +5,56 @@ description: Food delivery end to end — restaurant search, cart and orders, ri
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
-Zomato and Swiggy are food delivery apps: you open the app, see restaurants near you, pick dishes, pay, and a delivery partner picks up your food and brings it to your door while you watch a little bike icon crawl across a map. Behind that one simple experience are really **three apps in one** — a customer app, a restaurant app, and a rider app — all coordinated in real time.
+Zomato and Swiggy are food delivery apps: you see restaurants near you, pick dishes, pay, and a delivery partner brings your food while you watch a little bike icon crawl across a map. Behind that one experience are really **three apps in one** — a customer app, a restaurant app, and a rider app — all coordinated in real time.
 
-**Class-2 analogy:** Think of a school lunch monitor with a walkie-talkie. You tell the monitor "I want a samosa from the canteen." The monitor radios the canteen ("one samosa!"), then radios the fastest free helper ("go to the canteen, bring the samosa to Class 2B"), and keeps telling you where your samosa is: "being fried… helper picked it up… helper is in the corridor… it's here!" Zomato is that monitor, for a whole city, thousands of times a minute.
+**Class-2 analogy:** Think of a school lunch monitor with a walkie-talkie. You tell the monitor "I want a samosa from the canteen." The monitor radios the canteen ("one samosa!"), then radios the fastest free helper ("go to the canteen, bring the samosa to Class 2B"), and keeps telling you where your samosa is: "being fried… helper picked it up… it's here!" Zomato is that monitor, for a whole city, thousands of times a minute.
 
-## 2. Requirements
+## The architecture
+
+```mermaid
+flowchart TB
+    CA[Customer App] --> AG[API Gateway]
+    RA[Restaurant App] --> AG
+    DA[Rider App] --> AG
+    AG --> SRCH[Search Service] --> ES[(Search Index\ngeo + text)]
+    SRCH --> RC[(Redis Cache\nmenus, listings)]
+    AG --> ORD[Order Service] --> ODB[(Orders DB\nsharded by city)]
+    ORD --> PAY[Payment Service]
+    ORD --> K[Message Queue]
+    K --> DSP[Dispatch Service\nrider assignment]
+    DSP --> LOC[(Rider Location Store\nRedis geo-index)]
+    DA -- location every 3s --> LOC
+    K --> NOTI[Notification Service] -.push.-> CA
+    K --> TRK[Tracking Service] -. WebSocket .-> CA
+```
+
+**Walk through one biryani order:**
+
+1. **Browse:** the app sends your lat/lng; the search service queries a geo-index ("restaurants whose delivery zone contains this point"), merges cached ratings/ETAs, returns a ranked list. Almost everything here comes from cache.
+2. **Checkout:** order service re-validates the cart against the *live* menu (item still available? price changed?), creates a `PLACED` order, and hands off to payments.
+3. **Payment succeeds** → order confirmed. An `order_placed` event goes onto the message queue. From here on, the flow is **event-driven**: services react to events rather than calling each other in a long fragile chain.
+4. **Restaurant app** pings the restaurant; a tap on "Accept" moves the state machine to `ACCEPTED`, then `COOKING`.
+5. **Dispatch service** wakes on the event, asks the location store "idle riders within 3 km of this restaurant?", scores candidates, and offers the job.
+6. **Tracking:** the rider's phone streams location; the tracking service relays it to the customer over a WebSocket, alongside an ETA.
+7. **Delivered** → final state, receipts, rating prompts.
+
+<Callout title="Good to know">
+  **Don't put rider locations in a database.** 100K GPS writes/sec sounds
+  scary until you notice the data is disposable: each update overwrites
+  the last, slight staleness is fine, and readers are few. A Redis
+  geo-index handles it in memory; if it crashes, riders re-report within
+  3 seconds and it repopulates itself. Writing GPS points into Postgres
+  is the classic red flag in this interview.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
 
 > **You:** Three sides, right? Customers, restaurants, delivery partners?
 > **Interviewer:** Yes — design for all three, but the customer flow is the core.
@@ -42,14 +85,15 @@ Zomato and Swiggy are food delivery apps: you open the app, see restaurants near
 - **Search must be fast** (< 200 ms) — browsing is the shop window
 - **Order placement must be reliable** — losing a paid order is unacceptable
 - Location updates flow at high volume but may be *slightly* stale (2–5 s is fine)
-- Huge daily peaks: lunch (12–2 PM) and dinner (7–10 PM) can be 5–10× the average — plus insane spikes on days like New Year's Eve
+- Huge daily peaks: lunch and dinner can be 5–10× the average — plus insane spikes on days like New Year's Eve
 - The system is **geo-partitioned by nature**: a Mumbai order never needs Delhi's data
 
 <Callout type="info">
 **Notice the split personality.** Discovery (browsing menus) is a *read-heavy, cache-friendly* problem where stale data is fine. Ordering is a *write-heavy, consistency-critical* problem involving money. Tracking is a *high-frequency streaming* problem. One app, three very different systems — recognizing this split is half the interview.
 </Callout>
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 **Users and orders:**
 - 50 million monthly users; 10 million daily active
@@ -69,7 +113,8 @@ Zomato and Swiggy are food delivery apps: you open the app, see restaurants near
 - Order record ≈ 5 KB → 3M/day × 5 KB = 15 GB/day ≈ **5.5 TB/year** — small; keep forever
 - Restaurants: 500K × ~200 KB (menus, photos as metadata) = 100 GB — tiny; photos themselves go to object storage + CDN
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 ```http title="API design"
 GET  /restaurants?lat=..&lng=..&query=biryani
@@ -95,7 +140,8 @@ POST /restaurant/orders/{id}/accept | ready   → restaurant app actions
 **Jargon check — Idempotency-Key.** A unique ID the client sends with a "create order" request. If the network hiccups and the app retries, the server sees the same key and returns the *original* result instead of creating a second order (and charging twice). Any endpoint that moves money needs this — the [payments case study](/docs/module-14/12-payments-stripe-razorpay) goes deep on it.
 </Callout>
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 **`restaurants`** — restaurant_id, name, geo (lat/lng), address, cuisine tags, rating, is_open, avg_prep_time
 
@@ -119,40 +165,10 @@ POST /restaurant/orders/{id}/accept | ready   → restaurant app actions
 
 **`ratings`**, **`payments`** (see payments chapter), **`coupons`** — supporting tables.
 
-Database choice: orders fit beautifully in a relational DB (transactions across order + payment + inventory of riders), sharded by **city/region** — the natural partition key for this business. Restaurant/menu data can live in a document store or relational, heavily cached.
+Database choice: orders fit beautifully in a relational DB, sharded by **city/region** — the natural partition key for this business. Restaurant/menu data can live in a document store or relational, heavily cached.
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    CA[Customer App] --> AG[API Gateway]
-    RA[Restaurant App] --> AG
-    DA[Rider App] --> AG
-    AG --> SRCH[Search Service] --> ES[(Search Index\ngeo + text)]
-    SRCH --> RC[(Redis Cache\nmenus, listings)]
-    AG --> ORD[Order Service] --> ODB[(Orders DB\nsharded by city)]
-    ORD --> PAY[Payment Service]
-    ORD --> K[Message Queue]
-    K --> DSP[Dispatch Service\nrider assignment]
-    DSP --> LOC[(Rider Location Store\nRedis geo-index)]
-    DA -- location every 3s --> LOC
-    K --> NOTI[Notification Service] -.push.-> CA
-    K --> TRK[Tracking Service] -. WebSocket .-> CA
-```
-
-**Walk through one biryani order:**
-
-1. **Browse:** the app sends your lat/lng; the search service queries a geo-index ("restaurants whose delivery zone contains this point"), merges cached ratings/ETAs, returns a ranked list. Almost everything here comes from cache.
-2. **Checkout:** order service re-validates the cart against the *live* menu (item still available? price changed?), creates a `PLACED` order, and hands off to payments.
-3. **Payment succeeds** → order confirmed. An `order_placed` event goes onto the message queue. From here on, the flow is **event-driven**: services react to events rather than calling each other in a long fragile chain.
-4. **Restaurant app** (subscribed via push) pings the restaurant; a tap on "Accept" moves the state machine to `ACCEPTED`, then `COOKING`.
-5. **Dispatch service** wakes on the event, asks the location store "idle riders within 3 km of this restaurant?", scores candidates, and offers the job (deep dive below).
-6. **Tracking:** the rider's phone streams location; the tracking service relays it to the customer over a WebSocket, alongside an ETA.
-7. **Delivered** → final state, receipts, rating prompts.
-
-## 7. Deep dives
-
-### Deep dive 1: Geo-search — "which restaurants can deliver to me?"
+</Accordion>
+<Accordion title="Geo-search — which restaurants can deliver to me?" id="deep-dive-1">
 
 Two spatial questions hide here:
 
@@ -171,7 +187,8 @@ flowchart LR
 
 Ranking then blends distance, prep time, rider availability, and rating. The full pipeline result for a (cell, filters) pair is cached for tens of seconds — thousands of users in one neighborhood see the same list, so cache hit rates are excellent.
 
-### Deep dive 2: Rider dispatch — the matching problem
+</Accordion>
+<Accordion title="Rider dispatch — the matching problem" id="deep-dive-2">
 
 Naive: assign the nearest idle rider. Real dispatch is smarter, because "nearest right now" is often wrong:
 
@@ -197,9 +214,10 @@ sequenceDiagram
 
 Concurrency trap: two dispatch workers must never assign the same rider to two orders. Use an atomic claim — e.g., a conditional update (`status = idle → assigned`) or a short Redis lock per rider — so exactly one assignment wins.
 
-### Deep dive 3: Live tracking without melting the servers
+</Accordion>
+<Accordion title="Live tracking without melting the servers" id="deep-dive-3">
 
-100K location writes/sec sounds scary until you notice its friendly properties: each update **overwrites** the previous one (nobody needs the old point), slight staleness is fine, and readers are few (one customer per rider, plus dispatch).
+100K location writes/sec sounds scary until you notice its friendly properties: each update **overwrites** the previous one, slight staleness is fine, and readers are few (one customer per rider, plus dispatch).
 
 Design accordingly:
 
@@ -208,7 +226,8 @@ Design accordingly:
 - ETA = map-matched route time from a routing engine, smoothed so the number doesn't jump around ("4 min… 9 min… 3 min" destroys trust).
 - Persist only sampled breadcrumbs (say every 30 s) to durable storage for disputes and analytics — via an async queue, never in the hot path.
 
-### Deep dive 4: The order state machine and cancellations
+</Accordion>
+<Accordion title="The order state machine and cancellations" id="deep-dive-4">
 
 Money + food + three parties = every transition needs rules. Keep the state machine explicit and enforce legal transitions in one place (the order service), not scattered across apps:
 
@@ -219,7 +238,8 @@ Money + food + three parties = every transition needs rules. Keep the state mach
 
 Every transition is an event on the queue → notifications, refunds, and analytics all hang off events, so adding a new reaction never touches the core flow.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 | Failure | Impact | Handling |
 |---|---|---|
@@ -231,7 +251,8 @@ Every transition is an event on the queue → notifications, refunds, and analyt
 | Dinner-peak thundering herd | Latency spikes | Autoscale stateless services on schedule (peaks are predictable!), cache hard, queue non-urgent work, load-shed recommendations before core ordering |
 | Duplicate dispatch (two workers grab same rider) | Rider chaos | Atomic claim on rider status; dispatch is idempotent per order |
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 - **Event-driven vs synchronous orchestration.** A queue-driven order pipeline survives one slow service (events wait) and makes adding features cheap; the cost is harder debugging and eventual consistency between views. For food delivery's multi-party, multi-minute workflow, events win clearly.
 - **Cache freshness vs correctness.** Cached menus can be minutes stale — acceptable *because* checkout re-validates. Skipping re-validation to save a query is a false economy that creates "sorry, item unavailable after payment" tickets.
@@ -239,7 +260,8 @@ Every transition is an event on the queue → notifications, refunds, and analyt
 - **WebSockets vs polling for tracking.** Polling every 3 s is genuinely fine at "one customer per order" fan-out; WebSockets save battery and feel smoother. Don't cargo-cult WebSockets — justify them.
 - **Shard by city vs by user.** City sharding matches the physics (orders are local) and lets you scale city-by-city; the rare cross-city query (a traveling user's history) goes to a global user-profile service.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 One breath: **three read/write personalities, three matching designs.** Discovery is a geo-indexed, heavily cached read path. Ordering is a transactional state machine with idempotent, payment-safe writes, sharded by city. Fulfillment is an event-driven pipeline — dispatch scores riders from an in-memory geo store, and tracking streams disposable location data straight from Redis to a WebSocket, far away from any database.
 
@@ -257,7 +279,8 @@ flowchart TB
     RED --> T[Tracking] -. live map .-> C
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 1. **Name the three-workload split early** (read-heavy discovery / transactional ordering / streaming tracking). It structures your whole answer and is exactly what interviewers reward.
 2. **Don't put rider locations in a database.** Saying "Redis geo-index, it's disposable overwrite-only data" is a classic senior move; writing 100K rows/sec of GPS points into Postgres is a classic red flag.
@@ -265,6 +288,9 @@ flowchart TB
 4. **Payments edge cases get probed:** "payment succeeded but confirm failed?" Answer with idempotency keys + provider webhooks + reconciliation.
 5. **Peaks are predictable** — say you'd scheduled-autoscale for lunch/dinner and load-shed nice-to-haves (recommendations) before core flows. Graceful degradation talk scores highly.
 6. **Common follow-ups:** "How do you compute ETA?" (routing engine + prep-time estimate + smoothing), "How does surge pricing plug in?" (a pricing service consulted at checkout, driven by zone-level supply/demand from the same location store), "How do you prevent overselling a dish?" (item availability counters, restaurant confirmation as the source of truth).
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

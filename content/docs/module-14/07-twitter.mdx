@@ -5,27 +5,80 @@ description: Public timelines at planet scale — home-timeline fanout, the cele
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
 Twitter (now X) is a public, real-time feed: anyone can post a short
-message (a tweet), follow anyone, and scroll a **home timeline** of posts
-from the people they follow — updated within seconds of posting. Unlike
-Instagram's mostly-friends graph, Twitter's graph is wildly lopsided: most
-users have a few hundred followers, while a few accounts have **over 100
-million**. That lopsidedness — plus the expectation that a breaking-news
-tweet is visible worldwide in seconds — defines the whole design.
+tweet, follow anyone, and scroll a **home timeline** of posts from the
+people they follow — updated within seconds. Unlike Instagram's
+mostly-friends graph, Twitter's graph is wildly lopsided: most users have
+a few hundred followers, while a few accounts have **over 100 million**.
+That lopsidedness, plus the expectation that breaking news is visible
+worldwide in seconds, defines the whole design.
 
 **Class-2 analogy:** Picture a school where kids pass notes. When a
 regular kid writes a note, the class monitor photocopies it and drops a
 copy into the cubbyhole of each of her 30 friends — done in a minute, and
 each friend just checks their own cubbyhole. But when the **principal**
 writes a note, 5,000 students want it. Photocopying 5,000 notes for every
-principal announcement would bury the monitors. So instead, the principal
-pins one copy on the big notice board, and every student glances at the
-board *while* checking their cubbyhole. Small writers get copied to
-cubbyholes; giant writers get one pinned copy that everyone pulls.
+announcement would bury the monitors. So the principal pins one copy on
+the big notice board, and every student glances at the board *while*
+checking their cubbyhole. Small writers get copied to cubbyholes; giant
+writers get one pinned copy that everyone pulls.
 
-## 2. Requirements
+## The architecture
+
+```mermaid
+flowchart TB
+    C[Clients] --> LB[Load Balancer] --> API[API layer]
+    API --> TW[Tweet svc] --> TDB[(Tweets DB\nsharded)]
+    TW --> Q[Fanout queue]
+    Q --> FO[Fanout workers]
+    FO --> SG[(Social graph\nfollower lists)]
+    FO --> HTC[(Home timeline caches\nRedis, per reader)]
+    API --> TL[Timeline svc] --> HTC
+    TL --> CEL[(Celebrity tweet cache)]
+    TW --> ING[Search + Trends ingest]
+    ING --> SIX[(Search index)]
+    ING --> TR[Trends streaming jobs] --> TRS[(Trends)]
+    C -.media.-> MED[Media svc] --> CDN[(Blob + CDN)]
+```
+
+**Posting (regular user):**
+
+1. Tweet service persists the tweet (sharded by tweet ID) and enqueues a
+   fanout job.
+2. Fanout workers fetch the author's follower list and **prepend the
+   tweet ID into each follower's home timeline cache** (just the ID —
+   ~20 bytes — not the whole tweet).
+3. The same event streams into search indexing and trends counting.
+
+**Posting (celebrity):** steps 1 and 3 happen; step 2 is **skipped**. The
+tweet lands only in the author's own list + the celebrity cache.
+
+**Reading the home timeline:**
+
+1. Timeline service pulls your precomputed ID list from the cache — one
+   fast read.
+2. It fetches recent tweets from the few celebrities *you* follow (each
+   one a hot, shared cache read).
+3. **Merge by Snowflake ID** (time-ordered for free), hydrate the tweet
+   contents from a tweet cache, apply optional ranking, return.
+
+<Callout title="Good to know">
+  Fanout cost scales with the **author's** follower count, but read-merge
+  cost scales with how many celebrities the **reader** follows — and even
+  obsessive users follow only dozens of mega-accounts. That asymmetry is
+  why hybrid push/pull works, and the follower threshold doubles as a
+  pressure-relief valve: lower it under load and write amplification
+  drops instantly.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
 
 > **You:** "Core scope: post tweet, follow, home timeline, like/retweet.
 > Should I include trends and search?"
@@ -65,7 +118,8 @@ cubbyholes; giant writers get one pinned copy that everyone pulls.
 - **Real-time feel** — news breaks *on* Twitter; multi-minute lag kills
   the product
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 **Users and writes:**
 
@@ -98,7 +152,8 @@ cubbyholes; giant writers get one pinned copy that everyone pulls.
   caches dwarf it. Timeline cache: 250M active users × 800 entries × ~20
   bytes/entry ≈ **~4 TB of RAM-class storage** — big but buyable.
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 ```http title="API design"
 POST /tweets
@@ -115,13 +170,14 @@ GET  /trends?location=IN                    -> trending topics[]
 GET  /search?q=...&cursor=...               -> tweets[]
 ```
 
-`tweet_id`s are generated by a **Snowflake-style ID service** (a real,
-publicly documented Twitter invention): a 64-bit number packing
+`tweet_id`s come from a **Snowflake-style ID service** (a real, publicly
+documented Twitter invention): a 64-bit number packing
 `timestamp + machine id + sequence`. IDs are unique across thousands of
 servers with no coordination, and — the killer feature — **sorting by ID
 = sorting by time**, which makes timeline merging trivial.
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 ```text title="Data model"
 users
@@ -149,48 +205,8 @@ search_index                 // inverted index over tweet text, near-real-time
 trends_state                 // streaming counts of terms per region, last N minutes
 ```
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    C[Clients] --> LB[Load Balancer] --> API[API layer]
-    API --> TW[Tweet svc] --> TDB[(Tweets DB\nsharded)]
-    TW --> Q[Fanout queue]
-    Q --> FO[Fanout workers]
-    FO --> SG[(Social graph\nfollower lists)]
-    FO --> HTC[(Home timeline caches\nRedis, per reader)]
-    API --> TL[Timeline svc] --> HTC
-    TL --> CEL[(Celebrity tweet cache)]
-    TW --> ING[Search + Trends ingest]
-    ING --> SIX[(Search index)]
-    ING --> TR[Trends streaming jobs] --> TRS[(Trends)]
-    C -.media.-> MED[Media svc] --> CDN[(Blob + CDN)]
-```
-
-**Posting (regular user):**
-
-1. Tweet service persists the tweet (sharded by tweet ID) and enqueues a
-   fanout job.
-2. Fanout workers fetch the author's follower list from the social graph
-   service and **prepend the tweet ID into each follower's home timeline
-   cache** (just the ID — ~20 bytes — not the whole tweet).
-3. The same event streams into search indexing and trends counting.
-
-**Posting (celebrity):** steps 1 and 3 happen; step 2 is **skipped**. The
-tweet lands only in the author's own list + the celebrity cache.
-
-**Reading the home timeline:**
-
-1. Timeline service pulls your precomputed ID list from the cache — one
-   fast read.
-2. It fetches recent tweets from the few celebrities *you* follow (each
-   one a hot, shared cache read).
-3. **Merge by Snowflake ID** (time-ordered for free), hydrate the tweet
-   contents from a tweet cache, apply optional ranking, return.
-
-## 7. Deep dives
-
-### Deep dive 1: Hybrid fanout — the definitive version
+</Accordion>
+<Accordion title="Deep dive: hybrid fanout — the definitive version" id="deep-dive-1">
 
 This is the signature sub-problem of "Design Twitter."
 
@@ -232,9 +248,10 @@ Why the split threshold works:
   users get no fanout at all — rebuild their timeline by pull when they
   return.
 
-### Deep dive 2: Timeline merge mechanics + Snowflake IDs
+</Accordion>
+<Accordion title="Deep dive: timeline merge mechanics + Snowflake IDs" id="deep-dive-2">
 
-The merge in step 3 of reading is only cheap because IDs are time-sortable:
+The read-time merge is only cheap because IDs are time-sortable:
 
 ```mermaid
 flowchart LR
@@ -245,13 +262,14 @@ flowchart LR
 ```
 
 A k-way merge of a handful of already-sorted lists is microseconds of
-CPU. Contrast the alternative — timestamps from different machines with
-clock skew — and you see why Twitter built Snowflake: **encode time into
-the ID at creation, and every later component gets ordering for free.**
-Cursor pagination also falls out naturally: the cursor is just "the
-smallest ID on the previous page."
+CPU. The alternative — timestamps from different machines with clock
+skew — shows why Twitter built Snowflake: **encode time into the ID at
+creation, and every later component gets ordering for free.** Cursor
+pagination also falls out naturally: the cursor is just "the smallest ID
+on the previous page."
 
-### Deep dive 3: Trends — counting the firehose
+</Accordion>
+<Accordion title="Deep dive: trends — counting the firehose" id="deep-dive-3">
 
 Trends = "which phrases are suddenly being tweeted much more than usual,
 per region, right now."
@@ -268,7 +286,8 @@ per region, right now."
   cached everywhere. Fuzzy input, fuzzy math, tiny hot output — the
   perfect streaming-analytics shape.
 
-### Deep dive 4: Search — from tweet to searchable in seconds
+</Accordion>
+<Accordion title="Deep dive: search — from tweet to searchable in seconds" id="deep-dive-4">
 
 - Every new tweet is tokenized (split into words) and appended to an
   **inverted index** (word → list of tweet IDs), sharded by term or by
@@ -281,7 +300,8 @@ per region, right now."
   engagement, and text match. Delete/edit events must chase the index
   too — another at-least-once, idempotent-consumer pipeline.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 - **Fanout queue lags** (peak event, workers behind) → new tweets appear
   late in follower timelines but exist immediately on author profiles and
@@ -310,7 +330,8 @@ per region, right now."
   Consistency across regions is eventual — acceptable everywhere in this
   product except login/auth.
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 - **Push vs pull vs hybrid:** pure push dies on celebrities (100M writes
   per tweet); pure pull makes every read a hundred-way scatter-gather.
@@ -332,7 +353,8 @@ per region, right now."
   Approximate-now, exact-later is the right default for all public
   counters.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 One sentence: **persist tweets once with time-sortable Snowflake IDs,
 push IDs into follower timeline caches for normal accounts, pull from a
@@ -354,7 +376,8 @@ flowchart TB
     TS --> STR[Stream pipeline] --> SIX[(Realtime search)] & TRD[(Trends top-K)]
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 - **This question is 60% fanout.** Recite the write-amplification math
   (6k tweets/s × 200 followers; 1 celebrity tweet = 100M writes) and land
@@ -375,6 +398,9 @@ flowchart TB
 - Don't start with ranking/ML. Confirm chronological first, ship the
   plumbing, then say "ranking slots in here, after merge." Structure
   wins this interview.
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

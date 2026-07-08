@@ -5,57 +5,49 @@ description: The fuse box, the ship compartments, and the inverter that runs onl
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  When part of a system starts failing, a **circuit breaker** stops
+  hammering it, a **bulkhead** stops the failure from flooding into
+  everything else, and **graceful degradation** keeps the important
+  features alive — together they turn **"everything is down" into "one
+  thing is down."**
+</Callout>
 
-When part of a system starts failing, a **circuit breaker** stops hammering
-it, a **bulkhead** stops the failure from flooding into everything else,
-and **graceful degradation** keeps the important features alive while the
-broken ones are switched off — together they turn "everything is down"
-into "one thing is down."
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Three things in daily life already work exactly this way:
 
-**The fuse box (circuit breaker).** Every home has an electrical panel
-with switches called MCBs — miniature circuit breakers. When the geyser
-short-circuits and starts pulling dangerous amounts of current, its
-breaker **trips**: it flips off *by itself* and cuts the connection.
-This is a brilliant kind of giving up. Instead of letting the fault cook
-the wiring and burn the house down, the breaker says: *"This circuit is
-sick. I'm cutting it off NOW. Fix it, then flip me back on."* And when you
-do flip it back, you do it carefully — flip, watch for a second, and if it
-trips again, the fault is still there; leave it off. That careful test
+**The fuse box (circuit breaker).** When the geyser short-circuits and
+starts pulling dangerous current, its MCB — miniature circuit breaker —
+**trips**: it flips off *by itself* and cuts the connection. A brilliant
+kind of giving up: instead of letting the fault burn the house down, the
+breaker says *"This circuit is sick. I'm cutting it off NOW. Fix it, then
+flip me back on."* And when you flip it back, you do it carefully — flip,
+watch for a second, and if it trips again, leave it off. That careful test
 flip matters — remember it.
 
-**The ship's compartments (bulkhead).** Big ships are built with internal
-walls called **bulkheads** that divide the hull into sealed compartments.
-If the hull is holed, water fills *one compartment* and stops. Without
-bulkheads, one hole anywhere sinks the whole ship. The walls don't prevent
-the leak — they **limit how far it spreads**. Train coaches with closing
-doors, or a hospital keeping wards separated, work the same way: trouble
-in one section stays in that section.
+**The ship's compartments (bulkhead).** Big ships have internal walls
+called **bulkheads** dividing the hull into sealed compartments. If the
+hull is holed, water fills *one compartment* and stops. Without bulkheads,
+one hole anywhere sinks the whole ship. The walls don't prevent the leak —
+they **limit how far it spreads**.
 
 **The inverter running only the fans (graceful degradation).** When the
-power cuts, your home inverter cannot run everything — so it runs what
+power cuts, your home inverter can't run everything — so it runs what
 matters: fans, lights, the WiFi router. Not the AC, not the geyser. Life
-gets *worse but continues*. Compare that with a home that has no inverter:
-power cut means total darkness. Choosing in advance which things stay
-alive on limited power — that is graceful degradation: **degrade** (get
-worse) **gracefully** (in a controlled, planned way) instead of dying
-completely.
+gets *worse but continues*. Choosing in advance which things stay alive on
+limited power is graceful degradation: **degrade** (get worse)
+**gracefully** (in a controlled, planned way) instead of dying completely.
 
 One story tying them together: a fault starts in the geyser. The breaker
-trips so the fault can't spread through the wires. The wiring layout keeps
-the kitchen's problem out of the bedroom. And the inverter keeps the fans
-and lights on. The house never becomes "fully broken" — it becomes
-"partially inconvenienced," which is a completely different experience.
+trips so it can't spread through the wires. The wiring layout keeps the
+kitchen's problem out of the bedroom. The inverter keeps the fans on. The
+house never becomes "fully broken" — it becomes "partially
+inconvenienced," which is a completely different experience.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Home version | Software term | What it means in a system |
 |---|---|---|
@@ -67,57 +59,26 @@ Jargon explained immediately:
 
 - **Cascading failure** — the disease all three patterns fight. Service A
   calls B. B becomes slow. A's requests to B pile up, holding threads and
-  connections. A runs out of resources and *also* becomes slow. Now
-  everything that calls A sickens too. One slow service topples the
-  next, like dominoes, until the whole system is down.
+  connections. A runs out of resources and *also* becomes slow. One slow
+  service topples the next, like dominoes, until the whole system is down.
 - **Circuit breaker states.** *Closed* = normal, calls flow (confusingly,
-  "closed" is the healthy state — think of an electrical circuit, where a
-  closed circuit is a working one). *Open* = tripped, calls fail
-  immediately without even trying, giving the sick service room to
-  recover. *Half-open* = after a cooldown, let a few **trial** calls
-  through — that's the careful test flip. Success → close (back to
-  normal). Failure → snap open again.
+  "closed" is the healthy state — in an electrical circuit, a closed
+  circuit is a working one). *Open* = tripped, calls fail immediately
+  without even trying. *Half-open* = after a cooldown, let a few **trial**
+  calls through — the careful test flip. Success → close. Failure → snap
+  open again.
 - **Fallback** — what you return when the breaker is open or a feature is
   degraded: a cached copy, a default value, or an honest "this section is
   temporarily unavailable." A fallback answer in 5 milliseconds often
   beats the "real" answer after a 30-second timeout.
 - **Bulkhead in practice** — separate connection pools and thread pools
-  per dependency, separate server groups per feature, limits on how many
-  simultaneous calls any one dependency may hold. The slow recommendations
-  service can exhaust *its own* small pool — and nothing else.
+  per dependency, separate server groups per feature. The slow
+  recommendations service can exhaust *its own* small pool — and nothing
+  else.
 - **Blast radius** — how much of the system one failure can damage.
   Bulkheads exist to shrink it.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Because in a system made of many services, **the most dangerous failure is
-not a dead service — it's a slow one.**
-
-A dead service fails fast: callers get an error immediately and can move
-on. A *slow* service is a tar pit: every caller waits, holding a thread
-and a connection the whole time. Waiting callers pile up, their resources
-run out, and now *they* are slow for everyone who calls them. Meanwhile
-well-meaning retries (Module 9) multiply the traffic onto the struggling
-service, kicking it while it's down.
-
-Without these patterns, a minor dependency — say, the service that shows
-"people also bought" — can take down checkout, because both innocently
-share the same thread pool. That is absurd, and it happens constantly in
-systems that never drew compartment walls.
-
-The three patterns are the organized answer:
-
-- **Circuit breaker**: stop hammering the sick service; fail fast; give it
-  time to heal.
-- **Bulkhead**: make sure whatever happens to one dependency stays *its*
-  problem.
-- **Graceful degradation**: decide *in advance* what users get when parts
-  are missing, so the answer is "a slightly worse product" and never "a
-  blank page."
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -160,9 +121,43 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-## 6. Step-by-step flow
+<Callout title="Good to know">
+  In a system made of many services, **the most dangerous failure is not a
+  dead service — it's a slow one.** A dead service fails fast; a slow one
+  is a tar pit that holds every caller's threads while the damage spreads.
+</Callout>
 
-<a id="flow" />
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+A dead service fails fast: callers get an error immediately and can move
+on. A *slow* service is a tar pit: every caller waits, holding a thread
+and a connection the whole time. Waiting callers pile up, their resources
+run out, and now *they* are slow for everyone who calls them. Meanwhile
+well-meaning retries (Module 9) multiply the traffic onto the struggling
+service, kicking it while it's down.
+
+Without these patterns, a minor dependency — say, the service that shows
+"people also bought" — can take down checkout, because both innocently
+share the same thread pool. That is absurd, and it happens constantly in
+systems that never drew compartment walls.
+
+The three patterns are the organized answer:
+
+- **Circuit breaker**: stop hammering the sick service; fail fast; give it
+  time to heal.
+- **Bulkhead**: make sure whatever happens to one dependency stays *its*
+  problem.
+- **Graceful degradation**: decide *in advance* what users get when parts
+  are missing, so the answer is "a slightly worse product" and never "a
+  blank page."
+
+</Accordion>
+<Accordion title="Step by step: the reviews service melts down" id="flow">
 
 A product page needs data from four services: product details, prices,
 reviews, and recommendations. The reviews service starts timing out. Watch
@@ -199,9 +194,8 @@ the patterns save the page:
      that reads the cache *through the same sick service* is not a
      fallback. Test degraded modes, or they won't work on the day.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Netflix and Cloudflare" id="company-example">
 
 **Netflix** made these patterns famous. Around 2012 it open-sourced
 **Hystrix**, a library its engineers built after painful cascading
@@ -230,9 +224,8 @@ rule can't hole every compartment simultaneously.
 Hystrix documentation and blog posts and Cloudflare's own public outage
 postmortem — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **No timeouts.** The original sin. Without a timeout, a call to a slow
   service waits forever, and no breaker ever gets a "failure" to count.
@@ -258,9 +251,8 @@ postmortem — not internal confidential detail.*
   code, config, or firewall rules — removes the bulkhead of gradual
   rollout, as the Cloudflare 2019 postmortem publicly demonstrated.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Probably one application talking to one database — there
 are barely any "other services" to break a circuit to. The honest version
@@ -275,7 +267,7 @@ payment provider gets slow and your whole app hangs with it. You add
 circuit breakers around external calls, separate connection pools per
 dependency, and your first deliberate degraded mode ("card payments are
 delayed; cash on delivery still works").
- 
+
 **1,000,000 users:** Dozens of services; a dependency somewhere is *always*
 unhealthy, so these patterns stop being emergency gear and become the
 permanent operating mode. Breakers and bulkheads are standardized across
@@ -287,9 +279,8 @@ And teams practice — chaos testing (deliberately injecting failures, an
 idea Netflix also publicized) verifies that the compartment walls actually
 hold before a real storm tests them for you.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Isolation vs efficiency.** Bulkheads deliberately waste capacity —
   five threads reserved for recommendations sit idle when checkout is
@@ -310,12 +301,8 @@ hold before a real storm tests them for you.
   milliseconds but can misread a blip; humans read context but respond in
   minutes. Mature systems automate the reflex and alert the human.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How do you stop one failing service from taking
-down the whole system?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "The core danger is cascading failure, and the worst trigger is a slow
 > dependency rather than a dead one — callers block waiting on it, their
@@ -342,9 +329,8 @@ Interviewers are listening for: **slow is worse than dead**, the **three
 breaker states** including half-open, and **isolation as blast-radius
 control** rather than failure prevention.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 1. Pick an app you use daily and list five of its features. Rank them:
    which two must survive *any* outage, and which two would you switch
@@ -359,7 +345,10 @@ control** rather than failure prevention.
    button* stops working — then add one pattern at a time and note what
    each one saves.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -373,16 +362,15 @@ that survive aren't the ones that never fail — they're the ones that fail
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the fuse box and ship story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the breaker-state and bulkhead diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The fuse box and the ship, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Module 12: Monitoring & Observability — knowing about problems before users do."
+    title="Next: Monitoring & Observability →"
+    description="Knowing about problems before users do."
     href="/docs/module-12"
   />
 </Cards>

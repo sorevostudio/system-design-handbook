@@ -5,13 +5,52 @@ description: Movie ticket booking — seat maps, the double-booking problem, sea
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
-BookMyShow is India's biggest movie (and event) ticketing app: you pick a city, a movie, a cinema, a showtime — then you see a seat map, tap the exact seats you want, pay, and get a ticket with a QR code. The one thing the system must never do: **sell the same seat to two people.** And it must keep that promise even when a Shah Rukh Khan movie opens bookings and half the country hits "book" in the same minute.
+BookMyShow is India's biggest movie (and event) ticketing app: pick a city, a movie, a showtime — then tap the exact seats you want on a seat map, pay, and get a QR-code ticket. The one thing the system must never do: **sell the same seat to two people** — even when a blockbuster opens bookings and half the country hits "book" in the same minute.
 
-**Class-2 analogy:** Imagine a school play with 100 chairs, and one teacher holding the chair chart. When you say "I want chair 14," the teacher puts a small sticky note with your name on chair 14 and says: "It's held for you for 5 minutes — go get your money." If you pay in time, the sticky note becomes permanent ink. If you dawdle, the teacher peels the sticky note off and chair 14 goes back up for grabs. Nobody else can touch chair 14 while your sticky note is on it. That sticky note is the entire secret of this system.
+**Class-2 analogy:** Imagine a school play with 100 chairs, and one teacher holding the chair chart. When you say "I want chair 14," the teacher puts a sticky note with your name on chair 14: "It's held for you for 5 minutes — go get your money." Pay in time and the sticky note becomes permanent ink. Dawdle, and the teacher peels it off and chair 14 goes back up for grabs. Nobody else can touch chair 14 while your sticky note is on it. That sticky note is the entire secret of this system.
 
-## 2. Requirements
+## The architecture
+
+```mermaid
+flowchart TB
+    U[User App] --> CDN[CDN + Cache\nposters, catalog]
+    U --> GW[API Gateway\nrate limiting]
+    GW --> CAT[Catalog Service] --> CDB[(Catalog DB\nread replicas)]
+    GW --> SM[Seat Map Service] --> RC[(Redis\nseat status cache)]
+    GW --> BK[Booking Service]
+    BK --> SDB[(Seats + Bookings DB\nACID, sharded by cinema)]
+    BK --> PAY[Payment Service]
+    BK --> Q[Event Queue] --> NT[Notifications\nticket email, QR]
+    SW[Sweeper Job\nexpire stale holds] --> SDB
+    BK --> RC
+```
+
+**Walk through a booking:**
+
+1. **Browse** movies/showtimes — all cached, CDN-served, boring on purpose.
+2. **Seat map**: served from a Redis cache of seat statuses, refreshed on every status change. Slightly stale is fine *here* — the truth is enforced at hold time.
+3. **Hold**: user picks A4+A5 → booking service runs one ACID transaction: "flip A4, A5 from AVAILABLE to HELD **only if both are currently AVAILABLE**." Either both seats are held, or the request fails with a 409 and the fresh seat map.
+4. **Pay** within the 5-minute hold window via the payment service.
+5. **Confirm**: payment success → transaction flips HELD → SOLD, creates the booking, writes the QR token. Events fan out: email, SMS, cache update.
+6. **Or abandon**: hold expires → sweeper (plus lazy expiry checks) returns seats to AVAILABLE.
+
+<Callout title="Good to know">
+  The highest-signal sentence in this interview: **"the seat map may lie;
+  the hold transaction never does."** The read layer (cached seat maps) is
+  allowed to be seconds stale, because the truth lives in one atomic
+  conditional update — `SET status = 'HELD' WHERE status = 'AVAILABLE'` —
+  that the database serializes. Of two racing users, one changes a row and
+  one changes zero rows. No app-level locks needed.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
 
 > **You:** Reserved seating — users pick exact seats, not just "2 tickets"?
 > **Interviewer:** Yes, exact seats on a seat map. That's the core.
@@ -47,7 +86,8 @@ BookMyShow is India's biggest movie (and event) ticketing app: you pick a city, 
 **Why this question is beloved by interviewers:** it's a *consistency* problem wearing a friendly mask. Most case studies are about scaling reads. This one is about **contention** — thousands of people fighting for the same 200 rows. Different muscle entirely.
 </Callout>
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 **Normal day:**
 - 10 million daily users browsing; 500K tickets sold/day
@@ -65,7 +105,8 @@ BookMyShow is India's biggest movie (and event) ticketing app: you pick a city, 
 - Bookings: 500K/day × 2 KB = 1 GB/day
 - Conclusion: storage is a rounding error. **This is a correctness-and-contention problem, not a big-data problem.** Saying this out loud in an interview earns points.
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 ```http title="API design"
 GET  /movies?city=mumbai                 → now showing, by city (cached hard)
@@ -85,7 +126,8 @@ GET  /bookings/{id}                      → ticket + QR code
 
 Design notes: the **hold** is a first-class API object with its own lifetime — not a side effect. The booking endpoint takes an **Idempotency-Key** so a payment-retry can never create two tickets. A failed hold returns *which* seats were lost, so the UI can say "A5 was just taken — pick another."
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 **`movies`** — movie_id, title, language, genre, duration, rating
 
@@ -107,40 +149,14 @@ Design notes: the **hold** is a first-class API object with its own lifetime —
 
 **`bookings`** — booking_id, user_id, show_id, seats, amount, payment_id, status (CONFIRMED / CANCELLED), qr_token
 
-Database choice: a **relational DB with ACID transactions** for `show_seats` + `holds` + `bookings`. This is the textbook case for transactions — multiple rows must flip state atomically. Shard by city or cinema chain (a show's 200 seats always live on one shard, so the critical transaction is always single-shard). Catalog data (movies, showtimes) can live anywhere and be cached brutally.
+Database choice: a **relational DB with ACID transactions** for `show_seats` + `holds` + `bookings` — multiple rows must flip state atomically. Shard by city or cinema chain (a show's 200 seats always live on one shard, so the critical transaction is always single-shard). Catalog data can live anywhere and be cached brutally.
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    U[User App] --> CDN[CDN + Cache\nposters, catalog]
-    U --> GW[API Gateway\nrate limiting]
-    GW --> CAT[Catalog Service] --> CDB[(Catalog DB\nread replicas)]
-    GW --> SM[Seat Map Service] --> RC[(Redis\nseat status cache)]
-    GW --> BK[Booking Service]
-    BK --> SDB[(Seats + Bookings DB\nACID, sharded by cinema)]
-    BK --> PAY[Payment Service]
-    BK --> Q[Event Queue] --> NT[Notifications\nticket email, QR]
-    SW[Sweeper Job\nexpire stale holds] --> SDB
-    BK --> RC
-```
-
-**Walk through a booking:**
-
-1. **Browse** movies/showtimes — all cached, CDN-served, boring on purpose.
-2. **Seat map**: served from a Redis cache of seat statuses, refreshed on every status change (and the UI re-polls every few seconds). Slightly stale is fine *here* — the truth is enforced at hold time.
-3. **Hold**: user picks A4+A5 → booking service runs one ACID transaction: "flip A4, A5 from AVAILABLE to HELD **only if both are currently AVAILABLE**." Either both seats are held, or the request fails with a 409 and the fresh seat map. This is the whole ballgame (deep dive below).
-4. **Pay** within the 5-minute hold window via the payment service.
-5. **Confirm**: payment success → transaction flips HELD → SOLD, creates the booking, writes the QR token. Events fan out: email, SMS, cache update.
-6. **Or abandon**: hold expires → sweeper (plus lazy expiry checks) returns seats to AVAILABLE. Someone else's app shows them green again.
-
-## 7. Deep dives
-
-### Deep dive 1: The double-booking problem — atomic seat holds
+</Accordion>
+<Accordion title="The double-booking problem — atomic seat holds" id="deep-dive-1">
 
 Two users tap seat A4 within the same 50 ms. Both saw it green. Both must not get it.
 
-The wrong answer: *check* then *update* as two separate steps ("read status → it's available → set to HELD"). Between your read and your write, the other user's write lands. Classic **race condition** (a bug where the result depends on unlucky timing).
+The wrong answer: *check* then *update* as two separate steps ("read status → it's available → set to HELD"). Between your read and your write, the other user's write lands. Classic **race condition**.
 
 The right answer: make check-and-take a **single atomic operation** the database serializes:
 
@@ -152,7 +168,7 @@ WHERE show_id = :s AND seat_id IN ('A4','A5')
 -- if affected rows ≠ 2 → someone beat you → ROLLBACK, return 409
 ```
 
-The `WHERE status = 'AVAILABLE'` clause is the sticky note. The database's row locks guarantee that of two racing transactions, one commits and one matches zero rows. This is **optimistic, conditional writing** — no application-level locks needed, no deadlock-prone `SELECT FOR UPDATE` ordering issues if you always touch seats in sorted order.
+The `WHERE status = 'AVAILABLE'` clause is the sticky note. The database's row locks guarantee that of two racing transactions, one commits and one matches zero rows. This is **optimistic, conditional writing** — no application-level locks needed.
 
 ```mermaid
 sequenceDiagram
@@ -170,7 +186,8 @@ sequenceDiagram
 **Redis-lock variant:** many designs put the hold in Redis (`SET seat:show:A4 userX NX EX 300`). It's fast and has built-in TTL — but now Redis and the database can disagree after a crash. If you use Redis locks, the database conditional write must *still* exist as the final authority at confirm time. Locks are an optimization; the DB constraint is the guarantee.
 </Callout>
 
-### Deep dive 2: Hold expiry — giving seats back reliably
+</Accordion>
+<Accordion title="Hold expiry — giving seats back reliably" id="deep-dive-2">
 
 A hold must die on time, or abandoned carts strangle inventory. Three mechanisms, layered:
 
@@ -178,7 +195,8 @@ A hold must die on time, or abandoned carts strangle inventory. Three mechanisms
 2. **Sweeper job (the hygiene):** every ~30 s, flip expired HELD rows back to AVAILABLE and refresh the seat-map cache, so browsing users see seats free again promptly.
 3. **The nasty edge — payment races the expiry:** user pays at 4:59, gateway responds at 5:02, sweeper already released the seats and someone else grabbed them. Handle it explicitly: at confirm time, atomically check `hold is still ACTIVE`. If not — and the seats are gone — **auto-refund** and apologize. If the seats happen to still be free, re-take them and confirm. Never confirm a booking without re-winning the seats.
 
-### Deep dive 3: Surviving the blockbuster on-sale
+</Accordion>
+<Accordion title="Surviving the blockbuster on-sale" id="deep-dive-3">
 
 50,000 people, 200 seats, one minute. Raw truth: 49,800 of them cannot win. The system's job is to fail most requests **cheaply, fast, and fairly** — while protecting the database that guards correctness.
 
@@ -196,10 +214,11 @@ flowchart TB
 - **Virtual waiting room:** past a traffic threshold, new arrivals get a queue position ("you're #14,203") and are admitted at a controlled rate. The database never sees more than it can serialize. This is exactly what large ticketers publicly do for big on-sales.
 - **Cache the seat map aggressively** during the storm — 5-second-stale maps are fine; only holds hit the DB.
 - **Per-user rate limits + bot defenses** (device checks, CAPTCHAs) — scalpers run bots, and fairness is a product feature.
-- **Hot-shard isolation:** one blockbuster show's writes all land on one shard — good (single-shard transactions), and it means you can give hot shows dedicated capacity without touching the rest of the country.
+- **Hot-shard isolation:** one blockbuster show's writes all land on one shard — good (single-shard transactions), and you can give hot shows dedicated capacity without touching the rest of the country.
 - **Degrade the periphery first:** recommendations, reviews, trailers all shed load before the booking path does.
 
-### Deep dive 4: Payments meets seats — the distributed transaction you can't avoid
+</Accordion>
+<Accordion title="Payments meets seats — the distributed transaction you can't avoid" id="deep-dive-4">
 
 The payment provider is an external system; you cannot wrap "charge card + flip seats" in one database transaction. So order the steps to make every crash recoverable:
 
@@ -210,7 +229,8 @@ The payment provider is an external system; you cannot wrap "charge card + flip 
 
 Every failure has a clean story: crash before 4 → hold expires, auto-refund via reconciliation with the provider's webhooks. Duplicate confirm retries → idempotency key returns the same booking. Payment failed → release hold immediately. This pattern (reserve with TTL → pay → confirm, reconcile via webhooks) is the standard answer; the [payments case study](/docs/module-14/12-payments-stripe-razorpay) dissects it fully.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 | Failure | Impact | Handling |
 |---|---|---|
@@ -223,7 +243,8 @@ Every failure has a clean story: crash before 4 → hold expires, auto-refund vi
 | DB primary fails mid-transaction | In-flight holds unclear | Synchronous-replica failover; transactions either committed or they didn't — clients retry idempotently; TTLs clean any limbo |
 | Cinema cancels a show | Thousands of refunds | Event-driven bulk workflow: mark show cancelled, queue refunds, notify — never a synchronous loop |
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 - **Pessimistic DB locking vs conditional updates vs Redis locks.** `SELECT FOR UPDATE` holds locks across user think-time — terrible. Conditional updates keep DB work microseconds long. Redis TTL locks are fastest but add a second source of truth; acceptable only with the DB as final arbiter.
 - **Hold duration: 5 min vs 10 min.** Longer is kinder to slow payers; shorter frees inventory during stampedes. Some systems shorten holds dynamically for hot shows. Say it's a *product* dial, not just a technical one.
@@ -231,7 +252,8 @@ Every failure has a clean story: crash before 4 → hold expires, auto-refund vi
 - **Seat map freshness: push (WebSocket) vs poll.** Live-greying seats are lovely, but a 3–5 s poll is dramatically simpler and the hold step catches all lies anyway. Choose polling unless the product demands theater-view live updates.
 - **Relational vs NoSQL for seats.** This is the rare interview where you should *defend SQL*: small data, multi-row atomicity, contention — exactly what ACID was built for. Choosing a NoSQL store here and hand-rolling transactions is a red flag.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 One breath: **a tiny, fiercely-guarded ACID core wrapped in huge disposable read layers.** Catalog and seat maps are cached and allowed to lie slightly; the truth lives in one conditional-update transaction that turns AVAILABLE seats into TTL-stamped holds; payment confirms convert holds to sales idempotently; lazy expiry makes abandoned holds harmless; and a waiting room turns a national stampede into an orderly line the database can serialize.
 
@@ -249,7 +271,8 @@ flowchart TB
     D -. status changes .-> R
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 1. **Say "the seat map may lie; the hold transaction never does."** Separating the eventually-consistent read layer from the strictly-consistent write core is the single highest-signal sentence in this interview.
 2. **Write the conditional UPDATE.** Interviewers often literally want the `WHERE status = 'AVAILABLE'` clause and the "affected rows check." Know why read-then-write is broken.
@@ -257,6 +280,9 @@ flowchart TB
 4. **The payment/expiry race** ("paid at 4:59, confirmed at 5:02") is the favorite follow-up. Have the re-verify-then-refund answer ready.
 5. **For the stampede, reach for a waiting room,** not just "add servers" — recognizing that contention on 200 rows can't be scaled horizontally is the senior insight.
 6. **Other follow-ups to expect:** "How do you stop bots/scalpers?" (rate limits, device fingerprinting, purchase caps), "How would you do general-admission events?" (a counter instead of per-seat rows — much easier, compare-and-decrement), "How do cancellations and reseating work?" (state machine + inventory return + notify waitlist).
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

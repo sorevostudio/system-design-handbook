@@ -5,59 +5,49 @@ description: A cloakroom with tokens, and why every big app stores its files in 
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Object storage is a giant, nearly unbreakable cloakroom for files: you
+  hand over a file, you get back a **key** (a token), and later anyone
+  with that key can get the exact same file back — from anywhere, at any
+  scale.
+</Callout>
 
-Object storage is a giant, nearly unbreakable cloakroom for files: you hand
-over a file, you get back a **key** (a token), and later anyone with that
-key can get the exact same file back — from anywhere, at any scale.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine a **cloakroom** at a huge wedding hall. You walk in with your bag,
-hand it to the attendant, and get a small **token** — say, token number
-`A-4712`.
-
-You don't know *where* your bag is kept. You don't know which shelf, which
-rack, which room. You don't need to. All you know is: **token in, bag out.**
+Imagine a **cloakroom** at a huge wedding hall. You hand your bag to the
+attendant and get a small **token** — say, token number `A-4712`. You
+don't know *where* your bag is kept — which shelf, which rack, which
+room. You don't need to. **Token in, bag out.**
 
 - Give the token → get the exact bag back.
 - Lose the token → nobody can find your bag, because the token *is* the
   address.
-- The cloakroom can grow — they can add more rooms and more shelves behind
-  the counter — and your token still works exactly the same way.
+- The cloakroom can add more rooms and shelves behind the counter — and
+  your token still works exactly the same way.
 
-Now compare that to keeping bags in **your own cupboard at home**:
+Compare that to keeping bags in **your own cupboard at home**: it has a
+fixed size, you find things by remembering paths ("top shelf, behind the
+blankets"), and if the house has a leak or a fire, everything is gone —
+there's only one copy.
 
-- Your cupboard has a fixed size. When it's full, it's full.
-- You organize it in folders-inside-folders: "top shelf, left side, behind
-  the blankets." Finding things means remembering paths.
-- If your house has a problem — a leak, a fire — everything in the cupboard
-  is gone. There's only one copy.
-
-The cloakroom has one more trick your cupboard doesn't: behind the counter,
-the attendants secretly **keep copies of your bag in three different
-rooms**. If one room floods, they hand you the copy from another room, and
-you never even find out something went wrong.
+The cloakroom has one more trick your cupboard doesn't: behind the
+counter, the attendants secretly **keep copies of your bag in three
+different rooms**. If one room floods, they hand you the copy from
+another room, and you never even find out something went wrong.
 
 **Object storage is the cloakroom. A normal hard disk with folders is the
 cupboard. Big apps use the cloakroom.**
 
-## 3. Real software meaning
+## In real software
 
-<a id="real-software" />
-
-**Object storage** is a storage system where every file is stored as an
-**object** — the file's bytes, plus some **metadata** (information *about*
-the file: its size, type, upload date), plus a unique **key** (its name,
-like the cloakroom token).
-
-The most famous object store is **Amazon S3** (Simple Storage Service),
-which is why people say "S3-like storage." Others include Google Cloud
-Storage, Azure Blob Storage, and open-source ones like MinIO.
-
-Key vocabulary, each explained:
+**Object storage** stores every file as an **object** — the file's bytes,
+plus **metadata** (information *about* the file: its size, type, upload
+date), plus a unique **key** (its name, like the cloakroom token). The
+most famous object store is **Amazon S3** (Simple Storage Service) —
+hence "S3-like storage." Others include Google Cloud Storage, Azure Blob
+Storage, and open-source MinIO.
 
 | Term | What it means in plain words |
 |---|---|
@@ -67,56 +57,22 @@ Key vocabulary, each explained:
 | **Durability** | The chance your file is *never lost*. S3 advertises "eleven nines" — 99.999999999% — because it keeps multiple copies across multiple buildings. |
 | **Blob** | "Binary large object" — just a fancy word for "a file's raw bytes." |
 
-How it differs from the storage you already know:
+How it differs from the storage you already know: a **file system** (your
+laptop's disk) has real folders, lets you edit the middle of a file, and
+lives on one machine. A **database** is great at searching small
+structured rows — but terrible at holding millions of 5 MB photos. An
+**object store** holds *whole files*: you can `PUT` (upload), `GET`
+(download), or `DELETE` an object, but you generally **cannot edit part
+of it** — to change a file, you upload a whole new version.
 
-- A **file system** (your laptop's disk) has real folders, lets you edit
-  the middle of a file, and lives on one machine.
-- A **database** stores small structured records (rows) and is great at
-  searching them — but terrible at holding millions of 5 MB photos.
-- An **object store** holds *whole files*. You can `PUT` (upload) an
-  object, `GET` (download) it, or `DELETE` it — but you generally **cannot
-  edit part of it**. To change a file, you upload a whole new version.
+That "whole files only, no editing" rule is the secret that lets object
+stores grow to **trillions of objects**: since objects never change in
+place, they're easy to copy, cache, and spread across thousands of
+machines. And you talk to the store over plain **HTTP** through an API —
+so any server, phone, or browser anywhere can upload or download, with
+the right permissions.
 
-That "whole files only, no editing" rule sounds like a limitation, but it's
-the secret that lets object stores grow to **trillions of objects**: since
-objects never change in place, they're easy to copy, cache, and spread
-across thousands of machines.
-
-You talk to an object store over plain **HTTP** — the same protocol your
-browser uses — through an **API** (a fixed, agreed way of asking for
-things). That means any server, phone, or browser anywhere in the world can
-upload or download, with the right permissions.
-
-## 4. Why this exists
-
-<a id="why" />
-
-Before object storage, apps stored uploaded files on the **web server's own
-disk**. That breaks in painful, predictable ways:
-
-- **Disks fill up.** One server's disk might hold a few terabytes. Users
-  upload forever.
-- **Two servers can't see each other's files.** The moment you add a second
-  server behind a load balancer, a user might upload a photo to Server 1
-  and then request it from Server 2 — which doesn't have it. Instant "image
-  not found."
-- **One disk failure loses real user data.** A crashed database can be
-  restored from a backup; a crashed disk full of ten million un-backed-up
-  wedding photos is a company-ending event.
-- **Serving big files hogs the server.** A server busy streaming a 500 MB
-  video is a server not answering normal API requests.
-
-Object storage exists to take the entire "storing and serving files"
-problem **out of your servers** and hand it to a dedicated system that is:
-
-- **Effectively infinite** — you never provision disk sizes; you just keep
-  uploading and pay per gigabyte.
-- **Extremely durable** — multiple copies in multiple buildings,
-  automatically.
-- **Accessible from everywhere** — every server, and even users' devices
-  directly, can reach it over HTTP.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -149,13 +105,46 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-Notice: in the second picture, it no longer matters *which* server handles
-your request — every server talks to the same cloakroom, and the cloakroom
-quietly keeps copies in three buildings.
+<Callout title="Good to know">
+  In the second picture it no longer matters *which* server handles your
+  request — every server talks to the same cloakroom, and the cloakroom
+  quietly keeps copies in three buildings.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Before object storage, apps stored uploaded files on the **web server's
+own disk**. That breaks in painful, predictable ways:
+
+- **Disks fill up.** One server's disk might hold a few terabytes. Users
+  upload forever.
+- **Two servers can't see each other's files.** The moment you add a second
+  server behind a load balancer, a user might upload a photo to Server 1
+  and then request it from Server 2 — which doesn't have it. Instant "image
+  not found."
+- **One disk failure loses real user data.** A crashed database can be
+  restored from a backup; a crashed disk full of ten million un-backed-up
+  wedding photos is a company-ending event.
+- **Serving big files hogs the server.** A server busy streaming a 500 MB
+  video is a server not answering normal API requests.
+
+Object storage exists to take the entire "storing and serving files"
+problem **out of your servers** and hand it to a dedicated system that is:
+
+- **Effectively infinite** — you never provision disk sizes; you just keep
+  uploading and pay per gigabyte.
+- **Extremely durable** — multiple copies in multiple buildings,
+  automatically.
+- **Accessible from everywhere** — every server, and even users' devices
+  directly, can reach it over HTTP.
+
+</Accordion>
+<Accordion title="Step by step: saving a profile photo" id="flow">
 
 Here's what happens when your app saves a user's profile photo to an object
 store:
@@ -185,9 +174,8 @@ upload? The object store treats uploads as **all-or-nothing**: either the
 whole object appears under that key, or nothing does. You never get half a
 photo. Your backend just retries the upload with the same key.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Dropbox" id="company-example">
 
 **Dropbox** is a company whose *entire product* is storing users' files.
 For its first eight years, Dropbox publicly ran on **Amazon S3**: file
@@ -209,9 +197,8 @@ The lesson for you: even the biggest file company in the world uses the
 same shape you'll use — **objects in a durable store, keys in a database.**
 Only the scale changes.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Storing uploaded files on the web server's disk** "just for now." The
   moment you add a second server, files start randomly disappearing from
@@ -235,9 +222,8 @@ Only the scale changes.
   lifecycle rules (e.g. "delete temp uploads after 7 days") quietly turns
   into a giant monthly bill.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** honestly, files on one server's disk *would* work. But a
 single object storage bucket costs almost nothing and takes an hour to set
@@ -266,9 +252,8 @@ the details bite:
 The API you call — `PUT`, `GET`, `DELETE` by key — never changes from 100
 users to 1M users. That stability is exactly why object storage won.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Simplicity vs control.** The object store hides *where* files live —
   wonderful, until you need behavior it doesn't offer (like editing bytes
@@ -286,9 +271,8 @@ users to 1M users. That stability is exactly why object storage won.
   makes the system simple and cache-friendly, but every small change to a
   big file writes a whole new copy.
 
-## 11. Interview answer version
-
-<a id="interview" />
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 If an interviewer asks, *"Where would you store user-uploaded files, and
 why?"* — here's a clean, spoken answer:
@@ -309,9 +293,8 @@ why?"* — here's a clean, spoken answer:
 Interviewers are listening for: **files in object storage, keys/metadata
 in the database, and traffic kept off your app servers.**
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Take an app you use that handles files — WhatsApp (voice notes, photos),
 Google Drive, or your college portal that accepts PDF submissions. On
@@ -329,7 +312,10 @@ paper, answer:
 There's no single right answer — the goal is to start thinking in
 **keys + objects + metadata** instead of "folders on a disk."
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -342,16 +328,15 @@ its media.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the cloakroom-with-tokens story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the two Mermaid diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The cloakroom with tokens, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Image Upload — how an Instagram-style photo actually gets from a phone into storage."
+    title="Next: Image Upload →"
+    description="How an Instagram-style photo actually gets from a phone into storage."
     href="/docs/module-7/lesson-2-image-upload"
   />
 </Cards>

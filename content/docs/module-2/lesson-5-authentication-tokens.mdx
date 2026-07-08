@@ -5,53 +5,46 @@ description: The fair wristband — how a stateless server remembers who you are
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  An authentication token is a **wristband the server gives you after
+  checking your ID once** — from then on, you just show the wristband on
+  every request instead of proving who you are from scratch each time.
+</Callout>
 
-An authentication token is a **wristband the server gives you after
-checking your ID once** — from then on, you just show the wristband on
-every request instead of proving who you are from scratch each time.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Imagine a big **fun fair** with 50 rides, each with its own gate keeper.
 
-**Without wristbands:** at every single ride, you'd have to pull out your
-ID card, and the gate keeper would have to phone the main office: "Is
-this really Prince? Did he pay?" Fifty rides = fifty ID checks and fifty
-phone calls. Slow for you, exhausting for the office.
+**Without wristbands:** at every ride you'd pull out your ID, and the gate
+keeper would phone the main office: "Is this really Prince? Did he pay?"
+Fifty rides = fifty ID checks and fifty phone calls. Slow for you,
+exhausting for the office.
 
 **With wristbands:** you show your ID **once**, at the main entrance. The
-entrance staff check it carefully, take your payment, and strap a
-**wristband** on you. The wristband has today's color, a stamped expiry
-time ("valid till 8 PM"), and a special hologram that's impossible to
-photocopy.
+staff check it, take your payment, and strap on a **wristband** — today's
+color, a stamped expiry ("valid till 8 PM"), and a hologram that's
+impossible to photocopy.
 
 Now at every ride, the gate keeper just glances at your wrist: right
-color, hologram real, not expired — in you go. **No ID, no phone call to
-the office.** Any gate keeper at any ride can check it, because checking
-requires no memory of you — only knowledge of what a genuine wristband
-looks like.
+color, hologram real, not expired — in you go. **No ID, no phone call.**
+Any gate keeper can check it, because checking requires no memory of you —
+only knowledge of what a genuine wristband looks like.
 
-Details that will all matter in real systems:
+Details that all matter in real systems:
 
-- The wristband **expires**. At 8 PM it's worthless — so even if someone
-  steals it, they can't use it forever.
-- If you lose it, you go back to the entrance with your ID and get a
-  **fresh one**.
-- The wristband says who you are and what you paid for (**"all rides"**
-  vs **"kids' zone only"**) — identity *and* permissions.
+- The wristband **expires** — a stolen one can't be used forever.
+- Lose it? Go back to the entrance with your ID for a **fresh one**.
+- It says who you are and what you paid for (**"all rides"** vs **"kids'
+  zone only"**) — identity *and* permissions.
 - And the danger: **anyone wearing your wristband IS you** to every gate
-  keeper. Nobody re-checks the face. Protecting the wristband is
-  everything.
+  keeper. Protecting the wristband is everything.
 
 **A token is a wristband: prove your identity once, get a hard-to-fake,
 expiring pass, and show it on every request.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Remember Lesson 1: REST servers are **stateless** — the waiter forgets
 you between orders. So how does the server know request #47 comes from
@@ -73,9 +66,9 @@ Two big designs exist, and interviews love the difference:
   number and keeps a record — "coupon 4417 = Prince" — in a session store.
   Every request means a lookup. Easy to revoke (delete the record), but
   the server must *remember*, which fights statelessness.
-- **Self-contained tokens — most famously JWT** (JSON Web Token — jargon
-  check: a token format where your details are written *inside* the token
-  and signed): the wristband itself says "Prince, admin, expires 3 PM,"
+- **Self-contained tokens — most famously JWT** (JSON Web Token — a token
+  format where your details are written *inside* the token and signed):
+  the wristband itself says "Prince, admin, expires 3 PM,"
   hologram-sealed. **Any server verifies it with no lookup and no shared
   memory** — perfect for stateless scaling. The catch: the server can't
   easily "un-issue" it. It stays valid until it expires, even if you
@@ -86,9 +79,33 @@ wristband proves it). **Authorization** = *what are you allowed to do?*
 (the "kids' zone only" print). `401` vs `403` from Lesson 2 — this is
 that split again.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    U[App] -->|1. login: email + password| A[Auth server\nthe main entrance]
+    A -->|2. access token + refresh token| U
+    U -->|3. request + token in header| S1[API server 1]
+    U -->|3. request + token in header| S2[API server 2]
+    S1 -->|verify signature\nno lookup needed| S1
+    S2 -->|verify signature\nno lookup needed| S2
+    U -->|4. token expired?\nsend refresh token| A
+    A -->|5. fresh access token| U
+```
+
+<Callout title="Good to know">
+  The password is used **exactly once**, at step 1. After that, only
+  wristbands travel — and every gate keeper checks them locally.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Why not just send the username and password with every request?
 
@@ -110,28 +127,8 @@ Why not just send the username and password with every request?
   ever giving it your password. That's the idea behind OAuth (the
   standard protocol for issuing tokens across companies).
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-```mermaid
-flowchart TB
-    U[App] -->|1. login: email + password| A[Auth server\nthe main entrance]
-    A -->|2. access token + refresh token| U
-    U -->|3. request + token in header| S1[API server 1]
-    U -->|3. request + token in header| S2[API server 2]
-    S1 -->|verify signature\nno lookup needed| S1
-    S2 -->|verify signature\nno lookup needed| S2
-    U -->|4. token expired?\nsend refresh token| A
-    A -->|5. fresh access token| U
-```
-
-The password is used exactly once, at step 1. After that, only wristbands
-travel — and every gate keeper checks them locally.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: a day of logins and silent refreshes" id="flow">
 
 What happens across a normal day of using an app:
 
@@ -162,9 +159,8 @@ What happens across a normal day of using an app:
 6. **Day 30 — Refresh token expires.** Now you genuinely must log in
    again. That's the "session expired, please sign in" screen.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Sign in with Google" id="company-example">
 
 **"Sign in with Google"** is token authentication operating at world
 scale, and the whole flow is publicly documented (it's built on the open
@@ -184,9 +180,8 @@ handling your ID — that's the entire wristband model, industrialized.
 OAuth 2.0 / OpenID Connect documentation and the open standards
 themselves — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Tokens that never expire.** A leaked eternal token is a permanent
   skeleton key. Short expiry + refresh flow exists precisely to cap the
@@ -210,9 +205,8 @@ themselves — not internal confidential detail.*
   formats — use standard, audited libraries. Homemade holograms get
   photocopied.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Server-side sessions are perfectly fine. One server, a
 little session table, easy logout-everywhere. Don't over-engineer.
@@ -236,9 +230,8 @@ hard problem: banning an abusive user must take effect in seconds, not
 a small, fast revoked-token blocklist — deliberately accepting a pinch of
 state to buy back control.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Stateless tokens vs instant revocation.** Self-contained tokens scale
   beautifully and can't be individually recalled; sessions revoke
@@ -255,12 +248,8 @@ state to buy back control.
   lookups but heavier requests and staler data (a role change isn't seen
   until re-issue). Lean tokens = fresh data, more lookups.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How does token-based authentication work, and
-why not sessions?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "The user proves identity once — username and password over HTTPS — and
 > the auth server issues a short-lived access token, sent on every
@@ -282,9 +271,8 @@ Interviewers are listening for: the **stateless-verification vs
 revocation** tradeoff, the **access/refresh split**, and whether your
 tokens expire.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design the auth for a simple note-taking app with a web and mobile
 client:
@@ -300,7 +288,10 @@ client:
    token, (b) request with an expired token, (c) valid token but trying
    to read another user's note.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -314,16 +305,15 @@ stateless gate keepers never have to phone the office.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the fair wristband story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the token flow diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The fair wristband, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Idempotency and API versioning — safe retries and changing APIs without breaking anyone."
+    title="Next: Idempotency and API Versioning →"
+    description="Safe retries and changing APIs without breaking anyone."
     href="/docs/module-2/lesson-6-idempotency-and-api-versioning"
   />
 </Cards>

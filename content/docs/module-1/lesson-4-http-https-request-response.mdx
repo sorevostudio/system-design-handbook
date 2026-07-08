@@ -5,22 +5,22 @@ description: Postcards vs sealed envelopes — the language clients and servers 
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  HTTP is the **agreed-upon language** clients and servers use to exchange
+  requests and responses — and HTTPS is the same language **inside a
+  sealed, tamper-proof envelope** so no one in between can read or change
+  it.
+</Callout>
 
-HTTP is the **agreed-upon language** clients and servers use to exchange
-requests and responses — and HTTPS is the same language **inside a sealed,
-tamper-proof envelope** so no one in between can read or change it.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Back to the post office — but this time, look at *what's written on* the
 mail, not the address.
 
-Imagine you order things from a mail-order shop by post. For this to work
-smoothly, you and the shop agree on a **fixed format** for every order
-letter:
+Imagine you order things from a mail-order shop by post. You and the shop
+agree on a **fixed format** for every order letter:
 
 - Line 1: **what you want done** — "SEND me the toy catalogue" or "TAKE
   this order form."
@@ -28,36 +28,30 @@ letter:
   you read.
 - Then the **contents**, if any — the filled order form.
 
-And the shop always replies in a fixed format too:
+The shop always replies in a fixed format too: a **status** ("DONE ✓",
+"we don't have that item", or "our shop made a mistake, sorry"), then
+details, then the actual **contents** — the catalogue, the receipt.
 
-- Line 1: **a status** — "DONE ✓", or "we don't have that item", or "our
-  shop made a mistake, sorry."
-- Then details, then the actual **contents** — the catalogue, the receipt.
-
-Because both sides follow the same format every time, *any* customer can
-deal with *any* shop, even ones they've never written to before. That
-shared format is the whole magic.
+Because both sides follow the same format, *any* customer can deal with
+*any* shop, even ones they've never written to before. That shared format
+is the whole magic.
 
 But there's a problem. You've been sending everything on **postcards** —
-and every postman, sorting office, and nosy neighbor along the way can
-**read them**. Worse: someone could copy your handwriting, change "deliver
-to House 42" to "deliver to House 13," and the shop would never know.
+every postman and nosy neighbor along the way can **read them**. Worse:
+someone could copy your handwriting, change "deliver to House 42" to
+"deliver to House 13," and the shop would never know.
 
 The fix: **sealed, tamper-proof envelopes.** Before ordering, you and the
-shop exchange a special pair of locks and keys, so:
-
-- Only the shop can open your letters. Anyone else sees gibberish.
-- If anyone tampers with the envelope on the way, it's instantly obvious.
-- You can verify the shop is *really* the shop — not an imposter
-  collecting order forms (and money) in its name.
+shop exchange a special pair of locks and keys, so only the shop can open
+your letters, any tampering is instantly obvious, and you can verify the
+shop is *really* the shop — not an imposter collecting order forms in its
+name.
 
 **HTTP is the agreed letter format. HTTPS is the same letters, in sealed
 envelopes. Same language, plus privacy, tamper-proofing, and proof of who
 you're talking to.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Mapping the pieces:
 
@@ -76,10 +70,10 @@ Jargon, explained immediately:
 - **Protocol**: an agreed set of rules for communication — like the letter
   format both sides follow.
 - **Request/response**: HTTP's rhythm. The client *always* speaks first
-  (request); the server *always* answers (response). One question, one
-  answer, then done. Servers don't ring you up out of the blue. (Later in
-  the course you'll meet WebSockets — a way to keep a phone line open for
-  server-initiated messages — precisely because plain HTTP can't do that.)
+  (request); the server *always* answers (response). Servers don't ring
+  you up out of the blue. (Later you'll meet WebSockets — a way to keep a
+  phone line open for server-initiated messages — precisely because plain
+  HTTP can't do that.)
 - **Status codes** come in families: `2xx` = success, `3xx` = "it moved,
   look over there" (redirect), `4xx` = *you* made a mistake (bad request,
   not logged in, not found), `5xx` = *the server* made a mistake. Memorize
@@ -92,37 +86,10 @@ Jargon, explained immediately:
 - **Stateless**: HTTP doesn't remember anything between requests. Every
   letter must be self-contained — like a shop with no memory, where every
   order must include your full details again. This sounds wasteful, but
-  it's a superpower for scaling (see §9). Logins work despite this because
-  every request *carries* proof of identity (a cookie or token) in its
-  headers.
+  it's a superpower for scaling. Logins work despite this because every
+  request *carries* proof of identity (a cookie or token) in its headers.
 
-## 4. Why this exists
-
-<a id="why" />
-
-**Why HTTP?** Without one shared format, every app would need a custom
-language for every server — like every shop demanding letters in its own
-secret code. One universal request/response format means any client can
-talk to any server, and the entire tooling ecosystem — browsers, mobile
-apps, load balancers, caches — can all understand the traffic passing
-through them.
-
-**Why HTTPS?** Because your data crosses 10–20 machines you don't control
-(Lesson 2), and plain HTTP is a postcard:
-
-- **Anyone on the path can read it** — passwords, messages, card numbers.
-  On public WiFi, "anyone" includes the stranger at the next table.
-- **Anyone on the path can change it** — inject ads, rewrite a payment
-  destination, plant malicious code.
-- **Anyone can impersonate the server** — a fake "yourbank.com" collecting
-  logins.
-
-HTTPS solves all three at once: **encryption** (unreadable),
-**integrity** (tamper-evident), **authentication** (proven identity).
-That's why the modern rule is absolute: **HTTPS for everything, always** —
-not just the login page.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -158,9 +125,42 @@ flowchart LR
     B -- Response:\n200 OK + headers + body --> A
 ```
 
-## 6. Step-by-step flow
+<Callout title="Good to know">
+  Your data crosses 10–20 machines you don't control, and plain HTTP is a
+  postcard every one of them can read or rewrite. That's why the modern
+  rule is absolute: **HTTPS for everything, always** — not just the login
+  page.
+</Callout>
 
-<a id="flow" />
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+**Why HTTP?** Without one shared format, every app would need a custom
+language for every server — like every shop demanding letters in its own
+secret code. One universal request/response format means any client can
+talk to any server, and the entire tooling ecosystem — browsers, mobile
+apps, load balancers, caches — can all understand the traffic passing
+through them.
+
+**Why HTTPS?** Because your data crosses 10–20 machines you don't control
+(Lesson 2), and plain HTTP is a postcard:
+
+- **Anyone on the path can read it** — passwords, messages, card numbers.
+  On public WiFi, "anyone" includes the stranger at the next table.
+- **Anyone on the path can change it** — inject ads, rewrite a payment
+  destination, plant malicious code.
+- **Anyone can impersonate the server** — a fake "yourbank.com" collecting
+  logins.
+
+HTTPS solves all three at once: **encryption** (unreadable),
+**integrity** (tamper-evident), **authentication** (proven identity).
+
+</Accordion>
+<Accordion title="Step by step: fetching a profile over HTTPS" id="flow">
 
 You tap a profile in an app, and it fetches that user's info over HTTPS:
 
@@ -195,9 +195,8 @@ You tap a profile in an app, and it fetches that user's info over HTTPS:
      the browser shows a big red warning. No valid identity, no
      conversation. That's a feature, not a bug.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Google and Let's Encrypt" id="company-example">
 
 **Google's push to make HTTPS the default for the whole web** is a great
 public example. For years, HTTPS was treated as a luxury for banks and
@@ -220,9 +219,8 @@ The design lesson: security that's expensive and optional gets skipped;
 security that's free and default gets adopted. Ecosystem-level defaults
 matter.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Using the wrong method for the job.** `GET` requests can be cached,
   bookmarked, and re-sent freely by browsers and intermediaries — so a
@@ -244,9 +242,8 @@ matter.
   down looking hacked. Big-name outages have happened exactly this way —
   automate renewal.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** One server terminates HTTPS and answers requests. Handshake
 costs are invisible. Any setup works.
@@ -272,9 +269,8 @@ overhead that old HTTP/1.1 paid.
 The letter format never changed. What changed is **how many post offices
 you run, and how cleverly envelopes are reused.**
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **HTTPS security vs handshake cost.** Encryption adds setup round trips
   and a little CPU. Two decades ago this excuse held weight; today
@@ -293,12 +289,8 @@ you run, and how cleverly envelopes are reused.**
   your responses — huge savings, same staleness risk you met with DNS
   TTLs. You choose how long "old" is acceptable, per response.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Explain HTTP and HTTPS, and how a request and
-response work,"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "HTTP is the standard request-response protocol between clients and
 > servers. A request has a method — GET to read, POST to create, PUT or
@@ -321,9 +313,8 @@ families**, why **statelessness enables scaling**, and what HTTPS
 *actually provides* (encryption + integrity + identity — not just
 "security").
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 1. Open any website in Chrome, press `F12` for DevTools, open the
    **Network** tab, and refresh. Click the first request. Find: the
@@ -339,7 +330,10 @@ families**, why **statelessness enables scaling**, and what HTTPS
    server return if the post was already deleted? Defend both choices in
    one sentence each.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -353,16 +347,15 @@ lesson of the module, next.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the postcard vs sealed envelope story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the HTTP vs HTTPS diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The postcard vs sealed envelope, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="The full journey — what really happens when you open an app."
+    title="Next: What Happens When You Open an App →"
+    description="The full journey, stitched into one story."
     href="/docs/module-1/lesson-5-what-happens-when-you-open-an-app"
   />
 </Cards>

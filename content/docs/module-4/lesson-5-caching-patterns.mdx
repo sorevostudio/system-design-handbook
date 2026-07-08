@@ -5,51 +5,46 @@ description: Rough notebook vs fair register — the three standard habits for k
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  There are three standard "habits" for how an app talks to its cache and
+  database together: **cache-aside** (fetch and copy only when asked),
+  **write-through** (write to both, every time), and **write-back** (write
+  to the fast copy now, save to the permanent one later).
+</Callout>
 
-There are three standard "habits" for how an app talks to its cache and
-database together: **cache-aside** (fetch and copy only when asked),
-**write-through** (write to both, every time), and **write-back** (write
-to the fast copy now, save to the permanent one later).
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Every class has two books: the student's **rough notebook** (fast, always
 in hand, nobody checks it) and the school's **fair register** (official,
 permanent, slow to fill in neatly). Different students develop different
-habits for using them:
+habits:
 
 **Habit 1 — Priya, the "copy when needed" student (cache-aside).**
 Priya's notebook starts empty. When she needs a formula, she checks her
 notebook first. Not there? She walks to the register, copies the formula
-into her notebook, and uses it. Next time, it's already in the notebook.
-She only ever copies things she actually needed — her notebook never
-fills up with useless stuff. The catch: the *first* lookup of anything is
-always slow, and if the register changes, her old copy is wrong until she
-re-copies it.
+into her notebook, and uses it. Next time, it's already there. Her
+notebook never fills up with useless stuff. The catch: the *first* lookup
+of anything is always slow, and if the register changes, her old copy is
+wrong until she re-copies it.
 
 **Habit 2 — Arjun, the "write both, every time" student (write-through).**
 Whenever Arjun learns something new, he writes it in his notebook **and**
-walks to the register and writes it there too, *before doing anything
-else*. His notebook and the register never disagree — reading from his
-notebook is always safe. The catch: every single new thing costs him the
-slow walk to the register. Writing is tiring; reading is heaven.
+in the register, *before doing anything else*. His notebook and the
+register never disagree — reading from his notebook is always safe. The
+catch: every single new thing costs him the slow walk to the register.
 
 **Habit 3 — Sana, the "scribble now, file later" student (write-back).**
 Sana scribbles everything in her notebook at full speed and copies pages
-into the register **once every evening**, in one batch. She can take
-notes faster than anyone in class. The catch is scary: if her notebook is
-lost *before evening*, **that day's notes are gone forever** — the
-register never saw them.
+into the register **once every evening**, in one batch. She takes notes
+faster than anyone in class. The catch is scary: if her notebook is lost
+*before evening*, **that day's notes are gone forever**.
 
 None of these habits is "the best." Priya reads efficiently, Arjun is
 never wrong, Sana writes fastest — and each pays a different price.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Classroom habit | Pattern name | How it works in software |
 |---|---|---|
@@ -76,37 +71,7 @@ Jargon, explained immediately:
   and restarts. Databases promise it; RAM does not. Write-back
   deliberately trades some durability for speed.
 
-One more pattern you'll hear named: **read-through** — like cache-aside,
-except the *cache itself* (not your app code) fetches from the database on
-a miss. Same behavior from the outside; the loading logic just lives in
-the cache layer instead of your app.
-
-## 4. Why this exists
-
-<a id="why" />
-
-Lesson 4 gave you the problem: two stores holding the same fact can
-disagree. These patterns exist because there are **three different orders
-in which you can tell the two stores about a change** — and each order
-optimizes a different thing:
-
-- **Read-heavy, occasionally-written data** (menus, profiles, video
-  metadata): you want reads cheap and memory spent only on data people
-  actually request → **cache-aside**.
-- **Data that must never be read stale, and is read right after being
-  written** (a user edits settings and immediately sees the settings
-  page): you want the cache trustworthy at all times → **write-through**.
-- **Furiously write-heavy data where losing a few seconds is acceptable**
-  (view counts, likes, telemetry): the database physically cannot absorb
-  every individual increment, but it can absorb one batched update per
-  minute → **write-back**.
-
-Without names for these habits, every team reinvents them badly. With
-names, "menus are cache-aside with a 5-minute TTL, counters are
-write-back flushed every 30 seconds" is a complete, precise design
-sentence.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -154,9 +119,43 @@ Look at where the **database write** happens in each: before confirming
 path plus a delete on writes (cache-aside). That single difference creates
 all three personalities.
 
-## 6. Step-by-step flow
+<Callout title="Good to know">
+  One more pattern you'll hear named: **read-through** — like cache-aside,
+  except the *cache itself* (not your app code) fetches from the database
+  on a miss. Same behavior from the outside; the loading logic just lives
+  in the cache layer instead of your app.
+</Callout>
 
-<a id="flow" />
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Lesson 4 gave you the problem: two stores holding the same fact can
+disagree. These patterns exist because there are **three different orders
+in which you can tell the two stores about a change** — and each order
+optimizes a different thing:
+
+- **Read-heavy, occasionally-written data** (menus, profiles, video
+  metadata): you want reads cheap and memory spent only on data people
+  actually request → **cache-aside**.
+- **Data that must never be read stale, and is read right after being
+  written** (a user edits settings and immediately sees the settings
+  page): you want the cache trustworthy at all times → **write-through**.
+- **Furiously write-heavy data where losing a few seconds is acceptable**
+  (view counts, likes, telemetry): the database physically cannot absorb
+  every individual increment, but it can absorb one batched update per
+  minute → **write-back**.
+
+Without names for these habits, every team reinvents them badly. With
+names, "menus are cache-aside with a 5-minute TTL, counters are
+write-back flushed every 30 seconds" is a complete, precise design
+sentence.
+
+</Accordion>
+<Accordion title="Step by step: one video, all three patterns" id="flow">
 
 One concrete object — a YouTube-style video — actually needs **all three
 patterns at once** for different fields:
@@ -200,9 +199,8 @@ write-through:**
   write pays double latency. Also: you cached data that may *never be
   read*, wasting memory.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Facebook (Meta)" id="company-example">
 
 **Facebook (Meta)** published a well-known paper, *"Scaling Memcache at
 Facebook,"* describing how it runs one of the largest cache fleets on
@@ -227,9 +225,8 @@ detail.*
 The industry's revealed preference is worth remembering: **cache-aside is
 the default; the others are specialists.**
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Using write-back for data you can't afford to lose.** Orders,
   payments, messages — anything where "the crash ate it" is unacceptable
@@ -250,9 +247,8 @@ the default; the others are specialists.**
   pattern is a *consequence* of how the data is used. Decide from access
   patterns, not from a favorite blog post.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Cache-aside on your few hot reads — if you cache at all.
 Writes go straight to the database; there's no write volume to optimize.
@@ -275,9 +271,8 @@ a new engineer guessing wrong about a key corrupts assumptions everywhere.
 The pattern names stop being trivia and become the **vocabulary the team
 designs with**.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Cache-aside:** memory spent only on data actually requested, cache
   failures degrade gracefully to DB reads — but first reads are slow
@@ -296,12 +291,8 @@ designs with**.
   sacrifices a different one. There is no fourth pattern that keeps all
   three; if there were, the other two wouldn't exist.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Explain cache-aside, write-through, and
-write-back — and when you'd use each,"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "The three patterns differ in when the database gets written relative
 > to the cache. Cache-aside: the application reads the cache first, and on
@@ -325,9 +316,8 @@ Interviewers are listening for: the **timing of the database write** as
 the real difference, **matching pattern to data type** (especially "never
 write-back for money"), and knowing cache-aside is the pragmatic default.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 You're the architect of a food delivery app. Assign a pattern
 (cache-aside / write-through / write-back) to each, with one sentence of
@@ -344,7 +334,10 @@ Careful with #4 — it's slightly a trick question. Is the right answer a
 caching pattern at all, or is it "database only, don't cache"? Defend
 your choice in one sentence. (Lesson 4's last tradeoff is a hint.)
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -358,16 +351,15 @@ the data, and you've mastered Module 4.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the three students' habits." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the three side-by-side pattern diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="Priya, Arjun, and Sana, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Module 5 — the next stop on the System Design roadmap."
+    title="Next: Module 5 →"
+    description="The next stop on the System Design roadmap."
     href="/docs/module-5"
   />
 </Cards>

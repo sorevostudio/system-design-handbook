@@ -5,53 +5,44 @@ description: The milkman's promise — how "reliable enough" gets measured, targ
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  An **SLI** is the measurement, an **SLO** is the target you aim for, and
+  an **SLA** is the written promise to customers with a penalty if you
+  break it — **measurement → target → contract**.
+</Callout>
 
-An **SLI** is the measurement, an **SLO** is the target you aim for, and an
-**SLA** is the written promise to customers with a penalty if you break it
-— measurement → target → contract.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Imagine a **milkman** who delivers milk to your house every morning.
 
-You've been noting things down in a small diary for a month:
-
-- On how many mornings did the milk actually arrive? (28 out of 30)
-- On the mornings it arrived, was it before 7 AM? (25 out of 28)
-
-That diary — the actual, honest record of what really happened — is the
-**measurement**. In software this is the **SLI** (Service Level
-*Indicator*): the number that *indicates* how the service really behaved.
+You've been noting things down in a small diary for a month: on how many
+mornings did the milk actually arrive, and was it before 7 AM? That diary
+— the honest record of what really happened — is the **measurement**. In
+software this is the **SLI** (Service Level *Indicator*).
 
 Now the milkman sets himself a personal goal: *"I will deliver before 7 AM
 at least 29 mornings out of every 30."* Nobody forces this on him — it's
-his own internal bar for doing a good job. That's the **SLO** (Service
-Level *Objective*): the target the team holds itself to.
+his own internal bar. That's the **SLO** (Service Level *Objective*): the
+target the team holds itself to.
 
-Finally, the milkman prints it on his monthly bill: *"If I miss delivery
-before 7 AM more than 3 times in a month, that month's milk is half
-price."* Now it's a **written promise with a penalty**. That's the **SLA**
-(Service Level *Agreement*): the contract with the customer.
+Finally, he prints on his monthly bill: *"If I miss delivery before 7 AM
+more than 3 times in a month, that month's milk is half price."* Now it's
+a **written promise with a penalty** — the **SLA** (Service Level
+*Agreement*): the contract with the customer.
 
 Notice the smart trick: his private goal (miss at most 1 morning) is
-**stricter** than his public promise (miss at most 3 mornings). The gap
-between them is his safety cushion. If he starts slipping past his private
-goal, he can fix things — wake up earlier, service his scooter — *before*
-he ever owes anyone half-price milk.
+**stricter** than his public promise (miss at most 3). The gap is his
+safety cushion — if he starts slipping, he can fix things *before* he owes
+anyone half-price milk.
 
-And that cushion has a name in software: the **error budget** — the amount
-of failure you are *allowed* before breaking your target. If the milkman's
-goal permits 1 missed morning per month and he's already missed it by the
-10th, he'd better take zero risks (no experimenting with a new route!) for
-the rest of the month. If he hasn't missed any by the 25th, he can afford
-to try that shortcut.
+That cushion has a name in software: the **error budget** — the amount of
+failure you're *allowed* before breaking your target. Already missed a
+morning by the 10th? Take zero risks for the rest of the month. Perfect
+record by the 25th? He can afford to try that new shortcut.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Milkman version | Term | Full name | What it is | Who it's for |
 |---|---|---|---|---|
@@ -63,25 +54,54 @@ Jargon explained immediately:
 
 - **SLI** — a carefully defined metric. Good SLIs are ratios of good
   events to total events: *successful requests ÷ all requests*, or
-  *requests faster than 300 ms ÷ all requests*. (These are exactly the
-  availability and latency numbers from Lesson 1.)
+  *requests faster than 300 ms ÷ all requests*. (Exactly the availability
+  and latency numbers from Lesson 1.)
 - **SLO** — a line drawn on that metric plus a time window: "99.9% over a
   rolling 30 days." Internal, adjustable, stricter than the SLA.
 - **SLA** — the legal/business version. Cloud providers publish these:
-  miss the promised number, customers get service credits (partial
-  refunds). Always looser than the internal SLO.
-- **Error budget** — 100% minus the SLO. A 99.9% SLO means you're
-  *allowed* 0.1% failures — about 43 minutes of downtime per month. That
-  0.1% is a budget you can deliberately *spend* on risky deploys,
-  experiments, and planned maintenance. Budget left? Ship fast. Budget
-  burned? Freeze risky changes and stabilize.
+  miss the promised number, customers get service credits. Always looser
+  than the internal SLO.
+- **Error budget** — 100% minus the SLO. A 99.9% SLO *allows* 0.1%
+  failures — about 43 minutes of downtime per month — a budget you can
+  deliberately *spend* on risky deploys, experiments, and maintenance.
+  Budget left? Ship fast. Budget burned? Freeze risky changes and
+  stabilize.
 
 The one-line hierarchy to burn into memory: **SLI is what you measure,
 SLO is what you aim for, SLA is what you promise.**
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+The three layers, from raw measurement to legal promise:
+
+```mermaid
+flowchart TB
+    M[Real traffic:\nevery request logged] --> SLI[SLI\nthe measurement\n99.93% succeeded this month]
+    SLI --> SLO[SLO\nthe internal target\naim for 99.9%]
+    SLO --> SLA[SLA\nthe customer contract\npromise 99.5% or refund]
+    SLO --> EB[Error budget\n100% minus SLO = 0.1%\nspend it on risky changes]
+    EB -->|budget left| Ship[Ship features\nand experiments]
+    EB -->|budget burned| Freeze[Freeze risky deploys\nfix reliability first]
+```
+
+Read it bottom-up too: the SLA (99.5%) is looser than the SLO (99.9%),
+which is judged against the SLI (99.93% — currently passing, with budget
+to spare).
+
+<Callout title="Good to know">
+  **100% is never the target.** An SLO of 100% means an error budget of
+  zero — no deploys, no experiments, a frozen product. Some failure isn't
+  just tolerated; it's *budgeted*.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Without these three layers, reliability conversations turn into arguments
 between feelings:
@@ -102,36 +122,10 @@ SLI/SLO/SLA exist to replace those arguments with arithmetic:
 - The **SLA** makes the business promise explicit and priced, so both
   sides know exactly what "too broken" means and what it costs.
 
-It also enforces a healthy truth from Lesson 1: **100% is never the
-target.** An SLO of 100% means an error budget of zero, which means no
-deploys, no experiments, no change — a frozen product. Some failure is
-not just tolerated; it's *budgeted*.
+</Accordion>
+<Accordion title="Step by step: running the loop, month after month" id="flow">
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-The three layers, from raw measurement to legal promise:
-
-```mermaid
-flowchart TB
-    M[Real traffic:\nevery request logged] --> SLI[SLI\nthe measurement\n99.93% succeeded this month]
-    SLI --> SLO[SLO\nthe internal target\naim for 99.9%]
-    SLO --> SLA[SLA\nthe customer contract\npromise 99.5% or refund]
-    SLO --> EB[Error budget\n100% minus SLO = 0.1%\nspend it on risky changes]
-    EB -->|budget left| Ship[Ship features\nand experiments]
-    EB -->|budget burned| Freeze[Freeze risky deploys\nfix reliability first]
-```
-
-Read it bottom-up too: the SLA (99.5%) is looser than the SLO (99.9%),
-which is judged against the SLI (99.93% — currently passing, with budget
-to spare).
-
-## 6. Step-by-step flow
-
-<a id="flow" />
-
-How a real team runs this loop, month after month:
+How a real team runs this loop:
 
 1. **Choose SLIs that match what users feel.** For an API: success rate
    and p99 latency. For a video app: how quickly playback starts. Measure
@@ -155,9 +149,8 @@ How a real team runs this loop, month after month:
    typically publishes a postmortem (a public explanation of what broke
    and what will change).
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Google and AWS" id="company-example">
 
 **Google** effectively taught the industry this whole vocabulary. Its
 public **Site Reliability Engineering (SRE) book** (published free online)
@@ -180,9 +173,8 @@ half-price rule.
 published SRE book and AWS's publicly posted SLA pages — not internal
 confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Treating SLA, SLO, and SLI as synonyms.** They're three layers.
   Saying "our SLA is 99.9%" when you mean your internal target confuses
@@ -202,9 +194,8 @@ confidential detail.*
   OK" but the user's request never got through a broken load balancer.
   Measure where users are.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** No formal SLOs — and that's fine. You notice failures
 because a user messages you directly. Your "SLI" is your inbox.
@@ -226,9 +217,8 @@ request that crosses five services, each at 99.9%, may only experience
 ~99.5% overall, so per-service targets must be set with the whole chain
 in mind.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Stricter SLO vs speed of shipping.** A tighter target means a smaller
   error budget, which means fewer risky deploys and slower feature
@@ -243,12 +233,8 @@ in mind.
   but reacts slowly; a 1-day window reacts fast but panics over blips.
   Many teams track both.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"What's the difference between an SLA, an SLO,
-and an SLI?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "They're three layers. An SLI is a service level indicator — the actual
 > measurement, like the percentage of requests that succeed in under 300
@@ -270,9 +256,8 @@ Interviewers are listening for: the **measurement → target → contract**
 ordering, the **error budget** and what it's *for*, and the insight that
 **the SLO must be stricter than the SLA**.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 1. Find one real public SLA (search for any big cloud provider's compute
    or storage SLA). Write down: the promised uptime %, and what the
@@ -286,7 +271,10 @@ ordering, the **error budget** and what it's *for*, and the insight that
    what would you tell a teammate who wants to ship a risky migration
    tomorrow?
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -299,16 +287,15 @@ error budget — failure you're allowed to *spend*.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the milkman story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The milkman's promise, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Redundancy, failover, backups & disaster recovery — the spare tyre chapter."
+    title="Next: Redundancy & Failover →"
+    description="The spare tyre chapter — surviving when things break."
     href="/docs/module-11/lesson-3-redundancy-failover-disaster-recovery"
   />
 </Cards>

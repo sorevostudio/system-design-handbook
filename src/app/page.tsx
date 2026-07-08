@@ -41,307 +41,246 @@ const socialLinks = [
 const nav = {
   title: (
     <>
-      <LogoMark className="size-7" />
+      <LogoMark className="size-6" />
       <span className="font-semibold">System Design</span>
     </>
   ),
 };
 
-/* Hero: a living architecture diagram — the thing the course teaches. */
-function ArchitectureIllustration() {
+/* Minimal monochrome architecture sketch with a single accent node. */
+function ArchitectureSketch() {
   return (
     <svg
-      viewBox="0 0 380 340"
-      className="w-full max-w-md drop-shadow-xl"
+      viewBox="0 0 360 320"
+      className="w-full max-w-sm"
       aria-hidden
     >
       <defs>
-        <linearGradient id="hero-node" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#6366f1" />
-          <stop offset="100%" stopColor="#22d3ee" />
-        </linearGradient>
         <marker
-          id="hero-arrow"
+          id="m-arrow"
           viewBox="0 0 10 10"
           refX="9"
           refY="5"
-          markerWidth="6"
-          markerHeight="6"
+          markerWidth="5.5"
+          markerHeight="5.5"
           orient="auto-start-reverse"
         >
-          <path d="M0 0 L10 5 L0 10 z" className="fill-indigo-400" />
-        </marker>
-        <marker
-          id="hero-arrow-cyan"
-          viewBox="0 0 10 10"
-          refX="9"
-          refY="5"
-          markerWidth="6"
-          markerHeight="6"
-          orient="auto-start-reverse"
-        >
-          <path d="M0 0 L10 5 L0 10 z" className="fill-cyan-400" />
+          <path
+            d="M0 0 L10 5 L0 10 z"
+            className="fill-zinc-400 dark:fill-zinc-500"
+          />
         </marker>
       </defs>
 
-      {/* soft glows */}
-      <circle cx="90" cy="60" r="70" className="fill-indigo-500/10" />
-      <circle cx="310" cy="280" r="80" className="fill-cyan-400/10" />
-
       {/* users */}
-      <g>
-        <rect
-          x="130"
-          y="14"
-          width="120"
-          height="44"
-          rx="22"
-          className="fill-white stroke-indigo-300 dark:fill-zinc-900 dark:stroke-indigo-700"
-          strokeWidth="2"
-        />
-        <circle cx="160" cy="36" r="7" fill="url(#hero-node)" />
-        <circle cx="180" cy="36" r="7" fill="url(#hero-node)" opacity="0.75" />
-        <circle cx="200" cy="36" r="7" fill="url(#hero-node)" opacity="0.5" />
-        <text
-          x="232"
-          y="41"
-          fontSize="13"
-          fontWeight="600"
-          className="fill-zinc-600 dark:fill-zinc-300"
-          fontFamily="var(--font-geist-mono), monospace"
-          textAnchor="middle"
-        >
-          users
-        </text>
-      </g>
+      <rect
+        x="120"
+        y="12"
+        width="120"
+        height="42"
+        rx="21"
+        className="fill-transparent stroke-zinc-300 dark:stroke-zinc-700"
+        strokeWidth="1.5"
+      />
+      <circle cx="146" cy="33" r="5" className="fill-zinc-400 dark:fill-zinc-500" />
+      <circle cx="162" cy="33" r="5" className="fill-zinc-500 dark:fill-zinc-400" />
+      <circle cx="178" cy="33" r="5" className="fill-zinc-600 dark:fill-zinc-300" />
+      <text
+        x="212"
+        y="38"
+        fontSize="13"
+        className="fill-zinc-500 dark:fill-zinc-400"
+        fontFamily="var(--font-geist-mono), monospace"
+        textAnchor="middle"
+      >
+        users
+      </text>
 
-      {/* arrow to LB */}
       <path
-        d="M190 58 V92"
-        className="stroke-indigo-400"
-        strokeWidth="2.5"
-        strokeDasharray="6 5"
-        markerEnd="url(#hero-arrow)"
+        d="M180 54 V86"
+        className="stroke-zinc-400 dark:stroke-zinc-500"
+        strokeWidth="1.5"
+        strokeDasharray="5 5"
+        markerEnd="url(#m-arrow)"
       />
 
-      {/* load balancer */}
-      <g>
-        <rect
-          x="120"
-          y="96"
-          width="140"
-          height="46"
-          rx="12"
-          fill="url(#hero-node)"
-        />
-        <text
-          x="190"
-          y="124"
-          fontSize="14"
-          fontWeight="700"
-          fill="white"
-          textAnchor="middle"
-          fontFamily="var(--font-geist-mono), monospace"
-        >
-          load balancer
-        </text>
-      </g>
+      {/* load balancer: the single accent */}
+      <rect
+        x="112"
+        y="90"
+        width="136"
+        height="42"
+        rx="10"
+        style={{ fill: "var(--brand-accent)" }}
+      />
+      <text
+        x="180"
+        y="116"
+        fontSize="13"
+        fontWeight="600"
+        fill="white"
+        textAnchor="middle"
+        fontFamily="var(--font-geist-mono), monospace"
+      >
+        load balancer
+      </text>
 
-      {/* arrows to servers */}
       <path
-        d="M150 142 L96 182"
-        className="stroke-indigo-400"
-        strokeWidth="2.5"
-        strokeDasharray="6 5"
-        markerEnd="url(#hero-arrow)"
+        d="M144 132 L96 172"
+        className="stroke-zinc-400 dark:stroke-zinc-500"
+        strokeWidth="1.5"
+        strokeDasharray="5 5"
+        markerEnd="url(#m-arrow)"
       />
       <path
-        d="M230 142 L284 182"
-        className="stroke-indigo-400"
-        strokeWidth="2.5"
-        strokeDasharray="6 5"
-        markerEnd="url(#hero-arrow)"
+        d="M216 132 L264 172"
+        className="stroke-zinc-400 dark:stroke-zinc-500"
+        strokeWidth="1.5"
+        strokeDasharray="5 5"
+        markerEnd="url(#m-arrow)"
       />
 
       {/* servers */}
-      <g>
-        <rect
-          x="30"
-          y="186"
-          width="120"
-          height="46"
-          rx="12"
-          className="fill-white stroke-indigo-300 dark:fill-zinc-900 dark:stroke-indigo-700"
-          strokeWidth="2"
-        />
-        <circle cx="52" cy="209" r="5" className="fill-emerald-400" />
-        <text
-          x="98"
-          y="214"
-          fontSize="13"
-          fontWeight="600"
-          className="fill-zinc-600 dark:fill-zinc-300"
-          textAnchor="middle"
-          fontFamily="var(--font-geist-mono), monospace"
-        >
-          server 1
-        </text>
-      </g>
-      <g>
-        <rect
-          x="230"
-          y="186"
-          width="120"
-          height="46"
-          rx="12"
-          className="fill-white stroke-indigo-300 dark:fill-zinc-900 dark:stroke-indigo-700"
-          strokeWidth="2"
-        />
-        <circle cx="252" cy="209" r="5" className="fill-emerald-400" />
-        <text
-          x="298"
-          y="214"
-          fontSize="13"
-          fontWeight="600"
-          className="fill-zinc-600 dark:fill-zinc-300"
-          textAnchor="middle"
-          fontFamily="var(--font-geist-mono), monospace"
-        >
-          server 2
-        </text>
-      </g>
+      <rect
+        x="28"
+        y="176"
+        width="116"
+        height="42"
+        rx="10"
+        className="fill-transparent stroke-zinc-300 dark:stroke-zinc-700"
+        strokeWidth="1.5"
+      />
+      <circle cx="50" cy="197" r="4" className="fill-emerald-500" />
+      <text
+        x="94"
+        y="202"
+        fontSize="13"
+        className="fill-zinc-600 dark:fill-zinc-300"
+        textAnchor="middle"
+        fontFamily="var(--font-geist-mono), monospace"
+      >
+        server 1
+      </text>
+      <rect
+        x="216"
+        y="176"
+        width="116"
+        height="42"
+        rx="10"
+        className="fill-transparent stroke-zinc-300 dark:stroke-zinc-700"
+        strokeWidth="1.5"
+      />
+      <circle cx="238" cy="197" r="4" className="fill-emerald-500" />
+      <text
+        x="282"
+        y="202"
+        fontSize="13"
+        className="fill-zinc-600 dark:fill-zinc-300"
+        textAnchor="middle"
+        fontFamily="var(--font-geist-mono), monospace"
+      >
+        server 2
+      </text>
 
-      {/* arrows to data layer */}
       <path
-        d="M90 232 L138 274"
-        className="stroke-cyan-400"
-        strokeWidth="2.5"
-        strokeDasharray="6 5"
-        markerEnd="url(#hero-arrow-cyan)"
+        d="M86 218 L138 258"
+        className="stroke-zinc-400 dark:stroke-zinc-500"
+        strokeWidth="1.5"
+        strokeDasharray="5 5"
+        markerEnd="url(#m-arrow)"
       />
       <path
-        d="M290 232 L242 274"
-        className="stroke-cyan-400"
-        strokeWidth="2.5"
-        strokeDasharray="6 5"
-        markerEnd="url(#hero-arrow-cyan)"
+        d="M274 218 L222 258"
+        className="stroke-zinc-400 dark:stroke-zinc-500"
+        strokeWidth="1.5"
+        strokeDasharray="5 5"
+        markerEnd="url(#m-arrow)"
       />
 
       {/* database */}
-      <g>
-        <path
-          d="M140 286 q50 -16 100 0 v34 q-50 16 -100 0 z"
-          className="fill-white stroke-cyan-400 dark:fill-zinc-900 dark:stroke-cyan-600"
-          strokeWidth="2"
-        />
-        <ellipse
-          cx="190"
-          cy="286"
-          rx="50"
-          ry="9"
-          className="fill-cyan-100 stroke-cyan-400 dark:fill-cyan-950 dark:stroke-cyan-600"
-          strokeWidth="2"
-        />
-        <text
-          x="190"
-          y="315"
-          fontSize="13"
-          fontWeight="600"
-          className="fill-zinc-600 dark:fill-zinc-300"
-          textAnchor="middle"
-          fontFamily="var(--font-geist-mono), monospace"
-        >
-          database
-        </text>
-      </g>
-    </svg>
-  );
-}
-
-function ArrowIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="size-4"
-      aria-hidden
-    >
-      <path d="M5 12h14" />
-      <path d="m13 6 6 6-6 6" />
+      <path
+        d="M136 272 q44 -14 88 0 v28 q-44 14 -88 0 z"
+        className="fill-transparent stroke-zinc-300 dark:stroke-zinc-700"
+        strokeWidth="1.5"
+      />
+      <ellipse
+        cx="180"
+        cy="272"
+        rx="44"
+        ry="8"
+        className="fill-transparent stroke-zinc-300 dark:stroke-zinc-700"
+        strokeWidth="1.5"
+      />
+      <text
+        x="180"
+        y="296"
+        fontSize="13"
+        className="fill-zinc-600 dark:fill-zinc-300"
+        textAnchor="middle"
+        fontFamily="var(--font-geist-mono), monospace"
+      >
+        database
+      </text>
     </svg>
   );
 }
 
 export default function HomePage() {
   return (
-    <HomeLayout nav={nav} links={socialLinks} className="relative">
-      {/* blueprint glows + architecture grid */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_55%_45%_at_8%_0%,rgba(99,102,241,0.16),transparent),radial-gradient(ellipse_55%_45%_at_95%_90%,rgba(34,211,238,0.13),transparent)] dark:bg-[radial-gradient(ellipse_55%_45%_at_8%_0%,rgba(99,102,241,0.14),transparent),radial-gradient(ellipse_55%_45%_at_95%_90%,rgba(34,211,238,0.08),transparent)]"
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 bg-[linear-gradient(to_right,rgba(99,102,241,0.07)_1px,transparent_1px),linear-gradient(to_bottom,rgba(99,102,241,0.07)_1px,transparent_1px)] bg-[size:44px_44px] [mask-image:radial-gradient(ellipse_75%_65%_at_50%_30%,black,transparent)]"
-      />
-
-      <main className="mx-auto w-full max-w-6xl flex-1 px-6">
-        <section className="grid items-center gap-12 py-20 md:grid-cols-2 md:py-28">
+    <HomeLayout nav={nav} links={socialLinks}>
+      <main className="mx-auto w-full max-w-5xl flex-1 px-6">
+        <section className="grid items-center gap-16 py-24 md:grid-cols-[1.1fr_0.9fr] md:py-32">
           <div>
-            <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-fd-border bg-fd-card px-4 py-1.5 text-sm font-medium text-fd-muted-foreground">
-              <span className="size-2 rounded-full bg-gradient-to-r from-indigo-500 to-cyan-400" />
-              16 modules, 21 case studies, zero jargon walls
-            </p>
-            <h1 className="text-5xl font-extrabold leading-[1.05] tracking-tight text-fd-foreground md:text-6xl">
-              Boxes. Arrows.
+            <h1 className="text-5xl font-bold leading-[1.08] tracking-tight text-fd-foreground md:text-6xl">
+              System Design
               <br />
-              <span className="bg-gradient-to-r from-indigo-500 to-cyan-400 bg-clip-text text-transparent">
-                Tradeoffs.
-              </span>
+              that makes sense.
             </h1>
-            <p className="mt-6 max-w-md text-pretty text-lg leading-relaxed text-fd-muted-foreground">
+            <p className="mt-6 max-w-md text-lg leading-relaxed text-fd-muted-foreground">
               Kid-simple stories, real diagrams, and interview-ready depth.
               From tea shop to tech giant.
             </p>
-            <div className="mt-10 flex flex-wrap items-center gap-5">
+            <div className="mt-10 flex flex-wrap items-center gap-6">
               <Link
                 href="/docs/module-0/lesson-1-what-is-system-design"
-                className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-indigo-600 to-indigo-500 px-6 py-3 font-semibold text-white shadow-lg shadow-indigo-500/30 transition duration-200 hover:from-indigo-500 hover:to-cyan-500 hover:shadow-xl hover:shadow-indigo-500/35 motion-safe:hover:-translate-y-0.5"
+                className="rounded-full bg-fd-primary px-6 py-3 font-medium text-fd-primary-foreground transition hover:opacity-85"
               >
                 Start Learning
-                <ArrowIcon />
               </Link>
               <Link
                 href="/docs"
-                className="inline-flex items-center gap-2 font-medium text-fd-foreground transition hover:text-fd-primary"
+                className="font-medium text-fd-muted-foreground transition hover:text-fd-foreground"
               >
-                View Full Roadmap
+                View Full Roadmap <span aria-hidden>→</span>
               </Link>
+            </div>
+            <div className="mt-14 flex items-center gap-3 border-t border-fd-border pt-6 text-sm text-fd-muted-foreground">
+              <span>16 modules</span>
+              <span aria-hidden>·</span>
+              <span>21 case studies</span>
+              <span aria-hidden>·</span>
+              <span>48 quizzes</span>
             </div>
           </div>
           <div className="hidden justify-center md:flex">
-            <ArchitectureIllustration />
+            <ArchitectureSketch />
           </div>
         </section>
 
-        <section className="flex flex-col items-center gap-7 pb-28 pt-8 text-center">
-          <p className="text-xl font-medium text-fd-foreground">
+        <section className="flex flex-col items-center gap-6 border-t border-fd-border py-20 text-center">
+          <p className="text-lg font-medium text-fd-foreground">
             Preparing for an interview?
           </p>
           <div className="flex flex-wrap items-center justify-center gap-4">
             <Link
               href="/docs/module-14"
-              className="rounded-full border border-fd-border bg-fd-card px-6 py-3 font-medium text-fd-foreground transition duration-200 hover:border-indigo-400 hover:text-fd-primary hover:shadow-lg hover:shadow-indigo-500/10 motion-safe:hover:-translate-y-0.5"
+              className="rounded-full border border-fd-border px-6 py-3 font-medium text-fd-foreground transition hover:border-fd-foreground"
             >
               Browse 21 Case Studies
             </Link>
             <Link
               href="/docs/module-15"
-              className="rounded-full border border-fd-border bg-fd-card px-6 py-3 font-medium text-fd-foreground transition duration-200 hover:border-cyan-400 hover:text-fd-primary hover:shadow-lg hover:shadow-cyan-500/10 motion-safe:hover:-translate-y-0.5"
+              className="rounded-full border border-fd-border px-6 py-3 font-medium text-fd-foreground transition hover:border-fd-foreground"
             >
               The 9-Step Interview Framework
             </Link>

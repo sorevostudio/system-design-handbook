@@ -5,54 +5,46 @@ description: One counter for writing, one board for reading — and a ledger tha
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **CQRS splits a system into a write side and a read side** so each can
+  be shaped for its own job, and **event sourcing** stores *every change
+  that ever happened* instead of just the latest state — so the present
+  can always be rebuilt from the past.
+</Callout>
 
-**CQRS** splits a system into a write side and a read side so each can be
-shaped for its own job, and **event sourcing** stores *every change that
-ever happened* instead of just the latest state — so the present can
-always be rebuilt from the past.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Think of a busy **cricket stadium scoreboard**.
 
-Only one person is allowed to *change* the score: the official scorer,
-sitting with the umpires, carefully recording every single ball — "over
-14.3: 4 runs", "over 14.4: wicket". Changing the score is serious work
-with strict rules.
+Only one person may *change* the score: the official scorer, sitting with
+the umpires, carefully recording every ball — "over 14.3: 4 runs", "over
+14.4: wicket". Changing the score is serious work with strict rules.
 
-But *fifty thousand people* want to **read** the score every second. Do
-they all crowd around the scorer's notebook? Of course not — that would
-crush the scorer. Instead, the stadium puts up **giant display boards**,
-each showing the score in a different, easy-to-read way: one board shows
-the total, one shows each batter's runs, one shows the last 6 balls. A
-runner updates the boards a few seconds after each ball.
+But *fifty thousand people* want to **read** the score every second. They
+don't crowd around the scorer's notebook — the stadium puts up **giant
+display boards**, each showing the score a different, easy-to-read way:
+the total, each batter's runs, the last 6 balls. A runner updates the
+boards a few seconds after each ball.
 
-**One careful writer, many easy-to-read boards — that's CQRS.** Writing
-and reading are different jobs, so they get different setups. And yes —
-for a few seconds after a ball, a board may be slightly behind the
-scorer's notebook. Everyone accepts that.
+**One careful writer, many easy-to-read boards — that's CQRS.** And yes —
+for a few seconds a board may be slightly behind the scorer's notebook.
+Everyone accepts that.
 
-Now look closer at the **scorer's notebook** itself. Notice what the
-scorer does *not* do: they never write just "Score: 87/3" and erase the
-old number. They write down **every ball, one line at a time**, and never
-erase anything. Why is this brilliant?
+Now look closer at the **scorer's notebook**. The scorer never writes
+just "Score: 87/3" and erases the old number. They write **every ball,
+one line at a time**, and never erase anything. Why is this brilliant?
 
 - Want the current score? Add up the lines.
-- Someone claims "that boundary was never scored!" — replay the notebook,
-  ball by ball. The full story is right there.
-- Want a brand-new display — say, "runs scored only in the last 5 overs"?
-  No problem: re-read the notebook and compute it, even for a match played
-  last year.
+- "That boundary was never scored!" — replay the notebook, ball by ball.
+- Want a brand-new display — "runs in the last 5 overs"? Re-read the
+  notebook and compute it, even for a match played last year.
 
 **A notebook of every event, never erased, from which any current state
 can be rebuilt — that's event sourcing.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 **CQRS** stands for *Command Query Responsibility Segregation* — a
 mouthful that just means: handle **commands** (requests that change data:
@@ -88,9 +80,32 @@ Practical details:
   everything), so you build read models from the events. Event sourcing
   almost always needs CQRS; CQRS works fine without event sourcing.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    U[User] -->|command: place order| W[Write Side\nrules and validation]
+    W --> ES[(Event Log\nappend only, never erased)]
+    ES --> PR[Projector\nrunner updating boards]
+    PR --> R1[(Read Model:\norder history page)]
+    PR --> R2[(Read Model:\nsales dashboard)]
+    U2[User] -->|query: my orders| R1
+    A[Analyst] -->|query: sales today| R2
+```
+
+<Callout title="Good to know">
+  Commands flow down the left into the log; the projector (the runner)
+  keeps the display boards fresh; **queries only ever touch the boards**.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 **Why CQRS exists:** in most real systems, reads outnumber writes 10x to
 1000x, and they want opposite things. Writes want normalized,
@@ -115,27 +130,8 @@ servers.
   retroactively by replaying history — impossible if you only kept the
   latest state.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-```mermaid
-flowchart TB
-    U[User] -->|command: place order| W[Write Side\nrules and validation]
-    W --> ES[(Event Log\nappend only, never erased)]
-    ES --> PR[Projector\nrunner updating boards]
-    PR --> R1[(Read Model:\norder history page)]
-    PR --> R2[(Read Model:\nsales dashboard)]
-    U2[User] -->|query: my orders| R1
-    A[Analyst] -->|query: sales today| R2
-```
-
-Commands flow down the left into the log; the projector (the runner)
-keeps the display boards fresh; queries only ever touch the boards.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: an order through CQRS + event sourcing" id="flow">
 
 An e-commerce order, the CQRS + event sourcing way:
 
@@ -163,9 +159,8 @@ An e-commerce order, the CQRS + event sourcing way:
    new projector and replay the *entire* event log through it. History
    answers a question asked after it was recorded.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Monzo" id="company-example">
 
 **Banking is the oldest event-sourced system in the world** — centuries
 before computers, ledgers were append-only, and your "balance" has always
@@ -183,9 +178,8 @@ each page.
 *This is a simplified, educational summary based on public engineering
 blogs and general banking practice — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Using CQRS/event sourcing everywhere.** These patterns shine for
   complex, audit-heavy domains (money, orders, inventory). For a simple
@@ -206,9 +200,8 @@ blogs and general banking practice — not internal confidential detail.*
 - **Forgetting schema evolution.** Events written in 2024 must still be
   readable by 2028 code. Version your event formats from day one.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** One database, normal rows, `UPDATE` statements. If you
 need history, an `audit_log` table on the side is plenty. Full CQRS here
@@ -229,9 +222,8 @@ projector over the full log takes hours, so replays are parallelized;
 and projector lag is monitored (Module 12) as a first-class health
 metric — a stuck projector means stale screens for millions.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Read speed vs read freshness.** CQRS makes reads blazing fast and
   independently scalable — but every read model is slightly stale. If a
@@ -249,12 +241,8 @@ metric — a stuck projector means stale screens for millions.
   ideal — and they can *disagree* during lag or projector bugs, so you
   need reconciliation checks a single-model system never needed.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Explain CQRS and event sourcing — when would
-you use them?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "CQRS separates the write path from the read path. Commands go through
 > a write model that enforces business rules, while queries are served
@@ -277,9 +265,8 @@ Interviewers are listening for: do you connect the two patterns correctly
 (event sourcing ⇒ needs CQRS, not vice versa), and do you name eventual
 consistency and the "don't use it for simple CRUD" boundary yourself?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Model a food-delivery order as an event-sourced system. On paper:
 
@@ -298,7 +285,10 @@ Model a food-delivery order as an event-sourced system. On paper:
    past year. One sentence: how do they get it without any old code
    changing?
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -311,16 +301,15 @@ can be computed later.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the stadium scoreboard story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The stadium scoreboard, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Fanout, Leader-Follower & Consistent Hashing — spreading work and data across many machines."
+    title="Next: Fanout, Leader-Follower & Consistent Hashing →"
+    description="Spreading work and data across many machines."
     href="/docs/module-13/lesson-5-fanout-leader-follower-and-consistent-hashing"
   />
 </Cards>

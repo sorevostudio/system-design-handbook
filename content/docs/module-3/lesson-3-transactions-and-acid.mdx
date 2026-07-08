@@ -5,53 +5,48 @@ description: The chocolate-for-pencil swap — how databases make several steps 
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A **transaction** bundles several database steps into one all-or-nothing
+  unit, and **ACID** is the four-letter promise that the bundle completes
+  fully, follows the rules, doesn't tangle with other bundles, and survives
+  a crash.
+</Callout>
 
-A **transaction** bundles several database steps into one all-or-nothing
-unit, and **ACID** is the four-letter promise that the bundle completes
-fully, follows the rules, doesn't tangle with other bundles, and survives
-a crash.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 You and your friend Bala agree on a trade: **your chocolate for his
-pencil.** The swap has two steps — you hand over the chocolate, he hands
-over the pencil.
+pencil.** Two steps — you hand over the chocolate, he hands over the
+pencil.
 
-Now imagine the swap goes wrong halfway. You hand over your chocolate...
-and right then the bell rings, Bala runs to class, and you never get the
-pencil. You've lost your chocolate and gained nothing. The trade happened
-*half-way* — and a half-done trade is worse than no trade at all.
+Now imagine it goes wrong halfway. You hand over your chocolate... the
+bell rings, Bala runs to class, and you never get the pencil. The trade
+happened *half-way* — and a half-done trade is worse than no trade at all.
 
 So smart kids do the swap **both hands at once**: each grabs the other's
 item at the same moment. Either the whole trade happens, or nobody lets
-go and nothing happens. There is no in-between state where one kid has
-both items.
+go and nothing happens. There is no in-between.
 
 **That both-hands-at-once rule is a transaction.**
 
-Now the four promises — imagine the school's official rules for trades:
+Now the four promises — the school's official rules for trades:
 
 1. **All or nothing.** A trade either fully happens or fully doesn't.
-   Half-trades are undone: if the bell rings mid-swap, everyone takes
-   their own item back.
+   If the bell rings mid-swap, everyone takes their own item back.
 2. **Rules are never broken.** No trade may leave anyone with a negative
    number of pencils. If a trade would break a rule, it's cancelled.
 3. **One trade at a time (as far as anyone can tell).** If two friends
-   both try to trade for Bala's *one* pencil at the same instant, the
-   rules make it behave as if one trade finished before the other began —
-   so the same pencil is never promised to two people.
+   both try to trade for Bala's *one* pencil at the same instant, it
+   behaves as if one trade finished before the other began — the same
+   pencil is never promised to two people.
 4. **Once done, it stays done.** After a trade completes, even if the
    school loses power or the teacher's notebook falls in a puddle, the
-   trade is still recorded. Nobody can pretend it never happened.
+   trade is still recorded.
 
 Those four are exactly **A, C, I, D**.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 The classic real example is **moving ₹500 from Account A to Account B**.
 It's two steps: subtract 500 from A, add 500 to B. If the server crashes
@@ -74,22 +69,44 @@ Jargon, immediately explained:
 - **Concurrency** — many transactions running at the same time. Isolation
   is the art of letting them overlap for speed while *behaving* like a
   queue.
-- How Durability actually works: before changing the real data, the
-  database first writes the change to an append-only log on disk — the
-  **write-ahead log (WAL)**. After a crash, it replays the log. Think of
-  it as the teacher writing the trade in the register *before* the swap
-  is announced.
+- How Durability works: before changing the real data, the database first
+  writes the change to an append-only log on disk — the **write-ahead log
+  (WAL)** — and replays it after a crash. The teacher writes the trade in
+  the register *before* the swap is announced.
 
 SQL databases (PostgreSQL, MySQL) give full ACID transactions across many
 tables by default. Many NoSQL systems historically guaranteed atomicity
-only for a *single document* — one folder at a time — and some (like
-MongoDB and DynamoDB) added multi-record transactions later, with limits
-and costs. This difference is one of the biggest real reasons teams pick
-SQL for money-related data.
+only for a *single document*, and some (like MongoDB and DynamoDB) added
+multi-record transactions later, with limits and costs. This difference is
+one of the biggest real reasons teams pick SQL for money-related data.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+The money transfer, with and without a crash:
+
+```mermaid
+flowchart TB
+    S[Begin transaction] --> D1[Step 1: subtract 500\nfrom Account A]
+    D1 --> D2[Step 2: add 500\nto Account B]
+    D2 --> C[Commit:\nboth changes permanent]
+    D1 -. server crashes\nbefore step 2 .-> R[Rollback:\nAccount A restored\nas if nothing happened]
+    C --> OK[Money moved exactly once]
+    R --> OK2[Money not moved at all\nno rupee lost]
+```
+
+<Callout title="Good to know">
+  Notice what's *impossible* in this picture: an ending where A lost ₹500
+  and B never gained it. Atomicity deletes that ending from reality.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Because real-world actions are almost never one database write:
 
@@ -111,30 +128,10 @@ world were calm — no crashes, no rivals — and let the database absorb the
 chaos. That is an enormous gift, and it's why giving it up (as some
 distributed systems must) is a serious decision, not a default.
 
-## 5. Simple diagram
+</Accordion>
+<Accordion title="Step by step: two users, one ticket left" id="flow">
 
-<a id="diagram" />
-
-The money transfer, with and without a crash:
-
-```mermaid
-flowchart TB
-    S[Begin transaction] --> D1[Step 1: subtract 500\nfrom Account A]
-    D1 --> D2[Step 2: add 500\nto Account B]
-    D2 --> C[Commit:\nboth changes permanent]
-    D1 -. server crashes\nbefore step 2 .-> R[Rollback:\nAccount A restored\nas if nothing happened]
-    C --> OK[Money moved exactly once]
-    R --> OK2[Money not moved at all\nno rupee lost]
-```
-
-Notice what's *impossible* in this picture: an ending where A lost ₹500
-and B never gained it. Atomicity deletes that ending from reality.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
-
-Two users, one concert ticket left — how isolation saves the day:
+How isolation saves the day:
 
 1. **User 1's transaction begins.** It reads the seat row: `status =
    available`. To prepare an update, the database **locks** that row —
@@ -157,9 +154,8 @@ Two users, one concert ticket left — how isolation saves the day:
 The programmer wrote simple code. The database quietly handled the race,
 the queue, and the crash.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: GitHub" id="company-example">
 
 **GitHub** has publicly written about running its core platform on MySQL —
 repositories, pull requests, issues, permissions all depend on relational
@@ -177,9 +173,8 @@ inventory, or bookings anchors that data in an ACID store — and adds
 other databases *around* it for speed — because "roughly correct" is fine
 for a like-count and catastrophic for a balance.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Not using transactions at all.** Writing "subtract, then add" as two
   independent statements and assuming the server won't crash in between.
@@ -203,9 +198,8 @@ for a like-count and catastrophic for a balance.
   is per machine; if the disk itself dies, you need replication —
   which is exactly Lesson 4.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Transactions are effortless. Conflicts are rare, locks are
 held for microseconds, and you can wrap generous amounts of logic in a
@@ -227,9 +221,8 @@ they design data so each transaction stays on one machine, or relax to
 agree a moment later rather than instantly. This tension is the doorway to
 the famous CAP theorem, coming later in the course.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Safety vs speed.** Every ACID promise costs work — logging for
   durability, locking for isolation. Relaxing them (batched log flushes,
@@ -248,12 +241,8 @@ the famous CAP theorem, coming later in the course.
   operations so doing them twice equals doing them once — as the
   complementary safety net.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Explain ACID — and when would you relax it?"* —
-here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "A transaction groups multiple operations into an all-or-nothing unit,
 > and ACID describes its four guarantees. Atomicity: all steps commit or
@@ -273,9 +262,8 @@ Interviewers are listening for: can you name **what each letter protects
 against**, and do you know ACID is **easy on one machine, expensive across
 many**?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Take a movie-ticket booking app. The "book seat" action does three
 things: mark the seat sold, create the ticket, deduct wallet balance.
@@ -293,7 +281,10 @@ things: mark the seat sold, create the ticket, deduct wallet balance.
 Question 3 has no perfect answer — that's the point. It's where database
 guarantees end and system design begins.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -306,16 +297,15 @@ seats or stock can be half-changed, you need both hands.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the chocolate-for-pencil swap story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="See the commit vs crash-and-rollback diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The chocolate-for-pencil swap, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Replication and Read/Write Patterns — copies of your data for safety and speed."
+    title="Next: Replication →"
+    description="Copies of your data for safety and speed."
     href="/docs/module-3/lesson-4-replication-read-write-patterns"
   />
 </Cards>

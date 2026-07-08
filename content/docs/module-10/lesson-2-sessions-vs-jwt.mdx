@@ -5,13 +5,14 @@ description: A cloakroom token, a stamped wristband, and the two ways an app rem
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  After login, an app must remember you on every request — a **session
+  keeps your details on the server** and hands you a reference number,
+  while a **JWT writes your details onto a signed token** you carry
+  yourself.
+</Callout>
 
-After login, an app must remember you on every request — a **session**
-keeps your details on the server and hands you a reference number, while a
-**JWT** writes your details onto a signed token you carry yourself.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
@@ -20,49 +21,40 @@ Imagine two ways a big event can handle its guests.
 **Way 1 — the cloakroom token (sessions).**
 
 At a wedding hall, you hand your coat to the cloakroom. The attendant
-writes your name and coat details in a **register behind the counter**,
-and gives you a small plastic token with just a number on it: **#47**.
+writes your details in a **register behind the counter** and gives you a
+plastic token with just a number: **#47**. The token itself says nothing
+about you — all the real information lives in the register. When you
+return, the attendant looks up #47 and knows everything.
 
-The token itself says nothing about you. It's meaningless to anyone else.
-All the real information — whose coat, which shelf — lives in the
-register. When you return, the attendant looks up #47 in the register and
-knows everything.
+Best part: if your token is stolen, the attendant simply **crosses out
+line #47**. The stolen token instantly becomes useless. The cloakroom is
+in full control.
 
-Best part: if your token is stolen, the attendant can simply **cross out
-line #47 in the register**. The stolen token instantly becomes useless.
-The cloakroom is in full control.
-
-Worst part: **every single visit requires a register lookup.** If ten
-thousand guests show up, the attendant flipping through the register
-becomes the queue's bottleneck. And if the hall has three cloakroom
-counters, they all need to share the *same* register, or token #47 means
+Worst part: **every visit requires a register lookup.** Ten thousand
+guests make the register the queue's bottleneck — and if there are three
+counters, they must all share the *same* register, or token #47 means
 nothing at counter 2.
 
 **Way 2 — the stamped wristband (JWT).**
 
-At a music festival, the entry gate checks your ticket once, then puts a
-**wristband** on you. Printed on the band: your name, your ticket type
-("VIP"), and the day it expires. On top of that is a special **hologram
-stamp** that only the festival's machine can produce — impossible to fake,
-easy to verify.
+At a music festival, the gate checks your ticket once, then puts a
+**wristband** on you: your name, your ticket type ("VIP"), an expiry day
+— plus a **hologram stamp** only the festival's machine can produce.
+Impossible to fake, easy to verify.
 
-Now every guard at every stage just **looks at your wristband**: hologram
-real? Not expired? VIP? Go in. **No register. No lookup. No queue at a
-counter.** A thousand guards can check a million guests without ever
-phoning the entry gate.
+Now every guard just **looks at your wristband**: hologram real? Not
+expired? VIP? Go in. **No register. No lookup.** A thousand guards can
+check a million guests without ever phoning the entry gate.
 
 Worst part: the festival **cannot take information back off your wrist**.
-If your VIP status is cancelled at noon, your wristband still *says* VIP
-until it expires. The guards trust the band, not a live register. The only
-fixes are short expiry times or a "banned wristbands" list at every gate —
-which quietly brings the register back.
+If your VIP status is cancelled at noon, your band still *says* VIP until
+it expires. The only fixes are short expiry times or a "banned wristbands"
+list at every gate — which quietly brings the register back.
 
 **Sessions = token + register the server controls. JWT = wristband the
 user carries. That one difference drives everything else.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Event piece | App piece | What it does |
 |---|---|---|
@@ -78,42 +70,18 @@ Jargon, decoded:
   browser only holds the session ID, usually in a **cookie** (a small
   piece of data the browser automatically attaches to every request to
   that site).
-- **JWT** (JSON Web Token, said "jot") — a string with three parts
-  separated by dots: a header, a **payload** (your user ID, role,
-  expiry — called *claims*), and a **signature**. Important: the payload
-  is only *encoded*, not *encrypted* — **anyone can read it**. The
-  signature doesn't hide the contents; it only proves nobody *changed*
-  them.
-- **Stateless vs stateful** — JWT checks are *stateless* (the server needs
-  no memory of you; the token carries everything). Sessions are
-  *stateful* (the server must keep and consult its register).
+- **JWT** (JSON Web Token, said "jot") — a string with three dot-separated
+  parts: a header, a **payload** (your user ID, role, expiry — called
+  *claims*), and a **signature**. Important: the payload is only
+  *encoded*, not *encrypted* — **anyone can read it**. The signature
+  doesn't hide the contents; it only proves nobody *changed* them.
+- **Stateless vs stateful** — JWT checks are *stateless* (the token
+  carries everything). Sessions are *stateful* (the server must consult
+  its register).
 - **Refresh token** — a longer-lived credential used to quietly get a
   fresh short-lived JWT, so users aren't logged out every 15 minutes.
 
-## 4. Why this exists
-
-<a id="why" />
-
-HTTP — the protocol browsers and servers speak — is **stateless by
-design**: every request arrives as a total stranger. The server has no
-built-in memory that request #2 came from the same person as request #1.
-
-Without something like sessions or JWTs, you would have to send your
-username and password with **every single click** — every scroll, every
-like, every page. That would be slow, annoying, and wildly unsafe (your
-password flying across the network thousands of times a day).
-
-So all login systems do the same trade: **prove who you are once, receive
-a temporary credential, and use that credential from then on.** The only
-real question — and the reason this lesson exists — is *where the truth
-lives*:
-
-- In the **server's register** (session): maximum control, but the
-  register must scale with your traffic.
-- On the **user's wristband** (JWT): maximum scalability, but the server
-  gives up second-by-second control.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -153,14 +121,41 @@ sequenceDiagram
 </CompareCol>
 </CompareDiagrams>
 
-Count the arrows after login: the session flow talks to the store on
-**every request**; the JWT flow talks to **nobody**. That missing arrow is
-the entire performance argument for JWTs — and the entire control argument
-against them.
+<Callout title="Good to know">
+  Count the arrows after login: the session flow talks to the store on
+  **every request**; the JWT flow talks to **nobody**. That missing arrow
+  is the entire performance argument for JWTs — and the entire control
+  argument against them.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+HTTP — the protocol browsers and servers speak — is **stateless by
+design**: every request arrives as a total stranger. The server has no
+built-in memory that request #2 came from the same person as request #1.
+
+Without something like sessions or JWTs, you would have to send your
+username and password with **every single click** — every scroll, every
+like, every page. That would be slow, annoying, and wildly unsafe (your
+password flying across the network thousands of times a day).
+
+So all login systems do the same trade: **prove who you are once, receive
+a temporary credential, and use that credential from then on.** The only
+real question — and the reason this lesson exists — is *where the truth
+lives*:
+
+- In the **server's register** (session): maximum control, but the
+  register must scale with your traffic.
+- On the **user's wristband** (JWT): maximum scalability, but the server
+  gives up second-by-second control.
+
+</Accordion>
+<Accordion title="Step by step: one day of Priya's tokens" id="flow">
 
 Follow one full day of Priya using a shopping app that uses **JWTs with
 refresh tokens** (the most common modern setup):
@@ -192,9 +187,8 @@ With plain sessions, step 4 is instant and total: delete the session,
 thief is out *now*. That immediate kill switch is what you're giving up
 for JWT's scalability — and why the 15-minute expiry matters so much.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Firebase" id="company-example">
 
 **Firebase Authentication** (Google's login service used by huge numbers
 of mobile and web apps) publicly documents exactly this hybrid design: it
@@ -215,9 +209,8 @@ Notice that even Google doesn't magically escape the tradeoff — they
 simply chose the JWT side of it, documented the revocation delay honestly,
 and offered a slower opt-in check for apps that can't tolerate it.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Putting secrets in the JWT payload.** The payload is readable by
   anyone — it's encoded, not encrypted. Never put passwords, card numbers,
@@ -238,9 +231,8 @@ and offered a slower opt-in check for apps that can't tolerate it.
 - **Weak or leaked signing keys.** Anyone with the JWT secret key can
   mint wristbands for any user. Keys must be strong, secret, and rotated.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Sessions in the server's own memory. One server, one
 register, zero problems. This is the default in most web frameworks for a
@@ -267,9 +259,8 @@ everywhere + refresh tokens (stateful, revocable) as the control point.**
 The register never fully disappears. It just gets consulted once per
 refresh instead of once per request.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Control vs scalability.** Sessions give instant logout and per-user
   kill switches; JWTs give free horizontal scaling and no store lookups.
@@ -291,12 +282,8 @@ refresh instead of once per request.
   and third-party API callers? Short-lived JWTs plus refresh tokens.
 </Callout>
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Would you use sessions or JWTs, and why?"* —
-here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "Both solve the same problem — HTTP is stateless, so after login the
 > client needs a credential to present on every request. With sessions,
@@ -318,9 +305,8 @@ Interviewers are listening for: **statelessness vs statefulness**, the
 **revocation weakness of JWTs**, and the **hybrid** (short JWT + refresh
 token) as the practical answer — not a religious pick of one side.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Open the developer tools in your browser (usually F12 → "Application" or
 "Storage" tab) on two sites where you're logged in. Then answer:
@@ -338,7 +324,10 @@ Open the developer tools in your browser (usually F12 → "Application" or
    users. Which approach do you pick, and what's the *one sentence* that
    justifies it?
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -351,16 +340,15 @@ design yet — they have a logout button that doesn't work.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the cloakroom and wristband story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the two Mermaid diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The cloakroom and wristband, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="OAuth — how 'Sign in with Google' works without giving away your password."
+    title="Next: OAuth →"
+    description="How 'Sign in with Google' works without giving away your password."
     href="/docs/module-10/lesson-3-oauth"
   />
 </Cards>

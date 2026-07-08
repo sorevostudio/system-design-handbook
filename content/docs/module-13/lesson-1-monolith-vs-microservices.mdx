@@ -5,75 +5,61 @@ description: One big kitchen or a food court of small stalls — the biggest arc
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A **monolith** is one big program that does everything; **microservices
+  split it into many small programs that each do one job** — and the right
+  choice depends on your team size and scale, not on fashion.
+</Callout>
 
-A **monolith** is one big program that does everything; **microservices**
-split that program into many small programs that each do one job — and the
-right choice depends on your team size and scale, not on fashion.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine a restaurant with **one big kitchen**. Everything — starters, main
-course, desserts, drinks — is made in the same room, by the same team,
-using the same stove and the same fridge.
+Imagine a restaurant with **one big kitchen**. Everything — starters,
+mains, desserts, drinks — is made in the same room, by the same team, on
+the same stove.
 
-This is wonderful when the restaurant is small:
+Wonderful when the restaurant is small: one menu, one kitchen, one boss.
+Changing the dessert recipe? The chef just changes it. Done.
 
-- One menu, one kitchen, one boss. Everyone knows where everything is.
-- If the dessert recipe changes, the chef just changes it. Done.
-- A new cook learns the whole kitchen in a week.
-
-Now the restaurant becomes wildly popular. Problems appear:
+Then the restaurant becomes wildly popular:
 
 - The dessert chef and the biryani chef keep bumping into each other at
   the same stove.
-- If the fridge breaks, **everything** stops — starters, mains, desserts,
-  all of it. One broken thing kills the whole kitchen.
-- Changing one recipe means the *entire kitchen* pauses while everyone
+- If the fridge breaks, **everything** stops — one broken thing kills the
+  whole kitchen.
+- Changing one recipe pauses the *entire kitchen* while everyone
   double-checks nothing else got disturbed.
-- You cannot hire 50 more cooks — they simply don't fit in one room.
+- You can't hire 50 more cooks — they don't fit in one room.
 
-So the owner tries something else: a **food court**. Instead of one big
-kitchen, there are many small stalls — a biryani stall, a dosa stall, a
-juice stall, an ice-cream stall. Each stall has:
+So the owner tries a **food court** instead: a biryani stall, a dosa
+stall, a juice stall, an ice-cream stall. Each has its own small kitchen,
+its own fridge, its own staff who only need to know *their* dish.
 
-- Its own small kitchen and its own fridge
-- Its own staff, who only need to know *their* dish
-- Its own opening hours — the juice stall can close for cleaning while the
-  dosa stall keeps serving
-
-If the ice-cream stall's freezer breaks, people still get biryani and
-dosa. If dosas become a craze, you open three more dosa stalls without
-touching anything else.
-
-But the food court has new headaches the single kitchen never had: stalls
-must agree on prices and tokens, a customer wanting a full meal must walk
-to four different counters, and the manager now runs *ten small
-businesses* instead of one.
+If the ice-cream freezer breaks, people still get biryani. If dosas
+become a craze, you open three more dosa stalls without touching anything
+else. But the food court has new headaches: stalls must agree on prices
+and tokens, a full meal means four counters, and the manager now runs
+*ten small businesses* instead of one.
 
 **The one big kitchen is a monolith. The food court is microservices.
 Neither is "better" — they are better at different sizes.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 A **monolith** is a single application: one codebase, deployed as one
-unit, usually talking to one database. When you deploy, you deploy
-*everything*. Login, payments, search, notifications — all live inside the
-same running program.
+unit, usually one database. When you deploy, you deploy *everything* —
+login, payments, search, notifications all live in the same running
+program.
 
-**Microservices** (micro = small, service = a running program with one
-job) split that into separate programs: a login service, a payment
-service, a search service. Each one:
+**Microservices** split that into separate programs: a login service, a
+payment service, a search service. Each one:
 
 - Runs on its own servers, so it can be scaled independently
 - Is deployed independently — updating payments doesn't redeploy search
 - Usually owns its own data (more on this in Lesson 3)
-- Talks to other services over the **network** (using APIs — the fixed
-  "recipe cards" from Module 0), not through function calls in memory
+- Talks to other services over the **network** (using APIs), not through
+  function calls in memory
 
 | Food court piece | Software piece |
 |---|---|
@@ -88,30 +74,7 @@ another is a function call — instant and reliable. Between microservices,
 it is a network call — slower, and it *can fail*. That single difference
 creates most of the complexity (and most of the rest of this module).
 
-## 4. Why this exists
-
-<a id="why" />
-
-Monoliths came first, and they are still the right starting point for
-almost everyone. Microservices exist because large companies hit three
-walls that a monolith cannot climb:
-
-- **The team wall.** When 200 engineers push code into one codebase, they
-  constantly block each other. One team's bug delays every team's release.
-  Small services let small teams own, deploy, and fix their piece alone.
-- **The scaling wall.** In a monolith, if only the search feature is
-  overloaded, you still have to run more copies of the *entire* app.
-  Microservices let you scale just the overloaded piece.
-- **The blast-radius wall.** In a monolith, a memory leak in the
-  recommendations code can crash the whole app — including payments.
-  Separate services contain failures (smaller "blast radius" — the area
-  damaged when something explodes).
-
-Microservices do **not** exist to make small apps faster or cooler. For a
-small team, they add cost and complexity with almost no benefit — like
-building a food court to serve twelve customers a day.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -145,14 +108,41 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-Notice how much *more stuff* the microservices picture has: an entrance
-(the API gateway — Lesson 2), four services, four databases. Every box is
-simpler than the monolith, but the **connections between boxes** are where
-the new difficulty lives.
+<Callout title="Good to know">
+  Notice how much *more stuff* the microservices picture has: an entrance
+  (the API gateway — Lesson 2), four services, four databases. Every box
+  is simpler than the monolith, but the **connections between boxes** are
+  where the new difficulty lives.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Monoliths came first, and they are still the right starting point for
+almost everyone. Microservices exist because large companies hit three
+walls that a monolith cannot climb:
+
+- **The team wall.** When 200 engineers push code into one codebase, they
+  constantly block each other. One team's bug delays every team's release.
+  Small services let small teams own, deploy, and fix their piece alone.
+- **The scaling wall.** In a monolith, if only the search feature is
+  overloaded, you still have to run more copies of the *entire* app.
+  Microservices let you scale just the overloaded piece.
+- **The blast-radius wall.** In a monolith, a memory leak in the
+  recommendations code can crash the whole app — including payments.
+  Separate services contain failures (smaller "blast radius" — the area
+  damaged when something explodes).
+
+Microservices do **not** exist to make small apps faster or cooler. For a
+small team, they add cost and complexity with almost no benefit — like
+building a food court to serve twelve customers a day.
+
+</Accordion>
+<Accordion title="Step by step: place an order in both shapes" id="flow">
 
 Follow one action — "place an order" — through both shapes.
 
@@ -185,9 +175,8 @@ Same feature. The monolith did it in one program with one transaction.
 The microservices version did it across four programs and one network —
 more flexible, and much more can go wrong.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Amazon" id="company-example">
 
 **Amazon** has spoken publicly about both directions. In the early 2000s,
 its retail website was a large monolith that deployments had outgrown, and
@@ -208,9 +197,8 @@ detail.*
 The lesson from both stories together: this is a **tradeoff you keep
 re-evaluating**, not a one-way upgrade.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Starting a new project with microservices.** A three-person startup
   building a food court before it has customers. Start with a
@@ -229,9 +217,8 @@ re-evaluating**, not a one-way upgrade.
   ten sets of logs, ten things to monitor (Module 12). Without good tooling,
   ten services are ten times the 3 AM pages.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** A monolith on one server. Deploys take minutes, debugging
 is easy (one log file!), and a single developer can hold the whole system
@@ -254,9 +241,8 @@ services slowly grow around the old monolith until it fades away).
 needs — not user count alone.** A million users on a simple product can be
 absolutely fine on a monolith.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Simplicity vs independence.** The monolith is simple to build, test,
   and debug — but everyone shares one release train. Microservices give
@@ -271,12 +257,8 @@ absolutely fine on a monolith.
   and tooling. Microservices are cheaper on *coordination* once the
   organization is large — that's the real thing you're buying.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Monolith or microservices — which would you
-choose and why?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "A monolith is a single deployable application, and microservices split
 > it into independently deployable services that communicate over the
@@ -296,9 +278,8 @@ Interviewers are listening for: do you know the *actual* reasons to split
 (team scale, independent scaling, failure isolation), and do you resist
 choosing microservices just because they sound impressive?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Pick an app you use daily (Swiggy, WhatsApp, your bank's app). On paper:
 
@@ -313,7 +294,10 @@ Pick an app you use daily (Swiggy, WhatsApp, your bank's app). On paper:
 There's no single correct split — the goal is to feel *why* boundary
 choices are the hard part.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -325,16 +309,15 @@ genuinely outgrow it.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the kitchen vs food court story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the two Mermaid diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The kitchen vs food court, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Service Discovery & API Gateway — how the stalls find each other and share one entrance."
+    title="Next: Service Discovery & API Gateway →"
+    description="How the stalls find each other and share one entrance."
     href="/docs/module-13/lesson-2-service-discovery-and-api-gateway"
   />
 </Cards>

@@ -5,61 +5,56 @@ description: Numbered lunch tokens, a letter that might arrive twice, and the pr
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Queues can promise messages arrive **at least once** (never lost, but
+  maybe duplicated) or **at most once** (never duplicated, but maybe
+  lost) — **"exactly once" is nearly impossible to promise, so real systems
+  deliver at-least-once and make duplicates harmless** instead.
+</Callout>
 
-Queues can promise messages arrive **at least once** (never lost, but maybe
-duplicated) or **at most once** (never duplicated, but maybe lost) —
-"exactly once" is nearly impossible to promise, so real systems deliver
-at-least-once and make **duplicates harmless** instead.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Two lunchtime stories.
 
-**Story 1: the lunchbox line (ordering).** At lunch, the canteen gives out
-numbered tokens: you get token 7, your friend gets token 8. Meals are
-served in token order, so events happen in a sensible sequence — nobody
-gets dessert before their meal.
+**Story 1: the lunchbox line (ordering).** The canteen gives out numbered
+tokens: you get token 7, your friend gets token 8. Meals are served in
+token order — nobody gets dessert before their meal.
 
-Now the canteen gets busy and opens a **second counter** to go faster. You
-(token 7) stand at counter A; your friend (token 8) at counter B. Counter B
-is quicker today — your friend gets food *first*. Order broken! Not because
-anyone was careless — but because **two counters working in parallel cannot
-promise one global order**. The only way to keep perfect order is one
-counter serving one person at a time... which is exactly the slow thing you
-were trying to escape.
+Then the canteen gets busy and opens a **second counter**. You (token 7)
+stand at counter A; your friend (token 8) at counter B. Counter B is
+quicker today — your friend gets food *first*. Order broken! Not because
+anyone was careless, but because **two counters working in parallel cannot
+promise one global order**. The only fix is one counter serving one person
+at a time — exactly the slow thing you were trying to escape.
 
 The clever fix: order doesn't need to be global. It needs to be **per
-family**. Send everyone from the Sharma family to counter A, always. Then
-Sharma kids are served in token order among themselves — while the Verma
-family flows through counter B in *their* own order. Order where it
-matters, speed everywhere else.
+family**. Send everyone from the Sharma family to counter A, always. Sharma
+kids are served in token order among themselves, while the Vermas flow
+through counter B in *their* own order. Order where it matters, speed
+everywhere else.
 
 **Story 2: the letter that might arrive twice (delivery).** You mail your
-cousin an invitation. But post can fail — so which promise do you want from
-the post office?
+cousin an invitation. Post can fail — so which promise do you want?
 
-- **"We'll deliver it at most once."** They send it one time; if it's lost,
-  too bad. No duplicates ever — but your cousin might never be invited.
-- **"We'll deliver it at least once."** If they're not *sure* it arrived,
-  they send another copy. Nothing is ever lost — but your cousin might
-  receive the invitation **twice**.
-- **"We'll deliver it exactly once."** Sounds perfect — but how? If the
-  postman delivers it and crashes his bike before recording the delivery,
-  the post office doesn't know whether it arrived. Their only safe move is
-  to send again... creating a possible duplicate. **"Exactly once" cannot
-  be truly promised when things can fail.**
+- **"At most once."** They send it one time; if it's lost, too bad. No
+  duplicates — but your cousin might never be invited.
+- **"At least once."** If they're not *sure* it arrived, they send another
+  copy. Nothing is lost — but your cousin might get the invitation
+  **twice**.
+- **"Exactly once."** Sounds perfect — but if the postman delivers it and
+  crashes his bike before recording the delivery, the post office doesn't
+  know whether it arrived. Their only safe move is to send again...
+  creating a possible duplicate. **"Exactly once" cannot be truly promised
+  when things can fail.**
 
 So your smart cousin solves it herself: two invitations arrive, she notices
-they're the *same* invitation, and she just... comes to the party once. The
-duplicate did no harm. **That's the real answer: deliver at-least-once, and
-make duplicates harmless.**
+they're the *same* invitation, and she just... comes to the party once.
+**That's the real answer: deliver at-least-once, and make duplicates
+harmless.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Lunch/post piece | Software piece | What it means |
 |---|---|---|
@@ -96,32 +91,7 @@ the card" message processed twice — **a customer charged double**. Same
 duplicate, wildly different damage. That's why idempotency matters most
 exactly where money moves.
 
-## 4. Why this exists
-
-<a id="why" />
-
-These guarantees exist because two comfortable illusions die at scale:
-
-- **Illusion 1: "messages naturally arrive in order."** They do — while you
-  have one producer, one queue lane, one consumer. The moment you add
-  parallel consumers or partitions for speed (which scale *forces* you to
-  do), global ordering dies. Systems therefore offer **per-key ordering** —
-  order within one order ID, one chat, one user — which is almost always
-  what the business actually needs. Your food order must go `placed →
-  preparing → delivered` *for that order*; nobody cares how it interleaves
-  with a stranger's order.
-- **Illusion 2: "the system will deliver everything exactly once."**
-  Networks drop acknowledgments, workers crash mid-task, timeouts lie. Any
-  system that never loses messages *must* sometimes re-deliver. The
-  industry's honest contract is: **we promise never to lose it; you promise
-  to survive seeing it twice.**
-- And the reason both matter together: a **duplicated, out-of-order**
-  stream of status updates could show your food as "delivered" and then
-  "being prepared." Guarantees exist so engineers can reason precisely
-  about which weirdness is possible and defend against it — instead of
-  being surprised in production.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -156,9 +126,43 @@ order*, full speed across orders. Right: the crash-before-ack moment that
 makes duplicates inevitable — and the idempotency check that makes them
 harmless.
 
-## 6. Step-by-step flow
+<Callout title="Good to know">
+  Two questions summarize this whole module for any new consumer you
+  design: *"What happens if this message arrives twice?"* and *"What
+  happens if these two messages swap places?"* If both answers are
+  "nothing bad," the design is sound.
+</Callout>
 
-<a id="flow" />
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+These guarantees exist because two comfortable illusions die at scale:
+
+- **Illusion 1: "messages naturally arrive in order."** They do — while you
+  have one producer, one queue lane, one consumer. The moment you add
+  parallel consumers or partitions for speed (which scale *forces* you to
+  do), global ordering dies. Systems therefore offer **per-key ordering** —
+  order within one order ID, one chat, one user — which is almost always
+  what the business actually needs. Your food order must go `placed →
+  preparing → delivered` *for that order*; nobody cares how it interleaves
+  with a stranger's order.
+- **Illusion 2: "the system will deliver everything exactly once."**
+  Networks drop acknowledgments, workers crash mid-task, timeouts lie. Any
+  system that never loses messages *must* sometimes re-deliver. The
+  industry's honest contract is: **we promise never to lose it; you promise
+  to survive seeing it twice.**
+- And the reason both matter together: a **duplicated, out-of-order**
+  stream of status updates could show your food as "delivered" and then
+  "being prepared." Guarantees exist so engineers can reason precisely
+  about which weirdness is possible and defend against it — instead of
+  being surprised in production.
+
+</Accordion>
+<Accordion title="Step by step: a wallet top-up survives a duplicate" id="flow">
 
 A wallet top-up of ₹500, surviving a duplicate:
 
@@ -187,9 +191,8 @@ Remove step 7 (partition key) and a purchase might bounce for
 "insufficient balance" that was actually already there. Small mechanisms,
 enormous consequences.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Amazon SQS and Stripe" id="company-example">
 
 Two public examples, one per idea. **Amazon SQS** openly ships the delivery
 tradeoff as two products: *Standard queues* are documented as at-least-once
@@ -207,9 +210,8 @@ systems really work.
 *This is a simplified, educational summary based on AWS's and Stripe's
 public documentation — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Believing your queue gives exactly-once out of the box.** Almost none
   do, and none can once you call external services. If your consumer isn't
@@ -232,9 +234,8 @@ public documentation — not internal confidential detail.*
   crashes and load — simulate them in tests (deliver every message twice;
   shuffle unrelated messages) or production will run the test for you.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** one worker per queue. Everything is naturally in order,
 duplicates are rare, and a duplicate welcome email harms nobody. You can
@@ -257,9 +258,8 @@ that summarize this whole module: *"What happens if this message arrives
 twice?"* and *"What happens if these two messages swap places?"* If both
 answers are "nothing bad," the design is sound.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Ordering vs parallelism.** Strict global order means one lane, one
   worker — safe and slow. Per-key ordering buys back nearly all the speed
@@ -279,13 +279,8 @@ answers are "nothing bad," the design is sound.
   maybe you accept tiny error instead. For a wallet, you pay the
   bookkeeping every single time.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Explain message ordering and
-at-least-once vs exactly-once delivery — how do you handle these in a real
-system?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "Delivery guarantees describe what a queue promises under failure.
 > At-most-once means a message is delivered once or lost — no duplicates,
@@ -311,9 +306,8 @@ Interviewers are listening for: **why duplicates are unavoidable** (the
 crash-before-ack story), **idempotency as the fix**, and **per-key ordering
 instead of global ordering**.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Take these five messages from a food delivery app. For each, answer:
 (a) is a duplicate harmless, annoying, or dangerous? (b) does it need
@@ -330,7 +324,10 @@ Bonus: messages 3 and 4 arrive swapped at the notification service. What
 does the user's screen show over time, and which single design choice from
 this lesson prevents it?
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -343,16 +340,15 @@ and it's the closest thing to exactly-once that real systems ever get.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the lunch tokens and twice-delivered letter story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the ordering and duplicate diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The lunch tokens and the twice-delivered letter." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Module 7 — the next stop on the roadmap."
+    title="Next: Module 7 →"
+    description="The next stop on the roadmap."
     href="/docs/module-7"
   />
 </Cards>

@@ -5,14 +5,14 @@ description: Suggesting the query before the user finishes typing, and narrowing
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **Autocomplete** predicts what the user is typing and suggests it after
+  every keystroke, and **filters** narrow matched results by exact facts
+  like brand, price, or rating — two features that turn a search box into
+  a conversation.
+</Callout>
 
-**Autocomplete** predicts what the user is typing and suggests it after
-every keystroke, and **filters** let users narrow matched results by exact
-facts like brand, price, or rating — two features that turn a search box
-into a conversation.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
@@ -21,7 +21,7 @@ times.
 
 **Autocomplete is the shopkeeper finishing your sentence.** You say
 *"Bhaiya, ek Maggi—"* and before you finish, he's already asking: *"Maggi
-noodles? Masala? The 4-pack?"* How does he do it?
+noodles? Masala? The 4-pack?"* How?
 
 - He's heard thousands of customers, so he knows what people who start
   with "Maggi" **usually** want.
@@ -30,28 +30,22 @@ noodles? Masala? The 4-pack?"* How does he do it?
 - He offers his **top 3 guesses**, not fifty. You just nod at the right
   one.
 - And he's *fast*. If he took ten seconds to guess, you'd have finished
-  the sentence yourself and the whole trick would be pointless.
+  the sentence yourself.
 
 **Filters are what happens after you reach the biscuit shelf.** You asked
-for "biscuits" and he waves at a shelf with 60 kinds. You don't want him
-to guess anymore — now **you** narrow it down: *"chocolate ones… under 50
-rupees… the small pack."* Each condition removes some biscuits from
-consideration. Three conditions later, 60 biscuits became 4, and you pick.
+for "biscuits" and he waves at a shelf with 60 kinds. Now **you** narrow
+it down: *"chocolate ones… under 50 rupees… the small pack."* Three
+conditions later, 60 biscuits became 4, and you pick.
 
-Notice how different the two moments are:
-
-- Autocomplete happens **while you're still asking** — it's fuzzy,
-  fast guessing based on what's popular.
-- Filters happen **after results exist** — they're exact yes/no
-  conditions. A biscuit either costs under ₹50 or it doesn't. No guessing,
-  no ranking needed.
+Notice how different the two moments are: autocomplete happens **while
+you're still asking** — fuzzy, fast guessing based on what's popular.
+Filters happen **after results exist** — exact yes/no conditions. A
+biscuit either costs under ₹50 or it doesn't. No guessing, no ranking.
 
 Every good search experience is this shopkeeper: **finish my sentence,
 then let me narrow the shelf.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Corner store piece | Software piece | What it does |
 |---|---|---|
@@ -75,10 +69,9 @@ Two standard ways to build it:
   from Lesson 2. This is how Elasticsearch/OpenSearch typically do it —
   more index space, but it reuses all the engine's machinery.
 
-What autocomplete suggests also matters: **popular past queries** (what
-people who typed this usually searched), **actual items** (products,
+Suggestions can be **popular past queries**, **actual items** (products,
 people, restaurants — often with a thumbnail), or both mixed. Popularity
-does the heavy lifting of ranking suggestions.
+does the heavy lifting of ranking them.
 
 **How filters really work.** Filters apply to **structured fields** —
 exact values like `brand: "Nike"`, numbers like `price`, categories like
@@ -89,36 +82,13 @@ exact values like `brand: "Nike"`, numbers like `price`, categories like
    cached and reused across queries, making filters very cheap.
 2. **Facet counts come from aggregations.** The "Brand: Nike (1,204),
    Adidas (876)" numbers beside each filter are computed by the engine
-   counting matching documents per value — called **faceting**. It's what
-   turns filters from a form you fill blindly into a map of the results.
+   counting matching documents per value — called **faceting**.
 
 Together: full-text matching finds candidates, ranking orders them,
 filters carve them down, and facet counts show the user where to carve
 next.
 
-## 4. Why this exists
-
-<a id="why" />
-
-**Autocomplete exists** because typing is slow and error-prone,
-especially on phones:
-
-- It **prevents typos** before they happen — pick a suggestion and there's
-  nothing to misspell. Cheaper than fixing typos later with fuzzy
-  matching.
-- It **steers users toward queries that work** — suggestions come from
-  searches that returned good results, so users avoid dead ends.
-- It **shortens time-to-result** dramatically; on mobile, tapping a
-  suggestion after 3 keystrokes beats typing 20 characters every time.
-
-**Filters exist** because ranking alone can't read minds. "Running shoes"
-returns 40,000 ranked results, but only the buyer knows their budget is
-under ₹3,000 and their size is 9. Those are private, exact constraints —
-no ranking formula can guess them. Filters hand that control to the user,
-and facet counts guide them ("size 9: 312 results") so they never filter
-their way into an empty page.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -154,13 +124,39 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-Autocomplete fires **before** the search, many times, and must be
-extremely fast. Filters fire **after** the search, carving the ranked
-result set down without ever changing the ranking logic.
+<Callout title="Good to know">
+  Autocomplete fires **before** the search, many times, and must be
+  extremely fast. Filters fire **after** the search, carving the ranked
+  result set down without ever changing the ranking logic.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+**Autocomplete exists** because typing is slow and error-prone,
+especially on phones:
+
+- It **prevents typos** before they happen — pick a suggestion and there's
+  nothing to misspell. Cheaper than fixing typos later with fuzzy
+  matching.
+- It **steers users toward queries that work** — suggestions come from
+  searches that returned good results, so users avoid dead ends.
+- It **shortens time-to-result** dramatically; on mobile, tapping a
+  suggestion after 3 keystrokes beats typing 20 characters every time.
+
+**Filters exist** because ranking alone can't read minds. "Running shoes"
+returns 40,000 ranked results, but only the buyer knows their budget is
+under ₹3,000 and their size is 9. Those are private, exact constraints —
+no ranking formula can guess them. Filters hand that control to the user,
+and facet counts guide them ("size 9: 312 results") so they never filter
+their way into an empty page.
+
+</Accordion>
+<Accordion title="Step by step: a user looking for dinner" id="flow">
 
 A user looking for dinner on a food app:
 
@@ -189,9 +185,8 @@ A user looking for dinner on a food app:
    aggregate) — feeding tomorrow's suggestion popularity. Autocomplete is
    a loop: today's searches train tomorrow's suggestions.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Amazon" id="company-example">
 
 **Amazon** shows both features working at full scale. Type "lap" into
 Amazon's search box and suggestions appear almost instantly — "laptop",
@@ -214,9 +209,8 @@ filters for location, company, and industry.
 product behavior and public statements about scale — not internal
 confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Running a full search on every keystroke.** Autocomplete needs a
   purpose-built prefix index, not your whole BM25 pipeline fired ten times
@@ -238,9 +232,8 @@ confidential detail.*
   from real user queries can surface offensive or embarrassing text.
   Popularity data needs filtering before it reaches the dropdown.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Autocomplete can be a simple prefix query on your main
 index; filters are basic conditions. One machine, no drama.
@@ -264,9 +257,8 @@ across dozens of shards on every search — engines handle it, but facet
 computation can cost more than the matching itself, so teams cache
 aggressively and compute counts only for visible filter groups.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Suggestion freshness vs serving speed.** A suggestion index rebuilt
   nightly is fast and simple but misses today's trending query. Real-time
@@ -285,9 +277,8 @@ aggressively and compute counts only for visible filter groups.
   help power users and visually overwhelm everyone else. Curating *which*
   facets to show is a product decision, not just an engineering one.
 
-## 11. Interview answer version
-
-<a id="interview" />
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 If an interviewer asked, *"How would you design autocomplete and filters
 for a search system?"* — here's a clean, spoken answer:
@@ -313,9 +304,8 @@ Interviewers are listening for: the **keystroke traffic multiplier**, a
 **dedicated prefix structure** rather than full search per keystroke, and
 the insight that **filters are unscored, cacheable, exact conditions**.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Open Zomato, Amazon, or LinkedIn and study the search box like an
 engineer:
@@ -334,7 +324,10 @@ engineer:
 You'll never look at a search box the same way again — which is the
 point.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -348,16 +341,15 @@ you know both.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the corner-store shopkeeper story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the autocomplete vs filters diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The corner-store shopkeeper, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Module 9 — the next stop on the roadmap."
+    title="Next: Module 9 →"
+    description="The next stop on the roadmap."
     href="/docs/module-9"
   />
 </Cards>

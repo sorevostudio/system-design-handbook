@@ -5,53 +5,47 @@ description: Why 100% reliability is the wrong goal, and how a small allowance o
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  An error budget is a **planned, agreed-upon amount of failure a system is
+  allowed to have** — and as long as the budget isn't used up, the team is
+  free to move fast and take risks.
+</Callout>
 
-An **error budget** is a planned, agreed-upon amount of failure a system is
-*allowed* to have — and as long as the budget isn't used up, the team is
-free to move fast and take risks.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Think about **school attendance rules**.
 
 Your school says: *"You must attend at least 95% of school days this
-term."* The term has 100 days. That means you're **allowed to miss 5
-days** — no questions asked, no punishment. Those 5 days are your
-**absence budget**.
+term."* The term has 100 days, so you're **allowed to miss 5 days** — no
+questions asked. Those 5 days are your **absence budget**.
 
-Notice what the school did NOT say. It did not say *"you must attend 100%
-of days."* Why not? Because 100% is unrealistic — kids get fevers, buses
-break down, grandparents have weddings. Demanding perfection would either
-be ignored or force sick kids to school. So the school picks a target
-that's **good enough to learn well, but forgiving enough to be human**.
+Notice what the school did NOT say: *"you must attend 100% of days."* Why
+not? Because 100% is unrealistic — kids get fevers, buses break down,
+grandparents have weddings. So the school picks a target that's **good
+enough to learn well, but forgiving enough to be human**.
 
 Now watch how a smart student uses the budget:
 
-- **Early in the term, budget full:** she's used 0 of 5 days. She can
-  confidently take a day off for her cousin's wedding. The budget exists
+- **Early in the term, budget full:** she's used 0 of 5 days, so she
+  confidently takes a day off for her cousin's wedding. The budget exists
   *to be spent* on things worth doing.
-- **Mid-term, 4 days used:** only 1 day left, and two months to go. She
-  gets careful. No optional outings. She sleeps early, avoids getting
-  sick. **The budget being nearly empty changes her behavior.**
-- **Budget fully spent:** now every additional absence is a real problem —
-  meetings with parents, risk of not being allowed to sit the exam. She
-  goes into full "no risks" mode until the term resets.
+- **Mid-term, 4 days used:** only 1 day left, two months to go. She gets
+  careful — no optional outings, early nights. **The budget being nearly
+  empty changes her behavior.**
+- **Budget fully spent:** every additional absence is now a real problem.
+  She goes into full "no risks" mode until the term resets.
 
 The budget does two beautiful things at once. It **gives permission**
 (missing a day is fine, stop feeling guilty) and it **draws a hard line**
-(five is the limit, and everyone agreed on it in advance — so there's no
-argument later about whether missing days is "okay").
+(five is the limit, agreed in advance — so there's no argument later).
 
 An error budget does exactly this for software: an agreed allowance of
 failure, spent deliberately, that automatically changes the team's
 behavior as it runs low.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Three abbreviations to learn, each explained immediately:
 
@@ -75,37 +69,7 @@ advance:
   pause, and the team's time goes to reliability work — fixing the flaky
   service, adding tests, improving rollbacks — until the budget recovers.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Two reasons — one mathematical, one human.
-
-**The math: 100% is the wrong target.** Perfection is impossibly expensive
-— each extra "9" (99% → 99.9% → 99.99%) costs roughly 10x more effort. And
-it's invisible: a user on a phone with flaky mobile internet can't tell
-the difference between your 99.99% and your 100%, because *their own
-connection* fails more often than that. Money spent chasing the last 0.01%
-is money not spent on features users actually wanted.
-
-**The human problem: the eternal war.** In many companies, developers are
-rewarded for shipping features (which causes change, which causes
-outages), while operations people are rewarded for stability (which makes
-them resist every change). Result: endless arguments — "you're too
-reckless!" vs "you're too slow!" — decided by whoever argues loudest.
-
-The error budget **replaces the argument with a number**. Nobody debates
-whether a deploy is "too risky" in the abstract. If the budget is healthy,
-ship it. If the budget is spent, nobody ships — and that rule was agreed
-in advance by both sides. It converts an emotional turf war into a shared
-fuel gauge.
-
-And it ties into this module's theme: your SLIs come from your metrics,
-your budget burn shows on a dashboard, and "budget burning too fast" is
-one of the best alerts you can have — it fires on total user pain, not on
-any single cause.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -137,12 +101,46 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-Same team, same system, same SLO. The only thing that changed is the
-measured SLI — and with it, what the team is allowed to do this week.
+<Callout title="Good to know">
+  Same team, same system, same SLO. The only thing that changed is the
+  measured SLI — and with it, what the team is allowed to do this week.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Two reasons — one mathematical, one human.
+
+**The math: 100% is the wrong target.** Perfection is impossibly expensive
+— each extra "9" (99% → 99.9% → 99.99%) costs roughly 10x more effort. And
+it's invisible: a user on a phone with flaky mobile internet can't tell
+the difference between your 99.99% and your 100%, because *their own
+connection* fails more often than that. Money spent chasing the last 0.01%
+is money not spent on features users actually wanted.
+
+**The human problem: the eternal war.** In many companies, developers are
+rewarded for shipping features (which causes change, which causes
+outages), while operations people are rewarded for stability (which makes
+them resist every change). Result: endless arguments — "you're too
+reckless!" vs "you're too slow!" — decided by whoever argues loudest.
+
+The error budget **replaces the argument with a number**. Nobody debates
+whether a deploy is "too risky" in the abstract. If the budget is healthy,
+ship it. If the budget is spent, nobody ships — and that rule was agreed
+in advance by both sides. It converts an emotional turf war into a shared
+fuel gauge.
+
+And it ties into this module's theme: your SLIs come from your metrics,
+your budget burn shows on a dashboard, and "budget burning too fast" is
+one of the best alerts you can have — it fires on total user pain, not on
+any single cause.
+
+</Accordion>
+<Accordion title="Step by step: one month with the budget" id="flow">
 
 Here's how a team actually lives with an error budget, over one month:
 
@@ -172,9 +170,8 @@ Here's how a team actually lives with an error budget, over one month:
    system. Over quarters, if the team *never* uses its budget, that's a
    signal too: they may be too cautious, and could afford to ship faster.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Google" id="company-example">
 
 **Google** invented and popularized the error budget as part of its **Site
 Reliability Engineering (SRE)** practice, described in detail in the
@@ -200,9 +197,8 @@ The idea spread across the industry precisely because it solved a
 people-problem with a number: today SLOs and error budgets are standard
 vocabulary at companies of every size.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Setting the SLO at 100% (or 99.999% "to be safe").** That's not a
   target, it's a fantasy — it makes every tiny failure a crisis and gives
@@ -225,9 +221,8 @@ vocabulary at companies of every size.
   internal admin panel is fine at 99%. Reliability targets are per-service
   business decisions, not one company-wide number.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** You don't need a formal SLO. Your "error budget" is
 informal: if the site breaks for an hour, you fix it, and your ten users
@@ -258,9 +253,8 @@ the freeze rule. One SLO, one service, one page of writing.
   failure rate, this month's budget will be gone in 6 hours" — catching
   both fast disasters and slow leaks.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Reliability vs velocity — now explicit.** The whole point: every extra
   "9" you promise is features you won't ship. The SLO is where you choose,
@@ -280,12 +274,8 @@ the freeze rule. One SLO, one service, one page of writing.
   judgment reopens the old war. Most teams pick a hard default rule with
   a documented, senior-approved exception path.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"What is an error budget, and why would a team
-want one?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "An error budget starts from accepting that 100% reliability is the
 > wrong target — it's impossibly expensive and users can't even perceive
@@ -308,9 +298,8 @@ Interviewers are listening for: the **SLI → SLO → budget** chain, the
 **consequence** (freeze policy), and the insight that this is a **tool
 for making tradeoffs explicit**, not just a metric.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Play SRE for an imaginary ride-booking app:
 
@@ -328,7 +317,10 @@ Play SRE for an imaginary ride-booking app:
    **without any single visible outage**, and which alert from Lesson 2
    would catch it.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -342,16 +334,15 @@ have to fight.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the school attendance story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the two Mermaid diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The school attendance rules, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Incident Response & Postmortems — what great teams do while things are on fire, and after."
+    title="Next: Incident Response & Postmortems →"
+    description="What great teams do while things are on fire, and after."
     href="/docs/module-12/lesson-4-incident-response-and-postmortems"
   />
 </Cards>

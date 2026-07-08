@@ -5,51 +5,45 @@ description: A school ID card, a permission slip, and the two questions every sy
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **Authentication** answers "who are you?" and **authorization** answers
+  "what are you allowed to do?" — every secure system must ask both
+  questions, in that order, on every request.
+</Callout>
 
-**Authentication** answers "who are you?" and **authorization** answers
-"what are you allowed to do?" — every secure system must ask both
-questions, in that order, on every request.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Imagine your school on a normal morning.
 
-At the front gate, a guard checks your **school ID card**. The card has
-your photo and your name. The guard looks at the card, looks at your face,
-and decides: *yes, this really is Priya from Class 7B*. That check is
-**authentication** — proving you are who you say you are.
+At the front gate, a guard checks your **school ID card** — photo, name.
+He looks at the card, looks at your face, and decides: *yes, this really
+is Priya from Class 7B*. That check is **authentication** — proving you
+are who you say you are.
 
-But here's the thing: the ID card only gets you **through the gate**. It
-does not let you do everything inside the school.
+But the ID card only gets you **through the gate**. It doesn't let you do
+everything inside:
 
-- Want to enter the science lab after hours? You need a **permission slip**
-  signed by the science teacher.
-- Want to go on the field trip? You need a **different permission slip**
-  signed by your parents.
-- Want to enter the staff room? No slip exists for students. Even the head
-  girl with a perfect ID card cannot walk in.
+- The science lab after hours needs a **permission slip** signed by the
+  science teacher.
+- The field trip needs a **different slip** signed by your parents.
+- The staff room? No slip exists for students. Even the head girl with a
+  perfect ID card cannot walk in.
 
 Those slips are **authorization** — checking what a known person is
 *allowed* to do.
 
-Now notice two failure cases:
-
-- If the gate guard is careless (bad authentication), a stranger with a
-  fake ID walks in — and now every permission slip in the world doesn't
-  matter, because the school doesn't even know who is inside.
-- If the school checks IDs perfectly but never checks slips (bad
-  authorization), then any student can wander into the exam paper storage
-  room. Everyone inside is *known*, but nobody's *limits* are enforced.
+Two failure cases: a careless gate guard (bad authentication) lets a
+stranger with a fake ID in — and now no permission slip matters, because
+the school doesn't even know who is inside. Perfect ID checks but no slip
+checks (bad authorization) means any student can wander into the exam
+paper storage room.
 
 **A safe school needs both: know who is inside, and control what each
 person can do. Apps are exactly the same.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | School piece | App piece | What it does |
 |---|---|---|
@@ -58,24 +52,49 @@ person can do. Apps are exactly the same.**
 | The list of who signed which slip | **Roles and permissions** | Data stored by the app: "Priya = student", "Mr. Rao = teacher, can edit grades" |
 | The guard at each special room | **Authorization checks in code** | A check that runs before every sensitive action, not just at login |
 
-Two jargon words you'll meet everywhere:
-
-- **AuthN** — short for authe**n**tication ("who are you?").
-- **AuthZ** — short for authori**z**ation ("what can you do?").
+Two jargon words you'll meet everywhere: **AuthN** — short for
+authe**n**tication ("who are you?") — and **AuthZ** — authori**z**ation
+("what can you do?").
 
 A common way apps organize authorization is **RBAC — Role-Based Access
-Control**. Instead of giving every user a personal list of permissions, you
-give each user a **role** (like `student`, `teacher`, `admin`), and each
-role carries a fixed set of permissions. It's like the school saying "all
-teachers may enter the staff room" instead of writing 40 separate slips.
+Control**: each user gets a **role** (like `student`, `teacher`, `admin`),
+and each role carries a fixed set of permissions — like the school saying
+"all teachers may enter the staff room" instead of writing 40 separate
+slips.
 
 The order always matters: **authenticate first, then authorize.** You
 cannot check what "Priya" is allowed to do until you're sure this person
 really is Priya.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+Same user, two different doors — watch where each check happens:
+
+```mermaid
+flowchart TB
+    U[User: Priya] --> G{Gate check:\nAuthentication\nwho are you?}
+    G -- wrong password --> R1[Rejected:\n401 Unauthorized]
+    G -- identity proven --> A{Room check:\nAuthorization\nwhat may you do?}
+    A -- view own orders --> OK[Allowed:\n200 OK]
+    A -- open admin panel --> R2[Rejected:\n403 Forbidden]
+```
+
+<Callout title="Good to know">
+  Two different rejections, two different meanings. **401 Unauthorized** —
+  confusingly named, but it really means "we don't know who you are;
+  please log in" — an authentication failure. **403 Forbidden** — "we know
+  exactly who you are, and the answer is still no" — an authorization
+  failure.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Because "logged in" and "allowed" are completely different questions, and
 mixing them up causes real disasters:
@@ -98,31 +117,8 @@ System designers separate the two questions so each can be built, tested,
 and scaled on its own: one login system for the whole company, and
 per-feature permission checks everywhere else.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-Same user, two different doors — watch where each check happens:
-
-```mermaid
-flowchart TB
-    U[User: Priya] --> G{Gate check:\nAuthentication\nwho are you?}
-    G -- wrong password --> R1[Rejected:\n401 Unauthorized]
-    G -- identity proven --> A{Room check:\nAuthorization\nwhat may you do?}
-    A -- view own orders --> OK[Allowed:\n200 OK]
-    A -- open admin panel --> R2[Rejected:\n403 Forbidden]
-```
-
-Two different rejections, two different meanings:
-
-- **401 Unauthorized** — confusingly named, but it really means "we don't
-  know who you are; please log in." An authentication failure.
-- **403 Forbidden** — "we know exactly who you are, and the answer is
-  still no." An authorization failure.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: Priya cancels an order" id="flow">
 
 Here's what happens when Priya taps "Cancel my order" in a shopping app:
 
@@ -145,9 +141,8 @@ Here's what happens when Priya taps "Cancel my order" in a shopping app:
    login was perfect; the permission check was missing. This is the single
    most common security bug in real apps.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: GitHub" id="company-example">
 
 **GitHub** is a clean public example of the two layers working together.
 Logging in with your username, password, and two-factor code is
@@ -168,9 +163,8 @@ That last trick — returning "not found" instead of "forbidden" — shows how
 seriously authorization is taken: sometimes even *admitting a thing
 exists* is more than an unauthorized user should learn.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Checking auth only at the gate.** Verifying login on the home page but
   forgetting the check on individual API endpoints. Attackers don't use
@@ -186,9 +180,8 @@ exists* is more than an unauthorized user should learn.
   someone quickly and never narrowing them again. Permissions should
   follow **least privilege** — the smallest access that gets the job done.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** One app, one users table with a `role` column
 (`user`/`admin`), an `if` statement before sensitive actions. Totally
@@ -211,9 +204,8 @@ when*, because at this scale, "trust" must be provable after the fact.
 
 The two questions never change. Only the machinery answering them grows.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Fine-grained control vs complexity.** Per-user, per-object permissions
   are precise but hard to reason about; simple roles are easy to
@@ -226,12 +218,8 @@ The two questions never change. Only the machinery answering them grows.
   login, short sessions) blocks attackers *and* annoys real users. Every
   security screen you add loses some percentage of legitimate users.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"What's the difference between authentication
-and authorization?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "Authentication verifies identity — proving the user is who they claim
 > to be, typically with a password, OTP, or token. Authorization decides
@@ -251,9 +239,8 @@ Interviewers are listening for: the **order** (authN before authZ), the
 **401 vs 403** distinction, and awareness that **missing authorization
 checks** — not weak passwords — cause most breaches.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Pick an app you use that has at least two kinds of users (e.g., a food
 delivery app: customer + restaurant owner, or your college portal:
@@ -271,7 +258,10 @@ student + teacher). Write down:
 If question 4 made you slightly nervous — good. That's the exact feeling
 that keeps security engineers employed.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -285,16 +275,15 @@ logged-in user standing in front of an unguarded room.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the school gate and permission slip story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The school gate and permission slips, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Sessions vs JWT — how an app remembers you after login."
+    title="Next: Sessions vs JWT →"
+    description="How an app remembers you after login."
     href="/docs/module-10/lesson-2-sessions-vs-jwt"
   />
 </Cards>

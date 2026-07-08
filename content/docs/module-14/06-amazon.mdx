@@ -5,14 +5,14 @@ description: An everything store — catalog and search, an always-available car
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
-Amazon (the shopping site) lets hundreds of millions of people browse a
-catalog of hundreds of millions of products, add items to a cart, check
-out, pay, and receive packages — with sales events (Prime Day, Diwali,
-Black Friday) that multiply traffic many times over in a single hour. The
-famous hard parts: a cart that must **never fail or lose items**, and
-inventory that must **never sell the same last unit twice**.
+Amazon lets hundreds of millions of people browse a catalog of hundreds
+of millions of products, add items to a cart, check out, pay, and receive
+packages — with sales events (Prime Day, Diwali, Black Friday) that
+multiply traffic many times over in a single hour. The famous hard parts:
+a cart that must **never fail or lose items**, and inventory that must
+**never sell the same last unit twice**.
 
 **Class-2 analogy:** Think of a gigantic toy shop. Browsing the shelves is
 easy — thousands of kids can look at the same toy at once, and the shelf
@@ -22,7 +22,56 @@ actually gets it — politely telling the other "sorry, just sold out." And
 each kid's shopping basket is sacred: even if a shelf collapses somewhere
 in the store, no toy may ever silently vanish from a kid's basket.
 
-## 2. Requirements
+## The architecture
+
+```mermaid
+flowchart TB
+    U[Customers] --> CDN[(CDN\nimages, static)]
+    U --> LB[Load Balancer] --> FE[Page-composer layer]
+    FE --> SRCH[Search svc] --> SIDX[(Search index)]
+    FE --> CAT[Catalog svc] --> CC[(Cache)] --> CDB[(Catalog DB)]
+    FE --> CART[Cart svc] --> KV[(Replicated KV store\nalways writable)]
+    FE --> CO[Checkout svc]
+    CO --> INV[Inventory svc] --> IDB[(Inventory DB\nstrongly consistent)]
+    CO --> PAY[Payment svc] --> PG[External gateway]
+    CO --> ODB[(Orders DB)]
+    ODB --> OB[Outbox events] --> Q[Event bus]
+    Q --> WH[Warehouse and shipping] 
+    Q --> MAIL[Emails and notifications]
+```
+
+**Browse flow:** the page composer calls search and catalog services;
+nearly everything comes from caches and the CDN. Product pages are
+assembled from independently cached fragments (title, price, stock badge,
+delivery estimate) — one slow service degrades one fragment, not the page.
+
+**Checkout flow (the correctness gauntlet):**
+
+1. Client posts checkout with an idempotency key.
+2. Checkout re-prices the cart and asks Inventory to **reserve** each
+   item — a conditional decrement.
+3. Reservation OK → charge via Payment service.
+4. Payment OK → order written as `paid`, reservation converted to a real
+   deduction, and an `order_placed` event goes to the event bus via the
+   **outbox** — fanning out to warehouse, shipping, email.
+5. Any step fails → earlier steps are **compensated** (reservation
+   released, payment refunded). This choreography is a **saga** — see the
+   deep dives below.
+
+<Callout title="Good to know">
+  The same fact can live at two consistency levels. The product page's
+  "In stock" badge is a cached hint that may be seconds stale — that's
+  fine. The checkout reservation is the truth, enforced by an atomic
+  conditional decrement. Saying "which data needs which consistency, and
+  why" is the single strongest signal in this interview.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
 
 > **You:** "Scope: browse/search products, product page, cart, checkout
 > with payment, order tracking, inventory. Skip seller onboarding,
@@ -58,7 +107,8 @@ in the store, no toy may ever silently vanish from a kid's basket.
 - Survive 10× spikes; the site never fully goes down — features shed
   instead
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 **Traffic:**
 
@@ -85,7 +135,8 @@ in the store, no toy may ever silently vanish from a kid's basket.
   must be kept forever and be perfectly accurate. Value density, not
   volume.
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 ```http title="API design"
 GET  /search?q=headphones&filters=...&cursor=...   -> products[]
@@ -102,12 +153,13 @@ POST /checkout
 GET  /orders/{orderId}            -> items, status, tracking
 ```
 
-The `idempotency_key` (a unique client-generated token per checkout
-attempt): if the user's network drops after they tap "Buy" and the app
+The `idempotency_key` is a unique client-generated token per checkout
+attempt: if the network drops after the user taps "Buy" and the app
 retries, the server recognizes the key and returns the **same** order
 instead of charging twice. Every money-touching API needs this.
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 ```text title="Data model"
 products              // catalog service
@@ -134,53 +186,16 @@ outbox                // for reliable event publishing (see deep dive 3)
   event_id, order_id, event_type, payload, published: bool
 ```
 
-Note `available_count` vs `reserved_count`: checkout *reserves* first,
-converts to a real deduction when payment lands — so a failed payment
+Note `available_count` vs `reserved_count`: checkout *reserves* first and
+converts to a real deduction when payment lands — a failed payment
 releases stock automatically.
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    U[Customers] --> CDN[(CDN\nimages, static)]
-    U --> LB[Load Balancer] --> FE[Page-composer layer]
-    FE --> SRCH[Search svc] --> SIDX[(Search index)]
-    FE --> CAT[Catalog svc] --> CC[(Cache)] --> CDB[(Catalog DB)]
-    FE --> CART[Cart svc] --> KV[(Replicated KV store\nalways writable)]
-    FE --> CO[Checkout svc]
-    CO --> INV[Inventory svc] --> IDB[(Inventory DB\nstrongly consistent)]
-    CO --> PAY[Payment svc] --> PG[External gateway]
-    CO --> ODB[(Orders DB)]
-    ODB --> OB[Outbox events] --> Q[Event bus]
-    Q --> WH[Warehouse and shipping] 
-    Q --> MAIL[Emails and notifications]
-```
-
-**Browse flow:** page composer calls search/catalog services; nearly
-everything comes from caches and the CDN; product pages are assembled
-from independently cached fragments (title, price, stock badge, delivery
-estimate) so one slow service degrades one fragment, not the page.
-
-**Checkout flow (the correctness gauntlet):**
-
-1. Client posts checkout with an idempotency key.
-2. Checkout service re-prices the cart (prices may have changed) and asks
-   Inventory to **reserve** each item — a conditional decrement.
-3. Reservation OK → charge via Payment service.
-4. Payment OK → order written as `paid`, reservation converted to a real
-   deduction, and an `order_placed` event goes to the event bus via the
-   **outbox** — fanning out to warehouse, shipping, email.
-5. Any step fails → earlier steps are **compensated** (reservation
-   released, payment refunded if captured). This choreography is called a
-   **saga** — deep dive 3.
-
-## 7. Deep dives
-
-### Deep dive 1: The cart that never says no
+</Accordion>
+<Accordion title="Deep dive: the cart that never says no" id="deep-dive-1">
 
 Amazon's Dynamo paper (2007 — one of the most influential systems papers
-ever, and the ancestor of DynamoDB and Cassandra) was written because of
-this exact requirement: **add-to-cart must succeed even during failures,
+ever, and the ancestor of DynamoDB and Cassandra) exists because of this
+exact requirement: **add-to-cart must succeed even during failures,
 network partitions included.**
 
 - The cart lives in a **replicated key-value store** that accepts writes
@@ -203,11 +218,11 @@ flowchart LR
     M --> C[One cart, nothing lost]
 ```
 
-### Deep dive 2: Inventory — never sell the last unit twice
+</Accordion>
+<Accordion title="Deep dive: inventory — never sell the last unit twice" id="deep-dive-2">
 
-Flash sale: 5,000 people tap Buy on the last 100 units in one second.
-
-The core mechanism is a **conditional (atomic compare-and-set) decrement**:
+Flash sale: 5,000 people tap Buy on the last 100 units in one second. The
+core mechanism is a **conditional (atomic compare-and-set) decrement**:
 
 ```sql
 UPDATE inventory
@@ -230,7 +245,8 @@ AND    available_count >= 1;      -- fails cleanly when out of stock
   eventually consistent; the checkout reservation is the truth. Two
   consistency levels for the same fact — say this in interviews.
 
-### Deep dive 3: Checkout as a saga + the outbox pattern
+</Accordion>
+<Accordion title="Deep dive: checkout as a saga + the outbox pattern" id="deep-dive-3">
 
 Checkout spans services (inventory, payment, orders) that can't share one
 database transaction. A **saga** is a sequence of local transactions where
@@ -250,15 +266,16 @@ sequenceDiagram
     CO-->>CO: order not created, user sees clean error
 ```
 
-And the **outbox pattern** solves "write the order AND publish the event,
+The **outbox pattern** solves "write the order AND publish the event,
 atomically": you can't reliably write to a DB and a message bus in one
-step, so you write the order **and** the event into the *same database
-transaction* (the outbox table), and a relay process publishes outbox rows
-to the bus afterwards, marking them published. Consumers may see an event
-twice (relay retried) — so every consumer must be idempotent. Exactly-once
-*effect* via at-least-once delivery + dedupe: a phrase worth memorizing.
+step, so the order **and** the event go into the *same database
+transaction* (the outbox table), and a relay publishes outbox rows to the
+bus afterwards. Consumers may see an event twice (relay retried) — so
+every consumer must be idempotent. Exactly-once *effect* via
+at-least-once delivery + dedupe: a phrase worth memorizing.
 
-### Deep dive 4: Search and the catalog
+</Accordion>
+<Accordion title="Deep dive: search and the catalog" id="deep-dive-4">
 
 - Product text lives in the catalog DB, but search runs on an **inverted
   index** (Elasticsearch-style: a map from each word → the products
@@ -270,7 +287,8 @@ twice (relay retried) — so every consumer must be idempotent. Exactly-once
   availability, ratings). Autocomplete is its own tiny low-latency
   service fed by query logs.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 - **Payment gateway times out — did the charge happen?** The scariest
   ambiguity in commerce. Never blind-retry a raw charge: query the
@@ -296,7 +314,8 @@ twice (relay retried) — so every consumer must be idempotent. Exactly-once
   next… checkout last. Amazon-style ops treat "which features die first"
   as a rehearsed, ordered list.
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 - **Cart: available-but-mergeable vs strongly consistent.** Dynamo-style
   carts accept weird merges to guarantee writability; a single SQL row
@@ -317,7 +336,8 @@ twice (relay retried) — so every consumer must be idempotent. Exactly-once
   expensive; batch-hourly is cheap but stale. Commerce answer: prices
   and stock near-real-time, text descriptions can lag.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 One sentence: **serve the browse funnel from caches, CDN, and a search
 index where staleness is harmless; keep the cart in an always-writable
@@ -339,7 +359,8 @@ flowchart TB
     BROWSE -.catalog events.-> SIDX[(Search index)]
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 - **Split the system into two planes out loud:** the read-heavy browse
   funnel (caching problem, staleness fine) and the write-critical
@@ -359,6 +380,9 @@ flowchart TB
 - The classic trap: designing one giant ACID database for everything, or
   the opposite — eventual consistency everywhere. The right answer mixes
   consistency levels per data type, and you should say which and why.
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

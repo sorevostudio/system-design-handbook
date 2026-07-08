@@ -5,43 +5,36 @@ description: You remember names, not numbers — DNS is the system that turns in
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  DNS (Domain Name System) is the internet's **phonebook** — it converts
+  the names humans remember (`instagram.com`) into the IP addresses
+  machines need (`157.240.23.174`).
+</Callout>
 
-DNS (Domain Name System) is the internet's **phonebook** — it converts the
-names humans remember (`instagram.com`) into the IP addresses machines
-need (`157.240.23.174`).
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Think about how you **call your friend Aisha**.
+Think about how you **call your friend Aisha**. You don't remember her
+number — your phone's **Contacts app** does. You tap "Aisha," it looks up
+her number, and the phone dials the *number*, because the phone network
+only understands numbers, not names.
 
-You don't remember Aisha's phone number. You remember her *name*. Your
-phone's **Contacts app** remembers the number for you:
-
-1. You tap "Aisha."
-2. The Contacts app looks up: Aisha → 98765 43210.
-3. The phone dials the *number* — because the phone network only
-   understands numbers, not names.
-
-Now imagine Aisha is famous and *everyone in the world* wants her number,
-and her number sometimes changes. One contacts app on one phone can't
-serve the whole planet. So imagine a smarter setup, like asking around in
-a big school:
+Now imagine Aisha is famous, *everyone in the world* wants her number, and
+it sometimes changes. One contacts app on one phone can't serve the
+planet. So imagine a smarter setup, like asking around in a big school:
 
 - First you check **your own diary** — did I write her number down
   recently? If yes, done in one second.
 - If not, you ask the **class monitor**, who keeps the numbers everyone in
   class asked for recently.
-- If the monitor doesn't know, the monitor asks the **school office**, and
-  the office knows exactly which *family* keeps Aisha's current number —
-  and asks them.
+- If the monitor doesn't know, the monitor asks the **school office**,
+  which knows exactly which *family* keeps Aisha's current number — and
+  asks them.
 - On the way back, **everyone writes the number down** in their own diary,
-  so the *next* person who asks gets it instantly, without disturbing the
-  family again.
+  so the *next* person who asks gets it instantly.
 
-Two clever things are happening here:
+Two clever things are happening:
 
 - **Nobody keeps the whole world's phonebook.** Each level only knows
   where to ask next.
@@ -52,9 +45,7 @@ Two clever things are happening here:
 asks upward until someone knows the answer, and everyone remembers the
 answer for a while on the way back.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Mapping the pieces:
 
@@ -78,9 +69,8 @@ Jargon, explained immediately:
 - **Resolver**: the DNS server that does the multi-step hunt *on your
   behalf* so your phone only has to ask one question.
 - **Cache** (pronounced "cash"): a temporary copy kept close by so you
-  don't have to fetch the same thing repeatedly. You'll meet caching
-  everywhere in this course (all of Module 4). DNS is the internet's
-  biggest caching success story.
+  don't have to fetch the same thing repeatedly. DNS is the internet's
+  biggest caching success story (all of Module 4 is about caching).
 - **TTL (Time To Live)**: the "best before" time on a DNS answer, set by
   the domain owner. Short TTL (60 seconds) = changes spread fast but
   servers get asked more. Long TTL (24 hours) = fewer questions but slow
@@ -91,9 +81,37 @@ this name?"* while IP/routing (Lesson 2) answers *"how do packets reach
 that address?"*. DNS happens **once, before** the conversation; routing
 happens **for every packet during** it.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+The full hunt, when nothing is cached (the slow path that makes every
+later lookup fast):
+
+```mermaid
+flowchart TB
+    You[Your phone:\nwhat is instagram.com?] --> Cache{In local\ncache?}
+    Cache -- yes --> Done[Use saved IP\ninstantly]
+    Cache -- no --> Resolver[Resolver:\nthe class monitor]
+    Resolver --> Root[Root server:\nask the dot-com servers]
+    Root --> TLD[Dot-com TLD server:\nask Instagram's own servers]
+    TLD --> Auth[Authoritative server:\nofficial answer 157.240.23.174]
+    Auth --> Resolver2[Resolver caches it\nfor TTL seconds]
+    Resolver2 --> You2[Your phone gets the IP\nand caches it too]
+```
+
+<Callout title="Good to know">
+  The first person to ask pays for the whole hunt (often 20–120
+  milliseconds). Everyone after them, until the TTL expires, gets the
+  answer from a nearby cache in about 1 millisecond.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Why not just share IP addresses directly?
 
@@ -113,34 +131,8 @@ Why not just share IP addresses directly?
   bottleneck. The layered, cached, delegated design is what lets DNS
   answer trillions of lookups a day.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-The full hunt, when nothing is cached (the slow path that makes every
-later lookup fast):
-
-```mermaid
-flowchart TB
-    You[Your phone:\nwhat is instagram.com?] --> Cache{In local\ncache?}
-    Cache -- yes --> Done[Use saved IP\ninstantly]
-    Cache -- no --> Resolver[Resolver:\nthe class monitor]
-    Resolver --> Root[Root server:\nask the dot-com servers]
-    Root --> TLD[Dot-com TLD server:\nask Instagram's own servers]
-    TLD --> Auth[Authoritative server:\nofficial answer 157.240.23.174]
-    Auth --> Resolver2[Resolver caches it\nfor TTL seconds]
-    Resolver2 --> You2[Your phone gets the IP\nand caches it too]
-```
-
-The first person to ask pays for the whole hunt (often 20–120
-milliseconds). Everyone after them, until the TTL expires, gets the answer
-from a nearby cache in about 1 millisecond.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
-
-You type `instagram.com` and press Enter:
+</Accordion>
+<Accordion title="Step by step: you type instagram.com and press Enter" id="flow">
 
 1. **Browser and phone check their own caches.** Looked this up recently?
    Use the saved IP. Done. (This is the overwhelmingly common case.)
@@ -163,9 +155,8 @@ You type `instagram.com` and press Enter:
    so nobody can find it. This is why engineers joke: *"It's always
    DNS."*
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Facebook's 2021 outage" id="company-example">
 
 **Facebook's outage on October 4, 2021** is the most famous DNS story in
 recent memory. During routine maintenance, a faulty command disconnected
@@ -189,9 +180,8 @@ The takeaway for system design: DNS is a dependency **in front of**
 everything you build. If it fails, your uptime is zero, no matter how
 well-designed the rest is.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Forgetting DNS is cached when making changes.** You move your app to a
   new server, update DNS, and half your users still hit the old server for
@@ -210,9 +200,8 @@ well-designed the rest is.
   outages in history — including Facebook's — were triggered by network
   and DNS-level changes. Phonebook edits deserve the same care as code.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** You buy a domain, point it at your one server's IP, and
 never think about DNS again. Any default settings work.
@@ -239,9 +228,8 @@ The humble phonebook grew into the **first decision point of your entire
 architecture** — the place where you choose *which* of your many front
 doors each user walks toward.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Long TTL vs short TTL.** Long = fast lookups, low DNS load, but slow,
   painful changes and slow failover. Short = agile changes and fast
@@ -260,12 +248,8 @@ doors each user walks toward.
   and global, but blunt — cached answers mean users move *eventually*, not
   instantly, when you change your mind.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Walk me through how DNS works,"* — here's a
-clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "DNS translates human-readable domain names into IP addresses. When a
 > client needs to resolve a name, it first checks local caches — browser
@@ -286,9 +270,8 @@ Interviewers are listening for: do you know **the resolution hierarchy and
 caching/TTL**, and do you see DNS as **both a dependency and a
 traffic-steering tool**?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 All of these are safe, read-only explorations:
 
@@ -304,7 +287,10 @@ All of these are safe, read-only explorations:
    whose resolver cached it before your DNS provider went down. What do
    users see, in what order, as caches expire around the world?
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -317,16 +303,15 @@ engineer who came before you: *it's always DNS.*
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the contacts app and class monitor story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the DNS resolution diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The contacts app and class monitor, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="HTTP and HTTPS — the language of requests and responses."
+    title="Next: HTTP & HTTPS →"
+    description="The language of requests and responses."
     href="/docs/module-1/lesson-4-http-https-request-response"
   />
 </Cards>

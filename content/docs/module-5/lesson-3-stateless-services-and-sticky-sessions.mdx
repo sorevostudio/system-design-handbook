@@ -5,57 +5,49 @@ description: Why servers should keep nothing in their pockets — and the one wo
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A **stateless service** keeps no memory of you between requests — all
+  memory lives in a shared store — so **any server can handle any
+  request**, which is the secret ingredient that makes horizontal scaling
+  actually work.
+</Callout>
 
-A **stateless service** keeps no memory of you between requests — all
-memory lives in a shared store — so **any** server can handle **any**
-request, which is the secret ingredient that makes horizontal scaling
-actually work.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Back to the railway station with its 10 counters and the queue manager.
 
 Imagine each clerk keeps customer files **in their own personal drawer**.
-You visit counter 4, and clerk Meena writes your details — name, the
-train you want, the seats you're holding — on a paper and puts it in *her*
-drawer.
+You visit counter 4, and clerk Meena writes your details — name, train,
+the seats you're holding — on a paper and puts it in *her* drawer.
 
-Next time you come, the queue manager sends you to counter 7. Clerk Ravi
-opens his drawer and... nothing. He has never heard of you. You must
-explain everything again. Worse: Meena is still *holding* two seats for
-you in her drawer that Ravi can't see or release.
+Next time, the queue manager sends you to counter 7. Clerk Ravi opens his
+drawer and... nothing. He has never heard of you. You must explain
+everything again — and Meena is still *holding* two seats for you in her
+drawer that Ravi can't see or release.
 
 The station has two ways to fix this:
 
 **Fix 1 — the sticky rule:** the queue manager remembers "this customer
-belongs to Meena" and always sends you back to counter 4.
-
-- It works... until Meena goes on leave. Then your file is locked in her
-  drawer and your booking is stuck.
-- And if 500 regulars all "belong" to Meena, her queue is enormous while
-  Ravi sits idle. So much for even queues.
+belongs to Meena" and always sends you back to counter 4. It works...
+until Meena goes on leave — then your file is locked in her drawer and
+your booking is stuck. And if 500 regulars all "belong" to Meena, her
+queue is enormous while Ravi sits idle.
 
 **Fix 2 — the shared filing cabinet:** clerks keep **nothing** in their
 drawers. Every customer file goes into one big filing cabinet in the
-middle of the station, indexed by your customer number. You carry a token
-with your number on it.
-
-- Any clerk, at any counter, pulls your file from the cabinet in seconds.
-- Meena on leave? Doesn't matter. New clerk hired this morning? She can
-  serve you immediately.
-- The queue manager is free to send you *anywhere*, so queues stay even.
+middle of the station, and you carry a token with your customer number.
+Any clerk, at any counter, pulls your file in seconds. Meena on leave?
+Doesn't matter. New clerk hired this morning? She can serve you
+immediately. The queue manager is free to send you *anywhere*.
 
 Fix 2 is a **stateless service**: clerks (servers) remember nothing;
 memory lives in the shared cabinet. Fix 1 is a **sticky session**: gluing
 each customer to one clerk. Fix 2 is almost always better — but Fix 1
 still exists, and we'll see why.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 The jargon, in plain words:
 
@@ -95,9 +87,52 @@ In the **ticket on-sale**, statelessness looks like this:
 | Your customer-number token | Auth token sent with every request |
 | "Always go to Meena" rule | Sticky session on the load balancer |
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+<CompareDiagrams>
+<CompareCol label="Stateful + sticky — user glued to Server 1">
+
+```mermaid
+flowchart TB
+    Fan[Fan holding seats E5, E6] --> LB[Load Balancer\nsticky: always Server 1]
+    LB --> S1[Server 1\nmemory: E5, E6 held]
+    LB -.-> S2[Server 2\nknows nothing]
+    S1 -. crashes .-> X[Seat holds lost\nfan starts over]
+```
+
+</CompareCol>
+<CompareCol label="Stateless — memory in a shared store">
+
+```mermaid
+flowchart TB
+    Fan[Fan with auth token] --> LB[Load Balancer\nany server is fine]
+    LB --> S1[Server 1\nno local memory]
+    LB --> S2[Server 2\nno local memory]
+    S1 --> R[(Redis\nhold E5, E6 -> fan\nexpires 10:10)]
+    S2 --> R
+    S1 -. crashes .-> OK[Server 2 reads Redis\nholds survive]
+```
+
+</CompareCol>
+</CompareDiagrams>
+
+Left: the seat holds die with Server 1. Right: the holds outlive any
+server, because no server ever owned them.
+
+<Callout title="Good to know">
+  "Stateless" doesn't mean the app has no memory — it means the memory
+  doesn't live *inside app servers*. The state moved to Redis and the
+  database; it didn't disappear.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Statelessness exists because **every superpower of horizontal scaling
 quietly assumes it**:
@@ -133,43 +168,8 @@ So why do sticky sessions exist at all? Three honest reasons:
 
 The rule of thumb: **stateless by design, sticky only by necessity.**
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-<CompareDiagrams>
-<CompareCol label="Stateful + sticky — user glued to Server 1">
-
-```mermaid
-flowchart TB
-    Fan[Fan holding seats E5, E6] --> LB[Load Balancer\nsticky: always Server 1]
-    LB --> S1[Server 1\nmemory: E5, E6 held]
-    LB -.-> S2[Server 2\nknows nothing]
-    S1 -. crashes .-> X[Seat holds lost\nfan starts over]
-```
-
-</CompareCol>
-<CompareCol label="Stateless — memory in a shared store">
-
-```mermaid
-flowchart TB
-    Fan[Fan with auth token] --> LB[Load Balancer\nany server is fine]
-    LB --> S1[Server 1\nno local memory]
-    LB --> S2[Server 2\nno local memory]
-    S1 --> R[(Redis\nhold E5, E6 -> fan\nexpires 10:10)]
-    S2 --> R
-    S1 -. crashes .-> OK[Server 2 reads Redis\nholds survive]
-```
-
-</CompareCol>
-</CompareDiagrams>
-
-Left: the seat holds die with Server 1. Right: the holds outlive any
-server, because no server ever owned them.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: a fan buys tickets, statelessly" id="flow">
 
 A fan buying tickets through a fully stateless system on Friday morning:
 
@@ -199,9 +199,8 @@ Compare with sticky sessions: steps 3 and 4 would have been impossible —
 the fan was welded to Server 31, and its crash would have vaporized the
 holds.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Netflix" id="company-example">
 
 **Netflix** has publicly described its cloud architecture as built on
 stateless services wherever possible: any instance of a service can
@@ -223,9 +222,8 @@ The shared lesson: companies that scale fastest treat servers as
 **cattle, not pets** — interchangeable and disposable — and
 statelessness is what makes that possible.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **"It works with one server" hiding statefulness.** In-memory sessions
   work perfectly in development (one server = one drawer). The bug only
@@ -249,9 +247,8 @@ statelessness is what makes that possible.
   is locked forever. Every hold in a ticket system needs a TTL — an
   automatic expiry time.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** One server. In-memory sessions genuinely work fine.
 But here's the cheapest insurance in System Design: use token-based auth
@@ -276,9 +273,8 @@ orders.
 The arc: **state doesn't vanish as you scale — it migrates** from server
 memory, to a shared store, to a carefully engineered state tier.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Interchangeability vs an extra lookup.** Stateless servers must fetch
   session data from Redis on (almost) every request — a ~1 ms cost that
@@ -298,9 +294,8 @@ memory, to a shared store, to a carefully engineered state tier.
   storage. Statelessness is really the discipline of *sorting state into
   the right home*.
 
-## 11. Interview answer version
-
-<a id="interview" />
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 If an interviewer asks, *"What is a stateless service, and when would you
 use sticky sessions?"*:
@@ -326,9 +321,8 @@ scaling (interchangeability), where the state *goes* (it moves, it
 doesn't vanish), and a nuanced take on stickiness (legit uses, real
 costs) rather than "sticky sessions are bad."
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design the state layer for the ticket app, on paper:
 
@@ -348,7 +342,10 @@ Design the state layer for the ticket app, on paper:
 Goal: practice the real skill — not memorizing "stateless good," but
 **sorting each piece of state into its correct home**.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -361,16 +358,15 @@ the drawers empty, and guard the cabinet with your life.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the clerk's drawer vs filing cabinet story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the stateful vs stateless diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The clerk's drawer vs the filing cabinet, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Auto-scaling and health checks — servers that hire and fire themselves."
+    title="Next: Auto-Scaling →"
+    description="Servers that hire and fire themselves."
     href="/docs/module-5/lesson-4-auto-scaling-and-health-checks"
   />
 </Cards>

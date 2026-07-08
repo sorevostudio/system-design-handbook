@@ -5,46 +5,39 @@ description: The valet key idea — how apps borrow limited access to your accou
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **OAuth** lets you grant one app *limited* access to your account on
+  another app — like handing over a **valet key instead of your full
+  keychain** — so your password is never shared, and the access can be
+  scoped and revoked.
+</Callout>
 
-**OAuth** lets you grant one app *limited* access to your account on
-another app — like handing over a valet key instead of your full keychain
-— so your password is never shared, and the access can be scoped and
-revoked.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Some fancy cars come with two keys.
 
 The **owner's key** does everything: starts the engine, opens the trunk,
-opens the glovebox where your documents are.
+opens the glovebox. The **valet key** is deliberately limited: it can
+start the engine and drive the car — but the trunk and glovebox stay
+locked.
 
-The **valet key** is deliberately limited. When you hand your car to a
-parking valet, you give them this key: it can start the engine and drive
-the car — but the trunk and glovebox stay locked.
-
-Now compare two ways of using a valet service:
-
-**The terrible way:** hand the valet your owner's key — and since it's on
-your keychain, also your house key, office key, and locker key. If the
-valet turns out to be dishonest, or simply loses the keychain, everything
-you own is exposed. And there's no way to take back a copied key except
-changing every lock you have.
+**The terrible way** to use a valet service: hand over your owner's key —
+and since it's on your keychain, also your house key, office key, and
+locker key. A dishonest or careless valet exposes everything you own, and
+there's no way to take back a copied key except changing every lock.
 
 **The valet-key way:** hand over a key that only does the one job. The
-valet parks the car. They *can't* open your trunk even if they want to.
-If anything feels wrong, you take the valet key back — your other keys
-were never at risk.
+valet *can't* open your trunk even if they want to. If anything feels
+wrong, you take the valet key back — your other keys were never at risk.
 
 Now translate to apps. A photo-printing app says: *"Let me access your
 Google Photos so I can print your pictures."*
 
 - The terrible way is giving the printing app your **Google password** —
   your owner's keychain. Now that app could read your Gmail, delete your
-  files, change your password. And the only way to take back access is to
-  change your Google password everywhere.
+  files, change your password.
 - The OAuth way: Google itself asks you, *"This printing app wants
   permission to VIEW your photos only. Allow?"* You click Allow, and
   Google hands the app a **valet key** — a token that opens photos and
@@ -54,9 +47,7 @@ Google Photos so I can print your pictures."*
 **OAuth is the system for making, handing over, and taking back valet
 keys between apps.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Valet story piece | OAuth piece | What it does |
 |---|---|---|
@@ -81,33 +72,7 @@ Two related terms people mix up:
 So "Sign in with Google" = OIDC riding on OAuth: the app learns your
 identity from Google *and* never sees your password.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Before OAuth (mid-2000s), apps genuinely asked for your password to other
-services. "Give us your email password and we'll find your friends!" was a
-normal, mainstream request. This was terrible for reasons you can now
-name:
-
-- **Total access.** The app got your whole keychain, not a valet key. Any
-  app that stored your password could read, change, or delete everything.
-- **No revocation.** The only way to kick one app out was changing your
-  password — which kicked out *every* app and every device.
-- **Password sprawl.** Your password sat in dozens of companies'
-  databases. Any one of them getting hacked leaked the key to your whole
-  life.
-- **No accountability.** The service couldn't tell you from the app
-  acting as you.
-
-OAuth exists to replace "share the master password" with "issue a scoped,
-expiring, revocable token" — and it worked so well that password-sharing
-between apps is now considered a design failure. As a bonus, OIDC on top
-of it means new apps don't need to build password systems at all: they
-outsource login to Google/Apple/GitHub, and users get fewer passwords to
-manage and leak.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -132,17 +97,46 @@ sequenceDiagram
     P-->>A: Priya's photos only
 ```
 
-Why the strange two-step (code first, then token)? The redirect through
-your browser is the *visible* part — and anything passing through a
-browser can leak (history, logs, extensions). So Google sends only a
-**one-time code** through the browser, and the real token is exchanged on
-a **direct server-to-server call** where PrintApp also proves its own
-identity with its app secret. The valuable key never travels through the
-messy public hallway.
+<Callout title="Good to know">
+  Why the strange two-step (code first, then token)? Anything passing
+  through a browser can leak — history, logs, extensions. So Google sends
+  only a **one-time code** through the browser, and the real token is
+  exchanged on a **direct server-to-server call** where PrintApp also
+  proves its own identity with its app secret. The valuable key never
+  travels through the messy public hallway.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Before OAuth (mid-2000s), apps genuinely asked for your password to other
+services. "Give us your email password and we'll find your friends!" was a
+normal, mainstream request. This was terrible for reasons you can now
+name:
+
+- **Total access.** The app got your whole keychain, not a valet key. Any
+  app that stored your password could read, change, or delete everything.
+- **No revocation.** The only way to kick one app out was changing your
+  password — which kicked out *every* app and every device.
+- **Password sprawl.** Your password sat in dozens of companies'
+  databases. Any one of them getting hacked leaked the key to your whole
+  life.
+- **No accountability.** The service couldn't tell you from the app
+  acting as you.
+
+OAuth exists to replace "share the master password" with "issue a scoped,
+expiring, revocable token" — and it worked so well that password-sharing
+between apps is now considered a design failure. As a bonus, OIDC on top
+of it means new apps don't need to build password systems at all: they
+outsource login to Google/Apple/GitHub, and users get fewer passwords to
+manage and leak.
+
+</Accordion>
+<Accordion title="Step by step: Priya connects PrintApp" id="flow">
 
 Priya connects PrintApp to her Google Photos:
 
@@ -170,9 +164,8 @@ Priya connects PrintApp to her Google Photos:
    tokens — PrintApp's next API call fails. Her password never changed,
    and her other connected apps are untouched.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Google and GitHub" id="company-example">
 
 **"Sign in with Google" and "Sign in with GitHub"** are OAuth/OIDC in
 plain sight, and both companies publicly document the exact flow above.
@@ -192,9 +185,8 @@ Next time a consent screen appears, actually read it: it's the valet-key
 negotiation happening in real time, and the scope list tells you exactly
 what you're handing over.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Requesting too many scopes.** Apps asking for full account access when
   they need one folder. Users either refuse (lost customer) or accept
@@ -216,9 +208,8 @@ what you're handing over.
 - **Never expiring anything.** Tokens that live forever combine the worst
   of both worlds: password-level power, cookie-level theft risk.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** You're the *client*, not the provider. You register your
 app with Google/GitHub, use a well-tested library for the redirect dance,
@@ -243,9 +234,8 @@ scales beautifully (signed tokens, checked locally — Lesson 2's whole
 point); it's the *issuing, consent, and revocation* side that becomes a
 product of its own.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Convenience vs dependency.** "Sign in with Google" removes password
   friction and outsources security to experts — but if Google has an
@@ -264,12 +254,8 @@ product of its own.
   a systemic tradeoff the whole industry has accepted, mostly with its
   eyes open.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Explain how OAuth works — say, 'Sign in with
-Google'"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "OAuth solves delegated access: letting a third-party app use part of
 > my account on another service without ever seeing my password — a
@@ -292,9 +278,8 @@ Interviewers are listening for: **why the code-for-token two-step
 exists**, **scopes and revocation** as the whole point, and the
 **OAuth-vs-OIDC** (delegation vs identity) distinction.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 1. Open your Google account's security settings and find **"Third-party
    apps with account access"** (GitHub has the same under Settings →
@@ -311,7 +296,10 @@ exists**, **scopes and revocation** as the whole point, and the
    you'd make, and one scope you deliberately will **not** request — and
    why that refusal builds trust.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -325,16 +313,15 @@ untouched.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the valet key story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the OAuth sequence diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The valet key, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Encryption vs hashing — the locked diary, the smoothie, and storing passwords safely."
+    title="Next: Encryption & Hashing →"
+    description="The locked diary, the smoothie, and storing passwords safely."
     href="/docs/module-10/lesson-4-encryption-hashing-passwords"
   />
 </Cards>

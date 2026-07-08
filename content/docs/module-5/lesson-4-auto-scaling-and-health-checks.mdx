@@ -5,55 +5,45 @@ description: The station master who opens counters when queues grow and sends si
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **Health checks** constantly ask every server "are you okay?", and
+  **auto-scaling** adds or removes servers based on demand — together
+  they make a fleet that **heals and resizes itself with no human
+  awake**.
+</Callout>
 
-**Health checks** constantly ask every server "are you okay?", and
-**auto-scaling** adds or removes servers based on demand — together they
-make a fleet that heals and resizes itself with no human awake.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-The railway station one last time. The queue manager from Lesson 2 spreads
-passengers across counters. But two problems still need a human:
+The railway station one last time. The queue manager from Lesson 2
+spreads passengers across counters, but two problems still need a human.
 
-**Problem 1: How many counters should be open?**
-
-On a sleepy Tuesday afternoon, 2 counters are plenty — keeping 10 clerks
-on duty wastes salaries. On festival morning, even 10 aren't enough.
-So the station appoints a **station master** with one simple rule:
+**Problem 1: How many counters should be open?** On a sleepy Tuesday, 2
+counters are plenty — keeping 10 clerks on duty wastes salaries. On
+festival morning, even 10 aren't enough. So the station appoints a
+**station master** with one simple rule:
 
 > "If the average queue is longer than 5 people, open another counter.
 > If counters are sitting idle, close one and send the clerk home.
 > Never go below 2 counters, never above 15."
 
-Now watch what happens on festival morning: queues touch 8 people →
-counter 11 opens → still long → counter 12 opens → queues settle around
-4 → stable. By evening the crowd thins, counters quietly close, and by
-midnight only 2 remain. **Nobody had to decide anything. The rule
-decided.**
+On festival morning: queues touch 8 people → counter 11 opens → still
+long → counter 12 opens → queues settle around 4. By midnight only 2
+counters remain. **Nobody had to decide anything. The rule decided.**
 
-**Problem 2: How do you know a clerk has stopped working?**
-
-A clerk can look present but be useless — asleep at the desk, drawer
-jammed, gone for chai without telling anyone. Passengers sent to that
-counter just stand there, stuck.
-
-So the station master also does **rounds**: every minute, he walks past
-each counter and asks, "Everything okay?" A clerk who fails to answer
-**three times in a row** is marked off duty — the queue manager stops
-sending passengers there — and a replacement clerk is called in. When the
-original clerk answers rounds properly again, passengers flow back.
+**Problem 2: How do you know a clerk has stopped working?** A clerk can
+look present but be useless — asleep at the desk, drawer jammed, gone for
+chai. So the station master also does **rounds**: every minute he asks
+each counter, "Everything okay?" A clerk who fails to answer **three
+times in a row** is marked off duty — no more passengers sent there — and
+a replacement is called in.
 
 The rounds are **health checks**. The open-and-close-counters rule is
-**auto-scaling**. And notice how they need each other: auto-scaling
-without health checks might "open" a counter with a sleeping clerk and
-count it as help.
+**auto-scaling**. And they need each other: auto-scaling without health
+checks might "open" a counter with a sleeping clerk and count it as help.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 The jargon, in plain words:
 
@@ -92,9 +82,41 @@ None of this works unless Lessons 1–3 are in place: horizontal design,
 a load balancer to feed new servers, and statelessness so a freshly
 booted or freshly killed server costs nothing.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    Fans[Fans\n50,000 requests per sec] --> LB[Load Balancer]
+    LB --> S1[Server 1: healthy]
+    LB --> S2[Server 2: healthy]
+    LB -.->|no traffic| S3[Server 3\nfailed 3 checks]
+    LB -. ping /health\nevery 5 sec .-> S1
+    LB -. ping .-> S2
+    LB -. ping .-> S3
+    AS[Autoscaler\nrule: keep CPU near 60%] -->|watches metrics| S1
+    AS -->|kills unhealthy| S3
+    AS -->|boots replacement| S4[Server 4: starting\nnot ready yet]
+    S4 -->|passes readiness check| LB
+```
+
+The loop to remember: **check health → remove the sick → watch load →
+resize the fleet → repeat forever.**
+
+<Callout title="Good to know">
+  Auto-scaling plus health checks make the fleet **self-healing**:
+  unhealthy server terminated → the group is below its desired count → a
+  replacement boots automatically. Failure recovery stops being an
+  emergency and becomes a routine, invisible event.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Both mechanisms replace a human who cannot possibly be fast enough:
 
@@ -125,31 +147,8 @@ the fleet **self-healing**. Unhealthy server terminated → the group is
 below its desired count → a replacement boots automatically. Failure
 recovery stops being an emergency and becomes a routine, invisible event.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-```mermaid
-flowchart TB
-    Fans[Fans\n50,000 requests per sec] --> LB[Load Balancer]
-    LB --> S1[Server 1: healthy]
-    LB --> S2[Server 2: healthy]
-    LB -.->|no traffic| S3[Server 3\nfailed 3 checks]
-    LB -. ping /health\nevery 5 sec .-> S1
-    LB -. ping .-> S2
-    LB -. ping .-> S3
-    AS[Autoscaler\nrule: keep CPU near 60%] -->|watches metrics| S1
-    AS -->|kills unhealthy| S3
-    AS -->|boots replacement| S4[Server 4: starting\nnot ready yet]
-    S4 -->|passes readiness check| LB
-```
-
-The loop to remember: **check health → remove the sick → watch load →
-resize the fleet → repeat forever.**
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: Friday, minute by minute" id="flow">
 
 Friday, minute by minute, with zero humans in the loop:
 
@@ -180,9 +179,8 @@ Friday, minute by minute, with zero humans in the loop:
 8. **Saturday, 3 AM — fleet is back to 4.** Total human actions since
    Thursday: zero.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Netflix" id="company-example">
 
 **Netflix** has published extensively about auto-scaling. Their traffic
 follows a strong daily wave — evenings are far busier than early
@@ -204,9 +202,8 @@ The takeaway maps straight to tickets: **for known spikes, scale on
 schedule and prediction; keep reactive scaling as the safety net; and
 kill servers on purpose in testing so you trust the healing.**
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **A health check that checks too little.** `/health` returns "OK" if
   the process is up — but the server can't reach the database, so every
@@ -234,9 +231,8 @@ kill servers on purpose in testing so you trust the healing.**
   the metric that actually correlates with user pain — often requests
   per second per server, or queue length.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** No autoscaler. But add a `/health` endpoint anyway — it's
 ten lines of code, and your future load balancer, uptime monitor, and
@@ -259,9 +255,8 @@ so protecting it (caching from Module 4, queues, connection limits)
 becomes the next battle. Auto-scaling solves the app tier; it *relocates*
 the bottleneck.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Elastic cost vs runaway cost.** Pay only for what you use — until a
   bug or a traffic attack makes "what you use" enormous. Max limits and
@@ -282,9 +277,8 @@ the bottleneck.
   investigates the leak. Automation must *log and alert* on what it
   fixed, or you're accumulating invisible debt.
 
-## 11. Interview answer version
-
-<a id="interview" />
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 If an interviewer asks, *"How would you handle a huge traffic spike, like
 a ticket on-sale, using auto-scaling — and where do health checks fit
@@ -312,9 +306,8 @@ just "turn on auto-scaling"), min/max/cooldown vocabulary, the
 **readiness vs liveness** distinction, and awareness that health checks
 themselves can cause outages when designed badly.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Write the actual policy for the ticket app, on paper:
 
@@ -335,7 +328,10 @@ Write the actual policy for the ticket app, on paper:
 Goal: feel that auto-scaling is a *policy you author*, not a checkbox —
 and that its edge cases are where real engineering lives.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -349,16 +345,15 @@ the station runs itself on festival morning while you sleep.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the station master story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the self-healing loop diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The station master, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Module 6 — the next stop on the roadmap."
+    title="Next: Module 6 →"
+    description="The next stop on the roadmap."
     href="/docs/module-6"
   />
 </Cards>

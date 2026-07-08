@@ -5,61 +5,49 @@ description: A phone call, a patient knock, and a radio station — the three wa
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Real-time systems need a way for the **server to tell the client something
+  new happened right now** — and WebSockets, long polling, and Server-Sent
+  Events are the three main ways to do it.
+</Callout>
 
-Real-time systems need a way for the **server to tell the client something
-new happened right now** — and WebSockets, long polling, and Server-Sent
-Events are the three main ways to do it.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine your friend Meena lives across the street, and she promised to tell
-you the moment the cricket score changes.
+Imagine your friend Meena lives across the street, and she promised to
+tell you the moment the cricket score changes.
 
-The problem: normally, **you** have to go ask her. She can't just push the
-information into your head. This is exactly how the web normally works —
-the client (your app) asks, the server answers, and then the conversation
-is over.
+The problem: normally, **you** have to go ask her — she can't push the
+information into your head. That's exactly how the web works: the client
+asks, the server answers, and the conversation is over.
 
-There are four ways you could stay updated:
+There are four ways to stay updated:
 
-- **Knock every 5 minutes (short polling).** You walk to her door, knock,
-  and ask "any news?" Most of the time she says "no, nothing yet" and you
-  walk back home. You waste a lot of trips, and if the score changes one
-  second after you leave, you won't know for another 5 minutes.
-- **Knock once and wait at the door (long polling).** You knock and say,
-  "I'll just stand here — answer me only when something happens." The
-  moment the score changes, she opens the door and tells you. Then you
-  knock again and wait again. Fewer wasted trips, and you hear news almost
-  instantly — but you're standing at her door the whole time, and so is
-  every other neighbor who wants the score.
-- **She starts a radio broadcast (Server-Sent Events).** Meena gets a
-  little radio transmitter. You tune in once, and she announces every score
-  change into it. News flows **one way only** — from her to you. Perfect
-  for updates. But if you want to ask *her* something, the radio can't do
-  that; you'd still have to walk over.
-- **You call her on the phone (WebSocket).** You dial once, she picks up,
-  and now the line **stays open in both directions**. She can speak the
-  moment something happens, and you can speak back instantly too. It's the
-  fastest and most flexible — but keeping a phone line open for every
-  single neighbor costs her real effort.
+- **Knock every 5 minutes (short polling).** You walk over and ask "any
+  news?" Most trips are wasted, and if the score changes right after you
+  leave, you won't hear for another 5 minutes.
+- **Knock once and wait at the door (long polling).** You knock and stand
+  there; she answers only when something happens, then you knock and wait
+  again. Near-instant news, fewer wasted trips — but you (and every other
+  neighbor) are standing at her door the whole time.
+- **She starts a radio broadcast (Server-Sent Events).** You tune in once,
+  and she announces every score change. News flows **one way only** —
+  perfect for updates, but you can't ask her anything over the radio.
+- **You call her on the phone (WebSocket).** You dial once, and the line
+  **stays open in both directions**. Fastest and most flexible — but
+  keeping a line open for every single neighbor costs her real effort.
 
 **All four get you the score. They differ in how fast you hear the news,
 how much effort is wasted, and whether you can talk back.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Normal web traffic uses **HTTP** — a protocol (an agreed set of rules for
-how two computers talk) where the client sends a **request** and the server
-sends back a **response**, then the connection is done. The server can
-never start the conversation. That's fine for loading a page, but terrible
-for "tell me the instant a message arrives."
-
-Here's how each technique maps to software:
+how two computers talk) where the client sends a **request**, the server
+sends a **response**, and the connection is done. The server can never
+start the conversation. Fine for loading a page, terrible for "tell me the
+instant a message arrives."
 
 | Meena story | Technique | What it really is |
 |---|---|---|
@@ -82,29 +70,7 @@ feeds like scores, stock tickers, or notifications (server talks, client
 listens) → SSE. Old browsers, restrictive networks, or a quick simple
 build → long polling as the fallback.
 
-## 4. Why this exists
-
-<a id="why" />
-
-HTTP was designed in the early web for documents: ask for a page, get a
-page, goodbye. Nobody planned for apps where the **server** has news first:
-
-- A chat message arrives for you — the server knows, you don't.
-- Your Uber driver moved 50 meters — the server knows, your map doesn't.
-- Another player fired at you in a game — waiting even 2 seconds makes the
-  game unplayable.
-
-Without these techniques, the only option is short polling — millions of
-clients hammering the server with "anything new? anything new?" — which
-wastes bandwidth, drains phone batteries, and *still* delivers news late.
-
-Long polling was the first clever hack on top of plain HTTP. SSE made the
-"server streams down" case official and simple. WebSockets (standardized
-around 2011) finally gave the web a true two-way phone line. All three are
-still used today because each fits a different job — and interviewers love
-asking you which one fits which job.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -159,13 +125,40 @@ sequenceDiagram
 </CompareCol>
 </CompareDiagrams>
 
-Notice the shape: long polling is still **many separate requests** dressed
-up cleverly. SSE and WebSocket are **one connection that lives on** — the
-difference between them is whether the client can also talk on it.
+<Callout title="Good to know">
+  Notice the shape: long polling is still **many separate requests**
+  dressed up cleverly. SSE and WebSocket are **one connection that lives
+  on** — the difference between them is whether the client can also talk
+  on it.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+HTTP was designed in the early web for documents: ask for a page, get a
+page, goodbye. Nobody planned for apps where the **server** has news first:
+
+- A chat message arrives for you — the server knows, you don't.
+- Your Uber driver moved 50 meters — the server knows, your map doesn't.
+- Another player fired at you in a game — waiting even 2 seconds makes the
+  game unplayable.
+
+Without these techniques, the only option is short polling — millions of
+clients hammering the server with "anything new? anything new?" — which
+wastes bandwidth, drains phone batteries, and *still* delivers news late.
+
+Long polling was the first clever hack on top of plain HTTP. SSE made the
+"server streams down" case official and simple. WebSockets (standardized
+around 2011) finally gave the web a true two-way phone line. All three are
+still used today because each fits a different job — and interviewers love
+asking you which one fits which job.
+
+</Accordion>
+<Accordion title="Step by step: opening a chat app on WebSockets" id="flow">
 
 Here's what happens when you open a chat app that uses **WebSockets**, step
 by step:
@@ -193,9 +186,8 @@ by step:
 Step 7 is the one beginners forget. The connection *will* drop — the design
 question is what happens next.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Uber" id="company-example">
 
 **Uber's live driver location** is a classic push problem: the little car
 moving on your map has to update every few seconds, and *you* never ask for
@@ -216,9 +208,8 @@ for speed), but browser-based games and game lobbies commonly run on
 WebSockets — because a game where you learn about an opponent's move
 seconds late isn't a game.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Using short polling "temporarily" and never fixing it.** It works in
   the demo with 5 users, then melts the server and everyone's battery in
@@ -239,9 +230,8 @@ seconds late isn't a game.
   disconnected at once, then all of them reconnect at once (a "reconnect
   storm") and can knock the server over again.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** anything works. Even short polling every 3 seconds is only
 ~33 requests per second. One server, no drama.
@@ -273,9 +263,8 @@ The technique choice (WebSocket vs SSE vs long polling) matters at 10,000
 users. The **connection management architecture** is what matters at a
 million.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Freshness vs cost.** Short polling is cheap to build but wastes
   requests and delivers stale news. Persistent connections deliver
@@ -292,12 +281,8 @@ million.
   are **stateful** — a specific user lives on a specific server — which is
   the root of almost every scaling headache in this module.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How would you deliver real-time updates —
-WebSockets, long polling, or SSE?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "It depends on the direction and frequency of data flow. HTTP is
 > client-initiated, so for the server to push, we need one of three
@@ -318,9 +303,8 @@ Interviewers are listening for: do you **match the tool to the data-flow
 direction**, and do you know the scaling pain is **connection state**, not
 the protocol itself?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 For each of these four features, write down which technique you'd pick
 (short polling, long polling, SSE, or WebSocket) and **one sentence why**:
@@ -337,7 +321,10 @@ sentences.
 There are defensible different answers — the goal is to practice matching
 data direction and urgency to the right technique.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -350,16 +337,15 @@ carry.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the Meena-across-the-street story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the three-way comparison diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="Meena across the street, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Push notifications — reaching users when the app isn't even open."
+    title="Next: Push Notifications →"
+    description="Reaching users when the app isn't even open."
     href="/docs/module-9/lesson-2-push-notifications"
   />
 </Cards>

@@ -5,51 +5,42 @@ description: One library counter, one librarian, and the shape almost every app 
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  The client-server model means **one side asks and the other side answers**
+  — your device (the client) sends requests, and a powerful computer
+  somewhere else (the server) does the work and sends back results.
+</Callout>
 
-The client-server model means **one side asks and the other side answers** —
-your device (the client) sends requests, and a powerful computer somewhere
-else (the server) does the work and sends back results.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine your **school library**. There's a big storeroom at the back full of
-thousands of books — but students are **not allowed inside** the storeroom.
+Imagine your **school library**. A big storeroom at the back holds
+thousands of books — but students are **not allowed inside**. Instead
+there's a **counter**, and behind it sits the librarian, Meena Ma'am.
 
-Instead, there's a **counter**, and behind the counter sits the librarian,
-Meena Ma'am.
+Getting a book works like this:
 
-Here's how getting a book works:
-
-1. You walk up to the counter and say: *"I want the Class 5 science book."*
-2. Meena Ma'am listens, goes into the storeroom, finds the book, and brings
-   it back to you.
-3. If the book doesn't exist, she doesn't just stay silent — she tells you:
-   *"Sorry, we don't have that one."*
+1. You walk up and say: *"I want the Class 5 science book."*
+2. Meena Ma'am goes into the storeroom, finds it, and brings it back.
+3. If it doesn't exist, she tells you: *"Sorry, we don't have that one."*
 
 Notice the roles:
 
-- **You** are the one who *asks*. You never fetch anything yourself.
-- **Meena Ma'am** is the one who *answers*. She has access to everything in
-  the storeroom, and she serves many students, one request at a time.
+- **You** ask. You never fetch anything yourself.
+- **Meena Ma'am** answers. She has access to everything in the storeroom,
+  and she serves many students, one request at a time.
 - There's a **fixed way to ask** — you go to the counter and name the book.
-  You can't shout your request from the playground and expect a book.
 
-Now compare this with a different way of sharing books: students simply
-lending books **directly to each other**, with no library at all. That
-works for two friends, but it falls apart quickly — nobody knows who has
-which book, books get lost, and there's no one responsible for keeping
-things in order.
+Now compare that with students lending books **directly to each other**,
+no library at all. Fine for two friends, but it falls apart fast — nobody
+knows who has which book, books get lost, and no one keeps order.
 
-**Almost every app you use works like the library, not like friends lending
-books. Your phone asks. A big computer far away answers. That's the
-client-server model.**
+**Almost every app you use works like the library, not like friends
+lending books. Your phone asks. A big computer far away answers. That's
+the client-server model.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Let's name the pieces properly:
 
@@ -66,45 +57,20 @@ Two jargon words, explained immediately:
 - **Client** doesn't mean "customer." In software, a client is *anything
   that sends requests* — your Instagram app, your browser, your smart TV.
 - **Server** doesn't mean a special magical machine. It's a normal computer
-  that runs a program which *waits for requests and serves answers*. Your
+  running a program that *waits for requests and serves answers*. Your
   laptop can be a server. It's a **role**, not a type of hardware.
 
 The important rule: **clients never reach into the storeroom directly.**
 Your Instagram app never touches Instagram's database. It always asks a
-server, and the server decides what you're allowed to get. This keeps the
-data safe, consistent, and controlled.
+server, and the server decides what you're allowed to get.
 
-There is one other model worth knowing so you can compare: **peer-to-peer**
-(P2P), where devices talk *directly to each other* with no central server —
-like the students lending books to each other. BitTorrent works this way,
-and video calls sometimes send audio/video directly between two phones.
-P2P avoids needing big servers, but it's much harder to control, secure,
-and keep organized — which is why nearly every mainstream app chose
-client-server.
+One other model worth knowing for comparison: **peer-to-peer** (P2P),
+where devices talk *directly to each other* with no central server — like
+the students lending books. BitTorrent works this way. P2P avoids needing
+big servers, but it's much harder to control, secure, and keep organized —
+which is why nearly every mainstream app chose client-server.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Why not just let every phone hold all the data and talk directly to other
-phones? Because splitting the world into clients and servers gives you:
-
-- **One source of truth.** Your bank balance lives in *one* controlled
-  place, not scattered across a million phones with different versions.
-- **Security.** The server is a guarded gate. It checks who you are before
-  handing anything over. If every device could read the storeroom directly,
-  anyone could read anyone's data.
-- **Weak clients, strong servers.** Your ₹8,000 phone doesn't need to store
-  or process everything — it just needs to ask nicely. The heavy lifting
-  happens on powerful machines that the company controls and upgrades.
-- **Update one place, fix everyone.** Fix a bug on the server, and every
-  user instantly gets the fix — without anyone updating their app.
-
-Without this model, every app would be like a village where everyone keeps
-their own copy of everyone's records — chaotic, insecure, and permanently
-out of sync.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -136,14 +102,40 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-In client-server, every arrow points to one answering side, so there's one
-place to secure, one place to fix, one place that holds the truth. In
-peer-to-peer, there's no center at all — powerful for some uses, but hard
-to keep consistent and safe.
+<Callout title="Good to know">
+  In client-server, every arrow points to one answering side — so there's
+  one place to secure, one place to fix, one place that holds the truth.
+  In peer-to-peer there's no center at all — powerful for some uses, but
+  hard to keep consistent and safe.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Why not just let every phone hold all the data and talk directly to other
+phones? Because splitting the world into clients and servers gives you:
+
+- **One source of truth.** Your bank balance lives in *one* controlled
+  place, not scattered across a million phones with different versions.
+- **Security.** The server is a guarded gate. It checks who you are before
+  handing anything over. If every device could read the storeroom directly,
+  anyone could read anyone's data.
+- **Weak clients, strong servers.** Your ₹8,000 phone doesn't need to store
+  or process everything — it just needs to ask nicely. The heavy lifting
+  happens on powerful machines the company controls and upgrades.
+- **Update one place, fix everyone.** Fix a bug on the server, and every
+  user instantly gets the fix — without anyone updating their app.
+
+Without this model, every app would be like a village where everyone keeps
+their own copy of everyone's records — chaotic, insecure, and permanently
+out of sync.
+
+</Accordion>
+<Accordion title="Step by step: sending 'Hi' on WhatsApp" id="flow">
 
 Here's what happens when you open WhatsApp and send *"Hi"* to a friend:
 
@@ -166,14 +158,13 @@ Here's what happens when you open WhatsApp and send *"Hi"* to a friend:
 Notice that your phone and Rahul's phone **never talk directly**. Every
 message goes phone → server → phone. The counter is always in the middle.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: WhatsApp" id="company-example">
 
 **WhatsApp** is a clean, public example of the client-server model. The
 app on your phone is the client. When you send a message, it does not go
 straight to your friend's phone — it goes to WhatsApp's servers, which
-receive it, and deliver it to the recipient's device when it's reachable.
+receive it and deliver it to the recipient's device when it's reachable.
 That's why a message sent while your friend's phone is off still arrives
 when they come back online: the server held it and delivered it later.
 
@@ -187,9 +178,8 @@ simple clients.
 shared engineering talks and blog posts — not internal confidential
 detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Thinking "server" means special hardware.** A server is a *role*. Any
   computer running a listening program is a server. Beginners wait to
@@ -209,9 +199,8 @@ detail.*
   server should do drains battery, behaves differently on every device,
   and can't be fixed without an app update.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** One server handles everything. Like one librarian on a
 quiet Tuesday — requests come in slowly, each is answered in a blink.
@@ -234,9 +223,8 @@ storeroom, not in one librarian's head.
 The model never changed — clients still ask, servers still answer. Only
 the **number of answerers and the coordination between them** grew.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Central control vs central failure.** One answering side means one
   source of truth and one place to secure — but if the servers go down,
@@ -253,12 +241,8 @@ the **number of answerers and the coordination between them** grew.
   without the internet. Apps that work offline must keep a local copy of
   data on the client and sync later — more powerful, but much more complex.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Explain the client-server model,"* here's a
-clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "The client-server model splits a system into two roles: clients, which
 > initiate requests — like a mobile app or browser — and servers, which
@@ -276,9 +260,8 @@ Interviewers are listening for: do you know **the client can't be
 trusted**, and do you understand the server side is **a role you scale**,
 not a single machine?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Take three apps on your phone — say WhatsApp, YouTube, and your UPI
 payment app. For each one, write down:
@@ -293,7 +276,10 @@ payment app. For each one, write down:
 Bonus: think of one thing your phone does **without** any server (like
 setting an alarm). Not everything needs the counter.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -306,16 +292,15 @@ student's question reaches the right counter and comes back*.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the library counter story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the client-server vs peer-to-peer diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The library counter, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="IP Addresses — every device's postal address on the internet."
+    title="Next: IP Addresses →"
+    description="Every device's postal address on the internet."
     href="/docs/module-1/lesson-2-ip-addresses"
   />
 </Cards>

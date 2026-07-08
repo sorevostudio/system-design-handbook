@@ -5,29 +5,27 @@ description: The green dot problem — how apps know who's online right now, and
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Presence is the system that answers **"is this user online right
+  now?"** — and the hard part is that phones never say goodbye when they
+  leave.
+</Callout>
 
-Presence is the system that answers **"is this user online right now?"** —
-and the hard part is that phones never say goodbye when they leave.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine a big **library** with a signboard at the entrance that lists who
-is inside right now: *"Currently in the library: Asha, Vikram, Meena."*
+Imagine a big **library** with a signboard at the entrance listing who is
+inside right now: *"Currently in the library: Asha, Vikram, Meena."*
 Friends check the board before walking over to find someone.
 
 Keeping that board correct sounds easy. It is not.
 
-- **Walking in is easy.** Asha enters, the guard writes her name on the
-  board. Done.
+- **Walking in is easy.** Asha enters, the guard writes her name down.
 - **Walking out is the problem.** People are supposed to tell the guard
-  when they leave. But Asha gets a phone call and rushes out the side
-  door. Vikram falls asleep at a desk — is he "in the library" in any
-  useful sense? Meena steps out for chai, planning to return in 5 minutes.
-- Now the board says three people are inside, and **none of them can
-  actually be found.**
+  when they leave — but Asha rushes out the side door for a phone call,
+  Vikram falls asleep at a desk, and Meena steps out for chai. Now the
+  board lists three people, and **none of them can actually be found.**
 
 So the guard invents a smarter rule: everyone inside must **wave at him
 once every 10 minutes**. No wave? He waits one more round — maybe they
@@ -35,11 +33,10 @@ were in the washroom — then erases the name.
 
 This fixes lying names on the board, but creates new puzzles:
 
-- The board is now **a little bit late**. Asha might have left 9 minutes
+- The board is now **a little bit late** — Asha might have left 9 minutes
   ago and still be listed.
-- Meena keeps stepping out and back in for chai. Should the board flicker
-  *Meena... no Meena... Meena...* every few minutes? Better to wait a bit
-  before erasing — no flicker for short gaps.
+- Meena keeps stepping out and back in for chai. Better to wait a bit
+  before erasing than to flicker *Meena... no Meena... Meena...*
 - On festival day, 5,000 people visit, and the poor guard spends his whole
   day just collecting waves and updating the board.
 
@@ -47,9 +44,7 @@ This fixes lying names on the board, but creates new puzzles:
 are silent, so you rely on regular waves — and you accept that the board
 is always slightly out of date.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Presence is the feature behind WhatsApp's "online" and "last seen,"
 Discord's green dot, Slack's active status, and a game lobby's "3 friends
@@ -72,34 +67,7 @@ The deep truth: **presence is never exact.** It's a recent estimate with a
 freshness window (the heartbeat interval), and every product decision is
 about how stale you can tolerate versus how much traffic you'll pay.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Why can't the server just *know* who's connected? Two reasons:
-
-- **Networks fail silently.** When a phone enters an elevator, loses
-  signal, or dies, it does not send a polite "disconnecting now" packet.
-  The server-side connection can look perfectly healthy for minutes after
-  the other end is gone. TCP (the underlying transport protocol) simply
-  won't tell you quickly. Heartbeats exist because **the absence of a
-  goodbye is the normal case, not the rare one.**
-- **"Connected" isn't one server's knowledge.** At scale, users connect to
-  many different servers (Lesson 1's scaling section). Server 7 knows its
-  own connections, but your friend asking "is she online?" might be served
-  by server 3. So presence must live in a **shared store** that all
-  servers read and write.
-
-And why does the feature matter at all? Presence drives real decisions:
-
-- Chat apps route messages differently — online users get instant
-  WebSocket delivery; offline users get a push notification (Lesson 2).
-- Games can't matchmake you with someone who left.
-- Delivery apps must know which drivers are actually available.
-- Humans behave differently when they know the other person is there —
-  the green dot is a social feature, not just a technical one.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -124,12 +92,43 @@ sequenceDiagram
     R-->>F: Broadcast: user 42 offline\nlast seen 11:42 PM
 ```
 
-The key beat: nothing "detects" the disconnect. The system just **stops
-hearing the wave**, waits out the TTL, and quietly flips the status.
+<Callout title="Good to know">
+  The key beat: nothing "detects" the disconnect. The system just **stops
+  hearing the wave**, waits out the TTL, and quietly flips the status.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Why can't the server just *know* who's connected? Two reasons:
+
+- **Networks fail silently.** When a phone enters an elevator, loses
+  signal, or dies, it does not send a polite "disconnecting now" packet.
+  The server-side connection can look perfectly healthy for minutes after
+  the other end is gone. TCP (the underlying transport protocol) simply
+  won't tell you quickly. Heartbeats exist because **the absence of a
+  goodbye is the normal case, not the rare one.**
+- **"Connected" isn't one server's knowledge.** At scale, users connect to
+  many different servers (Lesson 1's scaling section). Server 7 knows its
+  own connections, but your friend asking "is she online?" might be served
+  by server 3. So presence must live in a **shared store** that all
+  servers read and write.
+
+And why does the feature matter at all? Presence drives real decisions:
+
+- Chat apps route messages differently — online users get instant
+  WebSocket delivery; offline users get a push notification (Lesson 2).
+- Games can't matchmake you with someone who left.
+- Delivery apps must know which drivers are actually available.
+- Humans behave differently when they know the other person is there —
+  the green dot is a social feature, not just a technical one.
+
+</Accordion>
+<Accordion title="Step by step: the life of your green dot" id="flow">
 
 What happens around your green dot, step by step:
 
@@ -160,9 +159,8 @@ What happens around your green dot, step by step:
    systems detect a *server* failure separately and give its users a
    longer grace window to reconnect quietly.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Discord" id="company-example">
 
 **Discord** is one of the best public examples, because presence is core
 to the product — every friends list and every server member list shows
@@ -186,9 +184,8 @@ Multiplayer games live and die by the same machinery: a lobby that shows
 "friend online — join their game" is a presence system where staleness is
 measured in seconds, not minutes.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Trusting disconnect events.** Waiting for a clean "user disconnected"
   signal means crashed apps and dead phones stay "online" for hours. TTL +
@@ -212,9 +209,8 @@ measured in seconds, not minutes.
   should mean *any* device is alive, and going offline on one device
   shouldn't hide the user while another device is active.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** one server holds all connections; an in-memory map
 `{user → lastHeartbeat}` is your entire presence system. A tiny cleanup
@@ -246,9 +242,8 @@ run:
   "was alive within the last minute or two." Every big app you use has
   chosen a staleness window — you've just never noticed.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Freshness vs traffic.** Shorter heartbeats and TTLs → truer green
   dots, but linearly more pings, battery drain, and store writes. Chat
@@ -264,12 +259,8 @@ run:
   stale. Real systems mix both: push to open chat windows, pull for a
   profile you just opened.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How would you design online/offline presence
-for a chat app?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "The core insight is that disconnects are silent — a dead phone never
 > says goodbye — so presence has to be lease-based rather than
@@ -292,9 +283,8 @@ Interviewers are listening for: **TTL/lease thinking instead of trusting
 disconnect events**, and awareness that **fan-out, not detection, is the
 scaling bottleneck**.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design presence for a small multiplayer game lobby (up to 64 friends per
 list). Decide and write down:
@@ -311,7 +301,10 @@ list). Decide and write down:
 There's no single right answer — the goal is to feel how freshness,
 flicker, and traffic pull against each other.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -324,16 +317,15 @@ recent guess, not a fact.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the library signboard story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the heartbeat-and-expiry diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The library signboard, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Chat architecture — assembling everything into a full WhatsApp-style messaging system."
+    title="Next: Chat Architecture →"
+    description="Assembling everything into a full WhatsApp-style messaging system."
     href="/docs/module-9/lesson-4-chat-architecture"
   />
 </Cards>

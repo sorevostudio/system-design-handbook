@@ -5,50 +5,46 @@ description: A register that never forgets, a smart sorting office, and a rented
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  All four tools carry messages, but **Kafka is a permanent register you
+  read from, RabbitMQ is a smart sorting office that hands letters out, and
+  SQS and Google Pub/Sub are drop boxes you rent** so someone else runs
+  everything for you.
+</Callout>
 
-All four tools carry messages, but they differ in one big way: **Kafka is a
-permanent register you read from**, **RabbitMQ is a smart sorting office
-that hands letters out**, and **SQS and Google Pub/Sub are drop boxes you
-rent** so someone else runs everything for you.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Your school needs to move information around, and there are three very
 different ways to do it.
 
-**Way 1: The attendance register (Kafka).** The teacher writes every
-event in a big register, line by line, in order: "8:01 — Ravi arrived.
-8:03 — Meena arrived. 8:07 — Ravi went to the library." **Nothing is ever
+**Way 1: The attendance register (Kafka).** The teacher writes every event
+in a big register, line by line, in order: "8:01 — Ravi arrived. 8:03 —
+Meena arrived. 8:07 — Ravi went to the library." **Nothing is ever
 erased.** Anyone who needs the information comes and *reads* the register
-themselves, and keeps a little bookmark of the line they've read up to. The
-sports teacher reads it to see who's present; the librarian reads the same
-register to see who went where. A new vice-principal joins mid-year? She
-can open the register at **page one** and read everything that ever
-happened. The register doesn't care how many people read it or how slowly.
+themselves, keeping a little bookmark of the line they've read up to. The
+sports teacher reads it; the librarian reads the same register. A new
+vice-principal joins mid-year? She opens the register at **page one** and
+reads everything that ever happened.
 
-**Way 2: The school sorting office (RabbitMQ).** Near the gate is a mail
-room with a very smart sorter. Letters come in, and the sorter reads each
-one and **actively delivers it** to the right pigeonhole using rules:
-"complaints go to the principal, sick notes go to the class teacher,
-anything marked URGENT goes to the top of the pile." Once a letter is
-collected and dealt with, it's **gone** — the mail room keeps no permanent
-record. It's brilliant at routing and delivering, not at remembering.
+**Way 2: The school sorting office (RabbitMQ).** A mail room with a very
+smart sorter. Letters come in, and the sorter **actively delivers** each
+one to the right pigeonhole using rules: "complaints go to the principal,
+sick notes to the class teacher, anything marked URGENT to the top of the
+pile." Once a letter is collected and dealt with, it's **gone** — no
+permanent record. Brilliant at routing, not at remembering.
 
 **Way 3: The rented drop box (SQS / Google Pub/Sub).** You don't build a
 mail room at all. You rent a drop box from the post office. They handle the
-storage, the sorting staff, the security, the growth — everything. You just
-drop letters in and collect them. Less to worry about, fewer special
-features, and a small fee per letter.
+storage, the staff, the security, the growth. You just drop letters in and
+collect them — fewer special features, a small fee per letter, and nothing
+to maintain.
 
 Same job — moving messages — three very different philosophies:
 **remember everything**, **route cleverly**, or **let someone else run it**.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Tool | School version | What it really is |
 |---|---|---|
@@ -68,8 +64,8 @@ Jargon, explained immediately:
   line 4,502." The consumer keeps its own bookmark; Kafka doesn't chase
   anyone.
 - **Retention** is how long Kafka keeps events before cleaning old ones
-  out — often days or weeks, configurable. This is why consumers can
-  **replay** past events; in RabbitMQ or SQS a consumed message is gone.
+  out — often days or weeks. This is why consumers can **replay** past
+  events; in RabbitMQ or SQS a consumed message is gone.
 - **Managed service** means the cloud company runs the servers, upgrades,
   and scaling for you — you trade control (and some money) for zero
   operational work.
@@ -89,38 +85,7 @@ Jargon, explained immediately:
   reliable queue **today** with nobody on your team babysitting servers.
   For most startups, this is the right first answer.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Why four tools instead of one? Because "moving messages" hides different
-problems:
-
-- **The replay problem.** Sometimes a consumer has a bug and processes a
-  day of messages wrongly. With a traditional queue, those messages are
-  gone forever. With Kafka's log, you fix the bug, move your bookmark back,
-  and **re-read the same events**. Analytics and event-driven systems need
-  this; a simple "send this email" job does not.
-- **The routing problem.** Sometimes delivery rules are complicated —
-  "orders above ₹10,000 also go to the fraud team; URGENT before normal."
-  RabbitMQ was built around expressive routing (its rule-pieces are called
-  **exchanges**).
-- **The operations problem.** Running Kafka or RabbitMQ yourself means
-  patching, monitoring, and scaling clusters at 3 AM. SQS and Google
-  Pub/Sub exist because most teams would rather pay per message than employ
-  a queue-babysitter.
-- **The scale problem.** Kafka's partitioned log design handles millions
-  of events per second — a scale where broker-per-message tools strain.
-  Most apps never reach this scale, which is exactly why "just use SQS" is
-  such common advice.
-
-<Callout type="warn" title="The classic beginner trap">
-Choosing Kafka because it's famous. Kafka is a power tool: brilliant at
-massive event streams, but heavy to run and overkill for "send 500 emails
-an hour." Pick the boring tool that matches your actual problem size.
-</Callout>
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -157,9 +122,43 @@ deleted** — the queue empties as work gets done. SQS and Google Pub/Sub
 look like the right-hand picture too; the difference is simply that
 Amazon/Google run the boxes for you.
 
-## 6. Step-by-step flow
+<Callout title="Good to know">
+  The classic beginner trap is choosing Kafka because it's famous. Kafka is
+  a power tool: brilliant at massive event streams, but heavy to run and
+  overkill for "send 500 emails an hour." Pick the boring tool that matches
+  your actual problem size.
+</Callout>
 
-<a id="flow" />
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Why four tools instead of one? Because "moving messages" hides different
+problems:
+
+- **The replay problem.** Sometimes a consumer has a bug and processes a
+  day of messages wrongly. With a traditional queue, those messages are
+  gone forever. With Kafka's log, you fix the bug, move your bookmark back,
+  and **re-read the same events**. Analytics and event-driven systems need
+  this; a simple "send this email" job does not.
+- **The routing problem.** Sometimes delivery rules are complicated —
+  "orders above ₹10,000 also go to the fraud team; URGENT before normal."
+  RabbitMQ was built around expressive routing (its rule-pieces are called
+  **exchanges**).
+- **The operations problem.** Running Kafka or RabbitMQ yourself means
+  patching, monitoring, and scaling clusters at 3 AM. SQS and Google
+  Pub/Sub exist because most teams would rather pay per message than employ
+  a queue-babysitter.
+- **The scale problem.** Kafka's partitioned log design handles millions
+  of events per second — a scale where broker-per-message tools strain.
+  Most apps never reach this scale, which is exactly why "just use SQS" is
+  such common advice.
+
+</Accordion>
+<Accordion title="Step by step: the same feature on each tool" id="flow">
 
 The same feature — "notify the user when their order ships" — on each tool:
 
@@ -187,9 +186,8 @@ The same feature — "notify the user when their order ships" — on each tool:
    log). When the worker returns, it works through the backlog. No tool
    loses the work — this durability is the whole reason brokers exist.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: LinkedIn" id="company-example">
 
 **LinkedIn invented Kafka.** Around 2010, LinkedIn's engineers needed to
 move enormous streams of activity data — page views, clicks, log lines —
@@ -208,9 +206,8 @@ Notice the origin story matches the tool's shape: Kafka wasn't built to
 send emails — it was built because **many readers needed the same giant
 stream of events**. That's still the best reason to choose it.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Choosing by fame, not by fit.** "Netflix uses Kafka, so we should too."
   Netflix has millions of events per second; you have 200 signups a day.
@@ -230,9 +227,8 @@ stream of events**. That's still the best reason to choose it.
   bookmarks" (Kafka). Migrating brokers later is real work — one more
   reason to choose the simple one you can actually operate.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** you barely need a broker. If you're on a cloud, a single SQS
 queue (or Pub/Sub topic) for emails and notifications costs almost nothing
@@ -252,9 +248,8 @@ event backbone (Lesson 2's notice board, at scale) *plus* simple queues
 (SQS/RabbitMQ) for plain background jobs like sending one email. The tools
 aren't rivals — they solve different layers of the same system.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Kafka: power vs weight.** Replay, massive throughput, many independent
   readers — at the cost of running a cluster (or paying for managed Kafka)
@@ -271,12 +266,8 @@ aren't rivals — they solve different layers of the same system.
   every option open. Most teams should buy simplicity first and earn their
   way into complexity.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How would you choose between Kafka, RabbitMQ,
-and something like SQS?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "They solve different shapes of the messaging problem. Kafka is a
 > distributed, append-only log: events are retained for a configured
@@ -300,9 +291,8 @@ Interviewers are listening for: the **log vs broker** distinction, the
 **managed vs self-hosted** tradeoff, and the maturity to say "start
 simple."
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 For each scenario below, pick a tool (Kafka / RabbitMQ / SQS or Pub/Sub)
 and write one sentence of justification:
@@ -321,7 +311,10 @@ and write one sentence of justification:
 Then answer the trick question: in scenario 2, would you *also* keep a
 simple queue anywhere? (Hint: how do the OTPs get sent?)
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -334,16 +327,15 @@ that matches your access pattern and your team.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the register, sorting office, and rented drop box story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Kafka vs RabbitMQ diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The register, the sorting office, and the rented drop box." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Retries and dead-letter queues — what happens when a message keeps failing."
+    title="Next: Retries & Dead-Letter Queues →"
+    description="What happens when a message keeps failing."
     href="/docs/module-6/lesson-4-retries-and-dead-letter-queues"
   />
 </Cards>

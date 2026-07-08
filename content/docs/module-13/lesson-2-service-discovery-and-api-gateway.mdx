@@ -5,67 +5,60 @@ description: How services find each other's changing addresses, and why every fo
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **Service discovery** is a live phone book that tells services where to
+  find each other, and an **API gateway is the single front door** through
+  which all outside requests enter — together they make a crowd of
+  microservices usable.
+</Callout>
 
-**Service discovery** is a live phone book that tells services where to
-find each other, and an **API gateway** is the single front door through
-which all outside requests enter — together they make a crowd of
-microservices usable.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Go back to our food court from Lesson 1. Two problems show up on day one.
+Back to our food court from Lesson 1. Two problems show up on day one.
 
-**Problem 1: the stalls keep moving.** This is a strange food court —
-stalls open, close, and change counters all day. The dosa stall was at
-counter 7 this morning; it's at counter 12 now, and a second dosa stall
-just opened at counter 3. If the juice stall needs to send someone to the
-dosa stall (say, to borrow chutney), how does it know where to go?
+**Problem 1: the stalls keep moving.** Stalls open, close, and change
+counters all day — the dosa stall was at counter 7 this morning, it's at
+counter 12 now, and a second dosa stall just opened at counter 3. If the
+juice stall needs to borrow chutney, how does it know where to go?
 
 The food court solves this with a **reception desk with a live
-whiteboard**. Every stall, when it opens, walks to the desk and says
-"Dosa stall, counter 12, open for business." Every few minutes the desk
-calls each stall: "Still alive?" If a stall doesn't answer, the desk wipes
-it off the board. Anyone who needs the dosa stall just checks the board.
+whiteboard**. Every stall, when it opens, tells the desk: "Dosa stall,
+counter 12, open for business." Every few minutes the desk calls each
+stall: "Still alive?" No answer, and the desk wipes it off the board.
+Anyone who needs the dosa stall just checks the board.
 
 **That whiteboard is service discovery.**
 
-**Problem 2: customers hate running around.** A family wants a full meal:
-dosa, biryani, juice, ice cream. Without help, they'd have to visit four
-counters, stand in four queues, pay four times, and show their membership
-card four times.
+**Problem 2: customers hate running around.** A family wants a full
+meal — dosa, biryani, juice, ice cream. Without help, that's four
+counters, four queues, four payments, four membership-card checks.
 
 So the food court builds **one main entrance with a front desk**. You
-give the front desk your whole order and show your membership card *once*.
-The desk checks your card, splits your order, sends runners to the right
-stalls (checking the whiteboard for where they are today), collects
-everything, and hands you one tray with one bill. The desk also stops
-troublemakers at the door and limits people who try to order 500 dosas at
-once.
+give the desk your whole order and show your card *once*. The desk checks
+your card, splits your order, sends runners to the right stalls (checking
+the whiteboard for where they are today), and hands you one tray with one
+bill. It also stops troublemakers at the door and limits people ordering
+500 dosas at once.
 
 **That front desk is the API gateway.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 In microservices, services run as many copies on many machines, and those
 machines change constantly — copies are added during rush hour, removed at
-night, and replaced when they crash. So a service's IP address (its
-numeric network address, like a phone number for a machine) is **not
-stable**. Hard-coding "the payment service is at 10.0.3.7" breaks within
-days.
+night, replaced when they crash. So a service's IP address (its numeric
+network address) is **not stable**. Hard-coding "the payment service is
+at 10.0.3.7" breaks within days.
 
 **Service discovery** fixes this with two parts:
 
 - A **service registry** — a small, highly available database of "service
   name → list of live addresses." Examples: Consul, etcd, Eureka, or the
   built-in DNS inside Kubernetes.
-- **Health checks** — the registry (or the services themselves) regularly
-  confirm each copy is alive. Dead copies are removed automatically, so
-  nobody calls a ghost.
+- **Health checks** — the registry regularly confirms each copy is alive.
+  Dead copies are removed automatically, so nobody calls a ghost.
 
 Callers then look up by *name* ("payment-service") instead of by address,
 and get back a fresh list of live copies to pick from.
@@ -87,9 +80,34 @@ from a load balancer (Module 2): a load balancer spreads copies of the
 *same* app; a gateway routes between *different* services and adds
 security logic.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    U[Mobile App] --> GW[API Gateway\nauth, rate limit, route]
+    GW --> O[Order Service\ncopy 1 and copy 2]
+    GW --> P[Payment Service]
+    O --> R[Service Registry\nlive whiteboard]
+    P --> R
+    O -. where is payments? .-> R
+    O --> P
+    R -. health check: still alive? .-> P
+```
+
+<Callout title="Good to know">
+  The registry sits at the **side**, not in the request path: services
+  *ask* it for addresses, then call each other directly. The gateway sits
+  *in* the path — every outside request flows through it.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 **Why discovery exists:** in the cloud, machines are cattle, not pets —
 they are created and destroyed automatically all day. A config file of
@@ -111,29 +129,8 @@ find each other.
   slow; the gateway can make those five calls inside the fast data-center
   network and return one combined answer.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-```mermaid
-flowchart TB
-    U[Mobile App] --> GW[API Gateway\nauth, rate limit, route]
-    GW --> O[Order Service\ncopy 1 and copy 2]
-    GW --> P[Payment Service]
-    O --> R[Service Registry\nlive whiteboard]
-    P --> R
-    O -. where is payments? .-> R
-    O --> P
-    R -. health check: still alive? .-> P
-```
-
-The registry sits at the side, not in the request path: services *ask* it
-for addresses, then call each other directly. The gateway sits *in* the
-path — every outside request flows through it.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: you tap 'Order' in a delivery app" id="flow">
 
 What happens when you tap "Order" in a food delivery app built on
 microservices:
@@ -156,9 +153,8 @@ microservices:
    phone. The app never learned that four services and a registry were
    involved.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Netflix" id="company-example">
 
 **Netflix** built and open-sourced two of the most famous tools in this
 space. **Eureka** is its service registry: every one of its thousands of
@@ -175,9 +171,8 @@ detail.*
 The pattern spread so widely that platforms like Kubernetes now build
 discovery in by default — you get the whiteboard for free.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Hard-coding service addresses** "just for now." It works in the demo
   and breaks the first time a machine is replaced. Names, not numbers.
@@ -195,9 +190,8 @@ discovery in by default — you get the whiteboard for free.
   unreachable, services should keep using their last-known addresses
   (cached), not instantly forget everyone they know.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** You likely have a monolith (Lesson 1) — no discovery
 needed, and a simple reverse proxy like NGINX in front is your whole
@@ -218,9 +212,8 @@ a **service mesh** at this size — tiny helper proxies beside every
 service copy that handle discovery, retries, and encryption between
 services automatically, so application code doesn't have to.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **One front door vs one choke point.** The gateway centralizes security
   beautifully — and adds a network hop of latency to every request, and a
@@ -236,12 +229,8 @@ services automatically, so application code doesn't have to.
   clients calling services directly — is simpler on paper and unmanageable
   in practice beyond a few services.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How do services find each other, and what does
-an API gateway do?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "In a microservices system, service instances are created and destroyed
 > constantly, so their network addresses aren't stable. Service discovery
@@ -262,9 +251,8 @@ Interviewers are listening for: do you understand *why* addresses change
 (dynamic infrastructure), and do you know the gateway is for
 cross-cutting concerns, not business logic?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design the front door for a small ride-hailing app with four services:
 riders, drivers, trips, payments.
@@ -282,7 +270,10 @@ riders, drivers, trips, payments.
 The goal is to feel how the gateway and registry quietly carry the whole
 system's weight.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -295,16 +286,15 @@ lose the door and the whole court is closed.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the whiteboard and front desk story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The whiteboard and front desk, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Database per Service, Saga & Outbox — who owns the data, and how to keep it consistent."
+    title="Next: Database per Service, Saga & Outbox →"
+    description="Who owns the data, and how to keep it consistent."
     href="/docs/module-13/lesson-3-database-per-service-saga-and-outbox"
   />
 </Cards>

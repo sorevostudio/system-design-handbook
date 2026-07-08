@@ -5,58 +5,48 @@ description: Splitting one giant register into sections A to D — how databases
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  When data becomes too big or too write-heavy for one machine,
+  **partitioning** splits it into pieces, and **sharding** puts those
+  pieces on different machines — each machine now holds and handles only
+  its slice.
+</Callout>
 
-When data becomes too big or too write-heavy for one machine,
-**partitioning** splits it into pieces, and **sharding** puts those
-pieces on different machines — each machine now holds and handles only
-its slice.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 The school has grown from 40 students to 4,000. One attendance register
-for everyone is now a monster:
+for everyone is now a monster: the book barely closes, one teacher marking
+4,000 names takes the whole morning, and finding one student means
+flipping through thousands of lines.
 
-- The book is so thick it barely closes.
-- One teacher marking 4,000 names takes the whole morning — kids queue in
-  the corridor.
-- Finding one student means flipping through thousands of lines.
+Photocopying it (last lesson's trick) doesn't help — every copy is just
+as thick, and there's still only **one original** that all 4,000 entries
+must be written into.
 
-Photocopying it (last lesson's trick) doesn't help here — every copy is
-just as thick, and there's still only **one original** that all 4,000
-entries must be written into.
+So the school does the obvious thing: **split into sections.** Names A–F
+go to Section 1, G–M to Section 2, N–S to Section 3, T–Z to Section 4.
+Each section gets **its own teacher, its own room, and its own thin
+register.**
 
-So the school does the obvious thing: **split into sections.** Students
-whose names start with A–F go to Section 1, G–M to Section 2, N–S to
-Section 3, T–Z to Section 4. Each section gets **its own teacher, its own
-room, and its own thin register.**
-
-Now:
-
-- Four teachers mark attendance **at the same time** — four times the
-  writing speed.
-- Each register is small and quick to search.
-- The school can keep growing: 8,000 students? Split into 8 sections.
+Now four teachers mark attendance **at the same time** — four times the
+writing speed. Each register is small and quick to search. And the school
+can keep growing: 8,000 students? Split into 8 sections.
 
 But new headaches appear, and they're the *real* lesson:
 
 - **You must know the splitting rule.** To find Priya's record you first
   ask: "P... that's Section 3." Every lookup starts with the rule.
 - **Some questions now touch every room.** "How many students were absent
-  today, total?" means visiting all four sections and adding up. What was
-  one glance is now a four-room walk.
+  today, total?" means visiting all four sections and adding up.
 - **Unfair splits happen.** If half the school's names start with A–F,
-  Section 1's teacher drowns while Section 4's naps. A bad splitting rule
-  ruins everything.
+  Section 1's teacher drowns while Section 4's naps.
 - **Re-splitting is painful.** Going from 4 sections to 8 means physically
-  moving half the students and re-copying registers — disruptive, so you
-  want a rule that survives growth.
+  moving half the students — disruptive, so you want a rule that survives
+  growth.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | School thing | Database thing | What it means |
 |---|---|---|
@@ -85,9 +75,33 @@ be dropped instantly). **Sharding** almost always means the split pieces
 live on *different machines*. Every shard is typically *also* replicated
 (Lesson 4) — real large systems are grids: shards across, replicas down.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+Hash sharding with a router deciding where each user's data lives:
+
+```mermaid
+flowchart TB
+    App[Application servers] --> Router{Shard router:\nhash the user_id\npick a shard}
+    Router -- users hashing to 0 --> S1[(Shard 1\nquarter of data)]
+    Router -- users hashing to 1 --> S2[(Shard 2\nquarter of data)]
+    Router -- users hashing to 2 --> S3[(Shard 3\nquarter of data)]
+    Router -- users hashing to 3 --> S4[(Shard 4\nquarter of data)]
+    Agg[Cross-shard query:\ncount all users] -. must ask\nevery shard .-> Router
+```
+
+<Callout title="Good to know">
+  Single-user queries touch exactly one shard — fast at any scale. The
+  dotted cross-shard query is the tax: it must visit all four and merge.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Replication cloned the whole register; every copy was still the full
 4,000 names, and all writes still funneled through one original. Three
@@ -108,28 +122,8 @@ This is **horizontal scaling** (adding more machines) applied to the
 database — versus **vertical scaling** (buying a bigger machine), which
 is simpler but eventually hits the biggest machine money can buy.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-Hash sharding with a router deciding where each user's data lives:
-
-```mermaid
-flowchart TB
-    App[Application servers] --> Router{Shard router:\nhash the user_id\npick a shard}
-    Router -- users hashing to 0 --> S1[(Shard 1\nquarter of data)]
-    Router -- users hashing to 1 --> S2[(Shard 2\nquarter of data)]
-    Router -- users hashing to 2 --> S3[(Shard 3\nquarter of data)]
-    Router -- users hashing to 3 --> S4[(Shard 4\nquarter of data)]
-    Agg[Cross-shard query:\ncount all users] -. must ask\nevery shard .-> Router
-```
-
-Single-user queries touch exactly one shard — fast at any scale. The
-dotted cross-shard query is the tax: it must visit all four and merge.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: one chat message finds its shard" id="flow">
 
 A chat app sharded by `user_id` across 4 shards — one message send:
 
@@ -155,9 +149,8 @@ A chat app sharded by `user_id` across 4 shards — one message send:
    logical partitions (say 1,024) and moving whole partitions between
    machines — so growth moves slices, not the world.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Instagram" id="company-example">
 
 **Instagram** published a well-known engineering post about exactly this:
 as photo and like volume exploded, one PostgreSQL server couldn't hold
@@ -173,11 +166,10 @@ public engineering blog posts — not internal confidential detail.*
 Note the pattern choice: many **logical** partitions mapped to fewer
 **physical** machines, so growth means remapping partitions, not
 re-splitting data — the "move whole sections, not individual students"
-trick from step 6.
+trick from the step-by-step panel.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Sharding too early.** Sharding multiplies operational complexity:
   routing, cross-shard queries, rebalancing, per-shard backups. A single
@@ -203,9 +195,8 @@ trick from step 6.
   (size, write scale). Big systems need both, and they solve different
   problems.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Sharding would be engineering malpractice. One database.
 Done.
@@ -226,9 +217,8 @@ new feature is designed shard-first. Past this point (10M+, 100M+ users),
 scale is mostly "more shards, better balancing" — the design leap was
 here.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Capacity vs complexity.** Sharding removes the ceiling on size and
   writes, and in exchange every layer — queries, transactions, backups,
@@ -247,12 +237,8 @@ here.
   but charging you in query-model restrictions. Sharding SQL yourself
   keeps SQL's power but you own the machinery forever.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"What is sharding and when would you shard?"* —
-here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "Sharding is horizontally partitioning a dataset across multiple
 > machines, with each shard owning a subset of the data — unlike
@@ -274,9 +260,8 @@ Interviewers are listening for: do you shard **last, not first**, and can
 you reason about **shard key choice and its failure modes** (hot spots,
 scatter-gather)?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 You're designing the database split for a food delivery app that has
 outgrown one machine. Candidate shard keys: `user_id`, `restaurant_id`,
@@ -298,7 +283,10 @@ outgrown one machine. Candidate shard keys: `user_id`, `restaurant_id`,
 If question 3 felt uncomfortable — good. Sharding is the lesson that
 teaches you perfect designs don't exist, only fitting ones.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -312,16 +300,15 @@ every room, and you'd better split the names fairly.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the school sections story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="See the shard router diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The school sections, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Choosing the Right Database — Postgres, MySQL, MongoDB, Redis, Cassandra, DynamoDB, Elasticsearch."
+    title="Next: Choosing the Right Database →"
+    description="Postgres, MySQL, MongoDB, Redis, Cassandra, DynamoDB, Elasticsearch."
     href="/docs/module-3/lesson-6-choosing-the-right-database"
   />
 </Cards>

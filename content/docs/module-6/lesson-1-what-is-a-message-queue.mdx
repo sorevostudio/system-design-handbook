@@ -5,41 +5,36 @@ description: A post office drop box, a phone call, and why apps do slow work lat
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A message queue is a **waiting line for work**: one part of the system
+  drops a task into the line and moves on, and another part picks it up and
+  does it **later** — so the user never has to wait for slow work.
+</Callout>
 
-A message queue is a **waiting line for work**: one part of the system drops
-a task into the line and moves on, and another part picks it up and does it
-**later**, so the user never has to wait for slow work.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine you need to send a birthday card to your cousin in another city.
-You have two choices.
+You need to send a birthday card to your cousin in another city. Two
+choices.
 
-**Choice 1: The phone call.** You call your cousin and read the card out
-loud. But this only works if your cousin picks up *right now*. If she's in
-class, busy, or her phone is off — you're stuck. You have to stand there,
-holding the phone, trying again and again. You can't do anything else until
-it works.
+**Choice 1: The phone call.** You call and read the card out loud — but
+that only works if your cousin picks up *right now*. If she's in class or
+her phone is off, you're stuck, redialing, unable to do anything else.
 
-**Choice 2: The post office drop box.** You write the card, walk to the
-post office, and drop it in the red letter box. Done. You go home, eat
-lunch, play cricket. The post office picks up the letter later, sorts it,
-and delivers it when your cousin is available. You didn't wait for the
-delivery. You only waited for the *drop*.
+**Choice 2: The post office drop box.** You write the card, drop it in the
+red letter box, and go home. The post office sorts it and delivers it when
+your cousin is available. You only waited for the *drop*.
 
-The red letter box is a **message queue**.
-
-Notice three magical things about the drop box:
+The red letter box is a **message queue** — and it has three magical
+properties:
 
 - **You are free immediately.** Dropping a letter takes 5 seconds, even if
   delivery takes 2 days.
 - **It works even when the receiver is busy or asleep.** The letter waits
   patiently in the box.
-- **If 500 people drop letters at once, nothing breaks.** The box just fills
-  up, and the postal workers deal with the letters one by one, at their own
+- **If 500 people drop letters at once, nothing breaks.** The box fills up,
+  and the postal workers deal with the letters one by one, at their own
   speed.
 
 Try doing that with 500 simultaneous phone calls to one cousin. Impossible.
@@ -47,11 +42,9 @@ Try doing that with 500 simultaneous phone calls to one cousin. Impossible.
 **A message queue turns "phone calls" between parts of your app into
 "letters in a drop box" — so nobody has to wait for anybody.**
 
-## 3. Real software meaning
+## In real software
 
-<a id="real-software" />
-
-Let's put names on the pieces:
+Names for the pieces:
 
 | Post office piece | Software piece | What it does |
 |---|---|---|
@@ -63,66 +56,28 @@ Let's put names on the pieces:
 Two jargon words, explained immediately:
 
 - **Synchronous** means "wait for the answer before doing anything else" —
-  the phone call. In software, a normal **API call** (one service directly
-  asking another service to do something over the network) is synchronous:
-  the caller waits.
+  the phone call. A normal **API call** (one service directly asking
+  another to do something over the network) is synchronous: the caller
+  waits.
 - **Asynchronous** (or "async") means "hand off the work and move on" — the
   drop box. The caller does *not* wait for the work to finish.
 
-**Real example — sending an OTP.** You type your phone number into an app
-and tap "Send OTP" (a One-Time Password — the 6-digit code apps text you to
-prove it's really you). Here's the queue version:
+**Real example — sending an OTP.** You tap "Send OTP" (the 6-digit code
+apps text you to prove it's really you). The backend drops one small
+message into the queue — *"send OTP 4821 to +91-98xxx"* — and instantly
+replies "OTP is on the way!" in ~50 milliseconds. A consumer picks up the
+message and calls the SMS company (2–5 slow seconds). Your phone buzzes.
 
-1. The backend receives your request.
-2. It drops one small message into the queue: *"send OTP 4821 to
-   +91-98xxx"*.
-3. It instantly replies to your app: "OTP is on the way!" — total time,
-   maybe 50 milliseconds.
-4. A consumer picks up the message and calls the SMS company (which might
-   take 2–5 slow seconds).
-5. Your phone buzzes.
+Without the queue, your screen would freeze while the backend waits on the
+SMS company. The same trick powers **welcome emails**, **payment
+confirmations**, **invoice PDFs**, and **"your order is on the way"
+notifications** — anything the user doesn't need *this very second*.
 
-Without the queue, your screen would freeze for those 2–5 seconds while the
-backend waits on the SMS company. With the queue, the app feels instant —
-the slow part happens behind the curtain.
-
-The same trick powers **welcome emails**, **payment confirmation emails**,
-**invoice PDFs**, and **"your order is on the way" notifications** — anything
-where the user doesn't need the result *this very second*.
-
-## 4. Why this exists
-
-<a id="why" />
-
-Message queues exist because of three painful problems with direct,
-synchronous calls:
-
-- **Slow things make users wait.** Sending an email takes 1–3 seconds.
-  Generating a PDF can take 10. If the user's request has to wait for all of
-  that, your app feels broken.
-- **The receiver might be down.** If the email service crashes for 5
-  minutes and you're calling it directly, every signup during those 5
-  minutes *fails*. With a queue, the messages simply wait in line and get
-  processed when the email service comes back. Nobody loses anything.
-- **Traffic spikes crush direct connections.** During a flash sale, 50,000
-  orders arrive in one minute, but your invoice generator can only handle
-  1,000 per minute. A direct call collapses. A queue **absorbs the spike**:
-  all 50,000 messages sit safely in line, and the generator chews through
-  them at its own pace. This is called **buffering** — the queue acts like a
-  shock absorber between a fast producer and a slow consumer.
-
-One more benefit with a fancy name: **decoupling**. That just means the two
-sides don't need to know much about each other or be alive at the same
-time. You can rewrite, restart, or scale the consumer without ever touching
-the producer — the same way the post office can change its trucks without
-you changing how you drop letters.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
-Here is the mandatory comparison — **direct API call vs queue** — side by
-side:
+Direct API call vs queue, side by side:
 
 <CompareDiagrams>
 <CompareCol label="Direct API call — the phone call (caller waits)">
@@ -154,15 +109,44 @@ Notice what moved: in the queue version, the slow SMS call happens **after**
 the user already got their answer. The queue sits in the middle like the
 red letter box, holding work until the worker is ready.
 
-<Callout type="info" title="When NOT to use a queue">
-If the user genuinely needs the answer right now — "is this password
-correct?", "what's in my cart?" — you must use a direct call. Queues are
-for work whose *result can arrive a little later*.
+<Callout title="Good to know">
+  If the user genuinely needs the answer right now — "is this password
+  correct?", "what's in my cart?" — you must use a direct call. Queues are
+  for work whose *result can arrive a little later*.
 </Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Message queues exist because of three painful problems with direct,
+synchronous calls:
+
+- **Slow things make users wait.** Sending an email takes 1–3 seconds.
+  Generating a PDF can take 10. If the user's request has to wait for all of
+  that, your app feels broken.
+- **The receiver might be down.** If the email service crashes for 5
+  minutes and you're calling it directly, every signup during those 5
+  minutes *fails*. With a queue, the messages simply wait in line and get
+  processed when the email service comes back. Nobody loses anything.
+- **Traffic spikes crush direct connections.** During a flash sale, 50,000
+  orders arrive in one minute, but your invoice generator can only handle
+  1,000 per minute. A direct call collapses. A queue **absorbs the spike**:
+  all 50,000 messages sit safely in line, and the generator chews through
+  them at its own pace. This is called **buffering** — the queue acts like a
+  shock absorber between a fast producer and a slow consumer.
+
+One more benefit with a fancy name: **decoupling**. That just means the two
+sides don't need to know much about each other or be alive at the same
+time. You can rewrite, restart, or scale the consumer without ever touching
+the producer — the same way the post office can change its trucks without
+you changing how you drop letters.
+
+</Accordion>
+<Accordion title="Step by step: 1,000 signups in one minute" id="flow">
 
 What happens when 1,000 people sign up in the same minute, and each signup
 needs a welcome email:
@@ -188,9 +172,8 @@ Compare the failure cases with a direct call: a crashed worker or a down
 email service would mean **failed signups and lost emails**. The queue turns
 "failure" into "delay" — and a delay is almost always the better problem.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Slack" id="company-example">
 
 **Slack** has publicly written about its **job queue** — the system that
 handles all the work that shouldn't block a user's action: sending
@@ -209,9 +192,8 @@ The lesson: even at one of the world's busiest chat apps, the pattern is
 exactly the post office — the message you send is handled fast, and
 everything slow rides the queue behind the scenes.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Putting everything in a queue.** Login checks, cart contents, search
   results — the user needs these *now*. Queueing them adds delay and
@@ -230,9 +212,8 @@ everything slow rides the queue behind the scenes.
   image #123"*, not carry the whole 10 MB image. Keep messages small; pass
   IDs and let the consumer fetch the data.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** honestly, you may not need a queue at all. Sending the email
 directly (or on a simple background thread) is fine. Adding a queue here is
@@ -254,9 +235,8 @@ time-sensitive OTP.
 The product never changed — "sign up, get an email." The queue is what let
 the slow parts grow independently from the fast parts.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Speed for the user vs certainty for the user.** The queue makes the app
   feel instant, but the user gets "we'll do it" instead of "it's done." For
@@ -271,12 +251,8 @@ the slow parts grow independently from the fast parts.
   the request. With a queue, a failure happens later, in a different
   process — you need good logging to trace "which message failed, and why."
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"What is a message queue, and when would you use
-one instead of a direct API call?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "A message queue is a buffer that sits between a producer, which creates
 > tasks, and a consumer, which processes them, so the two sides don't have
@@ -296,9 +272,8 @@ Interviewers are listening for: do you know **when a queue helps and when
 it doesn't**, and can you name the tradeoff (instant response, delayed
 work)?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Think about a food delivery app placing one order. List every single thing
 that happens after you tap "Place Order" — for example: charge the card,
@@ -317,7 +292,10 @@ For each item, decide:
 There's no single correct answer — the goal is to build the instinct of
 splitting every feature into "must happen now" vs "can happen soon."
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -329,16 +307,15 @@ the workers' own pace.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the phone call vs drop box story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the queue vs direct call diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The phone call vs the drop box, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Producers, consumers, pub/sub, and event-driven architecture."
+    title="Next: Producers, Consumers & Events →"
+    description="Pub/sub and event-driven architecture."
     href="/docs/module-6/lesson-2-producers-consumers-and-events"
   />
 </Cards>

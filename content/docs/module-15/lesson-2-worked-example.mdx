@@ -5,109 +5,118 @@ description: The full 9-step framework applied end-to-end to one interview quest
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Reading about the framework is one thing — **watching it run** is
+  another. This lesson is a realistic 45-minute interview transcript, one
+  step at a time, with commentary on *why* each candidate move works.
+</Callout>
 
-Reading about the framework is one thing — **watching it run** is another.
-This lesson is a realistic 45-minute interview transcript, one step at a
-time, with commentary boxes explaining *why* each candidate move works.
-
-## 2. Setting the scene
+## Setting the scene
 
 <a id="scene" />
 
-The characters:
+Two characters: an **Interviewer** (senior engineer, friendly but
+deliberately vague) and a **Candidate** (that's you, after Lesson 1). The
+transcript is condensed, but every move in it is one you can copy. Clock
+markers show where you should roughly be.
 
-- **Interviewer** — a senior engineer. Friendly, but deliberately vague.
-- **Candidate** — that's you, after learning Lesson 1.
-
-The transcript is condensed (a real interview has more back-and-forth),
-but every move in it is a move you can copy. The clock markers show where
-you should roughly be.
-
----
-
-## 3. Step 1 — Clarify requirements (minute 0–5)
-
-<a id="step-1" />
+The question:
 
 **Interviewer:** "Let's do a design question today. Design a photo-sharing
 app — something like Instagram."
 
-**Candidate:** "Great. Before I design anything, let me pin down the
-scope. When you say photo-sharing, I'm imagining three core features:
-users upload photos, users follow other users, and users see a feed of
-recent photos from people they follow. Is that the core, or do you also
-want comments, likes, stories, direct messages?"
+## The final architecture
 
-**Interviewer:** "Let's keep it to upload, follow, and feed. You can
-mention likes but don't design them in detail."
+By minute 25, the candidate has drawn this — the diagram every step below
+builds toward:
 
-**Candidate:** "Perfect. A few more questions. Roughly what scale — are we
-designing for a startup or Instagram-sized?"
+```mermaid
+flowchart TB
+    C[Clients\nmobile and web] --> LB[Load Balancer]
+    LB --> APP[App Servers\nstateless, many]
+    APP --> CACHE[Cache\nhot feeds and metadata]
+    APP --> DB[(SQL Database\nusers, photos, follows)]
+    DB --> RR[(Read Replicas)]
+    APP --> Q[Queue\nbackground work]
+    Q --> W[Workers\nresize images\nbuild feeds]
+    APP --> OS[Object Storage\noriginal images]
+    OS --> CDN[CDN\nimages close to users]
+    C -. downloads images .-> CDN
+```
 
-**Interviewer:** "Assume 200 million total users, 100 million daily
-active."
+## The interview, step by step
 
-**Candidate:** "Okay. I'll assume this is heavily read-dominated — people
-view far more photos than they post. Is a ratio like 100 views per upload
-reasonable?"
+Open each phase to watch the framework in action.
+
+<Accordions type="multiple">
+<Accordion title="Step 1: Clarify requirements (minute 0–5)" id="step-1">
+
+**Candidate:** "Before I design anything, let me pin down the scope. When
+you say photo-sharing, I'm imagining three core features: users upload
+photos, follow other users, and see a feed of recent photos from people
+they follow. Is that the core, or do you also want comments, likes,
+stories, messages?"
+
+**Interviewer:** "Keep it to upload, follow, and feed. Mention likes but
+don't design them in detail."
+
+**Candidate:** "Roughly what scale — startup or Instagram-sized?"
+
+**Interviewer:** "200 million total users, 100 million daily active."
+
+**Candidate:** "I'll assume this is heavily read-dominated — people view
+far more photos than they post. Is 100 views per upload reasonable?"
 
 **Interviewer:** "Reasonable."
 
-**Candidate:** "Last two: for non-functional requirements, I'll aim for
-feed loads under a couple of hundred milliseconds, high availability, and
-I'll assume it's acceptable if a new post takes a few seconds to appear in
-followers' feeds. And photos only for now — no video. Sound right?"
+**Candidate:** "Last two: I'll aim for feed loads under a couple hundred
+milliseconds, high availability, and I'll assume a new post may take a few
+seconds to appear in followers' feeds. Photos only — no video. Sound
+right?"
 
 **Interviewer:** "All fine. Photos only."
 
 <Callout type="success">
   **Why this works:** the candidate didn't ask "what are the
   requirements?" — they **proposed** a scope and asked for corrections.
-  That's faster, shows product sense, and turns a vague prompt into a
-  written contract in under five minutes. Notice they also snuck in a
-  non-functional requirement (a few seconds of feed delay is okay) that
-  will justify big simplifications later.
+  Faster, shows product sense, and turns a vague prompt into a written
+  contract in under five minutes. They also snuck in a non-functional
+  requirement (a few seconds of feed delay is okay) that will justify big
+  simplifications later.
 </Callout>
 
-## 4. Step 2 — Estimate scale (minute 5–10)
+</Accordion>
+<Accordion title="Step 2: Estimate scale (minute 5–10)" id="step-2">
 
-<a id="step-2" />
+**Candidate:** "Let me put numbers on this. 100 million daily actives, say
+each views 20 photos a day and 1 in 10 uploads one.
 
-**Candidate:** "Let me put numbers on this. 100 million daily active
-users. Say each views 20 photos a day and 1 in 10 uploads one photo a day.
+- Views: 100M × 20 = 2 billion/day ÷ ~100,000 seconds ≈ **20,000 reads per
+  second**, call it **50,000 at peak**.
+- Uploads: 10 million/day ≈ **100 per second**, maybe 300 at peak.
 
-- Views: 100M × 20 = 2 billion views/day. A day is about 100,000 seconds,
-  so that's roughly **20,000 read requests per second**, call it
-  **50,000 at peak**.
-- Uploads: 10 million/day ÷ 100,000 ≈ **100 uploads per second**, maybe
-  300 at peak.
+Reads outnumber writes 100 to 1 — this system lives or dies by its **read
+path**.
 
-So reads outnumber writes by more than 100 to 1 — this system lives or
-dies by its **read path**.
+Storage: 10 million photos a day at ~2 MB each is **20 TB of new images
+per day** — around 7 petabytes a year. That cannot sit in a normal
+database; images need object storage. Metadata is tiny by comparison —
+~10 GB a day.
 
-For storage: 10 million photos a day at an average of 2 MB each is
-**20 TB of new images per day** — around 7 petabytes a year. That
-absolutely cannot sit in a normal database; images need object storage.
-Metadata is tiny in comparison — 10M rows a day at ~1 KB is just 10 GB a
-day.
-
-Bandwidth: 20,000 photo views/second × 2 MB is about 40 GB/second going
-out at average — which screams **CDN**, so most of that never touches our
-servers."
+Bandwidth: 20,000 views/second × 2 MB ≈ 40 GB/second outbound — which
+screams **CDN**, so most of that never touches our servers."
 
 **Interviewer:** "Good. Keep going."
 
 <Callout type="info">
   **Why this works:** every number ends in a **conclusion** — "read path
   matters," "object storage," "CDN." The math isn't a ritual; it's
-  actively shaping the design before a single box is drawn. Also notice
-  the rounding: 86,400 seconds became 100,000, and nobody minded.
+  actively shaping the design before a single box is drawn. Notice the
+  rounding: 86,400 seconds became 100,000, and nobody minded.
 </Callout>
 
-## 5. Step 3 — Define APIs (minute 10–13)
-
-<a id="step-3" />
+</Accordion>
+<Accordion title="Step 3: Define APIs (minute 10–13)" id="step-3">
 
 **Candidate:** "The core operations map to four simple APIs:
 
@@ -129,9 +138,8 @@ push image bytes."
   candidates make each step **set up** the next one.
 </Callout>
 
-## 6. Step 4 — Define the data model (minute 13–17)
-
-<a id="step-4" />
+</Accordion>
+<Accordion title="Step 4: Define the data model (minute 13–17)" id="step-4">
 
 **Candidate:** "Three main entities:
 
@@ -141,23 +149,22 @@ photos:   photo_id (PK), owner_id, image_url, caption, created_at
 follows:  follower_id + followee_id (composite PK), created_at
 ```
 
-The dominant queries are: 'who does user X follow' — so index `follows`
-on `follower_id` — and 'recent photos by user Y' — so index `photos` on
+The dominant queries: 'who does user X follow' — index `follows` on
+`follower_id` — and 'recent photos by user Y' — index `photos` on
 `owner_id, created_at`.
 
-For the database choice: users and follows are relational and the follow
-graph benefits from strong consistency — if I unfollow someone, that
-should take effect reliably. I'd start with a SQL database like Postgres
-for metadata. The images themselves are 2 MB files, so they live in object
-storage like S3 — the `photos` table only stores the URL."
+Users and follows are relational, and the follow graph benefits from
+strong consistency, so I'd start with SQL like Postgres for metadata. The
+images are 2 MB files — they live in object storage like S3; the `photos`
+table only stores the URL."
 
 **Interviewer:** "Will one Postgres handle 100 million DAU?"
 
-**Candidate:** "For writes, probably yes — 300 metadata writes per second
-at peak is comfortable. Reads are the risk, and I plan to solve that with
-caching and read replicas rather than by switching database. If we
-outgrow that, `photos` shards naturally by `owner_id`. Can I hold that
-thought for the deep dive?"
+**Candidate:** "For writes, probably — 300 metadata writes per second at
+peak is comfortable. Reads are the risk, and I plan to solve that with
+caching and read replicas rather than switching database. If we outgrow
+that, `photos` shards naturally by `owner_id`. Can I hold that thought for
+the deep dive?"
 
 **Interviewer:** "Sure."
 
@@ -169,45 +176,28 @@ thought for the deep dive?"
   acceptable — losing your framework to every question is not.
 </Callout>
 
-## 7. Step 5 — High-level design (minute 17–25)
+</Accordion>
+<Accordion title="Step 5: High-level design (minute 17–25)" id="step-5">
 
-<a id="step-5" />
+**Candidate:** "Here's the high-level picture" — the architecture diagram
+shown above. "Let me trace both paths.
 
-**Candidate:** "Here's the high-level picture."
+**Upload path:** client → load balancer → app server. The server stores
+the original image in object storage, writes a metadata row, and drops a
+job on the queue. Workers resize the image and update followers' feeds in
+the background. The user gets a fast success response — they never wait
+for resizing or feed delivery.
 
-```mermaid
-flowchart TB
-    C[Clients\nmobile and web] --> LB[Load Balancer]
-    LB --> APP[App Servers\nstateless, many]
-    APP --> CACHE[Cache\nhot feeds and metadata]
-    APP --> DB[(SQL Database\nusers, photos, follows)]
-    DB --> RR[(Read Replicas)]
-    APP --> Q[Queue\nbackground work]
-    Q --> W[Workers\nresize images\nbuild feeds]
-    APP --> OS[Object Storage\noriginal images]
-    OS --> CDN[CDN\nimages close to users]
-    C -. downloads images .-> CDN
-```
-
-**Candidate:** "Let me trace both paths.
-
-**Upload path:** the client sends the photo → load balancer → an app
-server. The server stores the original image in object storage, writes a
-metadata row to the database, and drops a job on the queue. Workers then
-resize the image into thumbnail sizes and update followers' feeds in the
-background. The user gets a success response quickly — they never wait for
-resizing or feed delivery.
-
-**Read path:** the client asks for its feed → app server → check the cache
-first. On a hit, return the list of photo metadata immediately. The image
-URLs point at the CDN, so the heavy bytes come from a CDN server near the
-user. On a cache miss we fall back to the read replicas."
+**Read path:** client asks for its feed → app server → cache first. On a
+hit, return the photo metadata immediately. Image URLs point at the CDN,
+so the heavy bytes come from a server near the user. On a miss we fall
+back to the read replicas."
 
 **Interviewer:** "Why is the queue there and not just doing everything in
 the upload request?"
 
-**Candidate:** "Two reasons. Resizing takes maybe a second of CPU — doing
-it inline makes uploads slow and couples upload capacity to image
+**Candidate:** "Two reasons. Resizing takes maybe a second of CPU — inline
+it and uploads get slow, and upload capacity gets coupled to image
 processing capacity. And feed delivery can mean writing to thousands of
 followers' feeds; that must not block the uploader. Anything the user
 doesn't need to *wait* for goes behind the queue."
@@ -217,40 +207,37 @@ doesn't need to *wait* for goes behind the queue."
   end** — the single most convincing thing you can do with a diagram. And
   when asked "why the queue," the answer was a principle ("anything the
   user doesn't wait for goes behind the queue"), not just a component
-  name. Every box in the diagram has a stated job.
+  name. Every box has a stated job.
 </Callout>
 
-## 8. Step 6 — Deep dive: feed generation (minute 25–37)
+</Accordion>
+<Accordion title="Step 6: Deep dive — feed generation (minute 25–37)" id="step-6">
 
-<a id="step-6" />
-
-**Candidate:** "The hardest problem in this system is the feed. I could go
-deep on feed generation or on image storage — do you have a preference?"
+**Candidate:** "The hardest problem here is the feed. I could go deep on
+feed generation or on image storage — do you have a preference?"
 
 **Interviewer:** "Feed generation."
 
-**Candidate:** "There are two classic approaches.
+**Candidate:** "Two classic approaches.
 
-**Pull — compute on read.** When a user opens the app, we look up everyone
+**Pull — compute on read.** When a user opens the app, look up everyone
 they follow, fetch each one's recent photos, merge and sort. Simple, and
 new posts appear instantly. But a user following 1,000 accounts triggers
-1,000 lookups per feed open — at 50,000 feed reads per second, that's
-brutal.
+1,000 lookups per feed open — at 50,000 feed reads per second, brutal.
 
-**Push — compute on write, also called fan-out on write.** When someone
-posts, workers immediately append the new photo's ID into a pre-built
-feed list for *each follower*, stored in the cache. Opening the app then
-reads **one** prepared list — extremely fast, perfect for our read-heavy
-ratio.
+**Push — compute on write (fan-out on write).** When someone posts,
+workers append the new photo's ID into a pre-built feed list for *each
+follower*, stored in cache. Opening the app reads **one** prepared list —
+extremely fast, perfect for our read-heavy ratio.
 
-Push has one famous failure mode: **celebrities**. If an account has 50
-million followers, one post means 50 million feed writes. That's the
-hot-spot in this design.
+Push has one famous failure mode: **celebrities**. An account with 50
+million followers means 50 million feed writes per post — the hot spot in
+this design.
 
-So I'd do a **hybrid**: push for normal users, pull for celebrity
-accounts. When a user opens their feed, we return their pre-built list
-merged with recent posts from the few celebrities they follow. We mark an
-account 'celebrity' past some follower threshold, say one million."
+So: a **hybrid**. Push for normal users, pull for celebrity accounts. On
+feed open, return the pre-built list merged with recent posts from the few
+celebrities the user follows. Mark accounts 'celebrity' past some
+threshold, say one million followers."
 
 ```mermaid
 flowchart TB
@@ -275,20 +262,18 @@ photo IDs — a few kilobytes per user, so even 100 million active feeds fit
 in a modest cache cluster. Photo metadata is cached separately with a TTL
 of a few minutes. If the cache dies, feeds fall back to pull mode against
 the read replicas — slower and heavier, so I'd rate-limit feed refreshes
-during recovery and rebuild feed lists lazily as users return. Losing the
-cache loses no real data, because it can always be recomputed from the
-database — that's a property I want: the cache is a performance layer,
-never the source of truth."
+during recovery and rebuild lists lazily. Losing the cache loses no real
+data — it can always be recomputed from the database. The cache is a
+performance layer, never the source of truth."
 
 **Interviewer:** "And consistency — when I post, when do followers see
 it?"
 
 **Candidate:** "Within a few seconds — however long the fan-out queue
-takes. That's eventual consistency, and we agreed in Step 1 that a few
-seconds is acceptable for this product. The one place I'd insist on strong
-consistency is the poster's *own* profile: when you upload, you must see
-your own photo immediately, so we read the poster's own posts straight
-from the primary database."
+takes. That's eventual consistency, and we agreed in Step 1 that's
+acceptable. The one place I'd insist on strong consistency is the poster's
+*own* profile: when you upload, you must see your own photo immediately,
+so we read the poster's own posts straight from the primary."
 
 <Callout type="success">
   **Why this works:** this is what "depth" means — two named alternatives
@@ -299,24 +284,22 @@ from the primary database."
   the opening move: offering the interviewer a choice of deep-dive topic.
 </Callout>
 
-## 9. Step 7 — Handle failures (minute 37–40)
-
-<a id="step-7" />
+</Accordion>
+<Accordion title="Step 7: Handle failures (minute 37–40)" id="step-7">
 
 **Candidate:** "Let me stress-test the design, box by box.
 
-- **App server dies:** stateless, so the load balancer's health checks
-  route around it. Zero user impact.
+- **App server dies:** stateless, so health checks route around it. Zero
+  user impact.
 - **Database primary dies:** a replica is promoted. We might lose the last
-  second or two of writes depending on replication mode — for photo
-  metadata I'd accept async replication and that tiny risk, rather than
-  slow every write down.
+  second or two of writes with async replication — for photo metadata I'd
+  accept that tiny risk rather than slow every write down.
 - **Cache node dies:** feeds on that node fall back to pull mode; lists
   rebuild lazily. Rate-limit the fallback so we don't stampede the
   database.
-- **A fan-out worker dies mid-job:** the job returns to the queue and is
-  retried. Appending the same photo ID twice is easy to make harmless —
-  we de-duplicate by photo ID — so retries are safe.
+- **Fan-out worker dies mid-job:** the job returns to the queue and
+  retries. We de-duplicate by photo ID, so appending twice is harmless —
+  retries are safe.
 - **Object storage or CDN:** both are managed, multi-replica services; the
   realistic risk is a bad region, which multi-region buckets cover."
 
@@ -325,26 +308,24 @@ from the primary database."
   interviewer could, and each failure came with a **recovery story and a
   cost** ("we might lose a second of writes — and here's why that's
   acceptable"). That's the difference between reciting "no single point of
-  failure" and actually engineering for it.
+  failure" and engineering for it.
 </Callout>
 
-## 10. Step 8 — Tradeoffs (minute 40–43)
-
-<a id="step-8" />
+</Accordion>
+<Accordion title="Step 8: Tradeoffs (minute 40–43)" id="step-8">
 
 **Candidate:** "Three choices worth defending:
 
 1. **SQL over NoSQL for metadata.** I gave up effortless horizontal write
-   scaling, but our metadata write load is only hundreds per second, and I
-   gained a consistent follow graph and simple queries. Past maybe 10× our
-   scale, I'd shard by user ID.
+   scaling, but our write load is only hundreds per second, and I gained a
+   consistent follow graph and simple queries. Past maybe 10× our scale,
+   I'd shard by user ID.
 2. **Hybrid push-pull over pure push.** Pure push is simpler, but one
    celebrity post causing 50 million writes is a real outage risk. The
    hybrid costs extra merge logic on read — a fair price.
 3. **Eventual consistency on feeds.** Followers see posts seconds late; in
-   exchange the system stays fast and available under load. For a social
-   feed that's the right trade — for, say, a banking balance it would be
-   the wrong one."
+   exchange the system stays fast and available under load. Right trade
+   for a social feed — wrong one for, say, a banking balance."
 
 <Callout type="success">
   **Why this works:** each tradeoff follows the formula — *chose A over B,
@@ -353,42 +334,43 @@ from the primary database."
   when your own answer stops being right is a senior signal.
 </Callout>
 
-## 11. Step 9 — Final summary (minute 43–45)
-
-<a id="step-9" />
+</Accordion>
+<Accordion title="Step 9: Final summary (minute 43–45)" id="step-9">
 
 **Candidate:** "To summarize. We designed a photo-sharing app for 100
 million daily actives — about 50,000 reads per second at peak, 100-to-1
 read-heavy. Clients hit stateless app servers behind a load balancer.
 Metadata lives in SQL with read replicas; images live in object storage
-and are served by a CDN, so image bytes never touch our servers. Feeds are
+served by a CDN, so image bytes never touch our servers. Feeds are
 pre-computed by fan-out workers behind a queue and served from cache, with
-a pull path for celebrity accounts. Feeds are eventually consistent by a
-few seconds, which we agreed is acceptable. Every component survives a
-single failure. Given more time, I'd look at multi-region deployment,
-ranking the feed instead of pure recency, and likes and comments."
+a pull path for celebrities. Feeds are eventually consistent by a few
+seconds, which we agreed is acceptable. Every component survives a single
+failure. Given more time, I'd look at multi-region deployment, feed
+ranking, and likes and comments."
 
 **Interviewer:** "Nice. That's time — thank you."
 
-## 12. What made this a strong interview
+</Accordion>
+</Accordions>
+
+## What made this a strong interview
 
 <a id="lessons" />
 
-Five patterns to steal from this transcript:
+Five patterns to steal:
 
-1. **Propose, don't just ask.** "I'm imagining these three features — 
+1. **Propose, don't just ask.** "I'm imagining these three features —
    correct me" beats "what should it do?"
 2. **Every estimate ended in a design decision.** The math was a tool,
    never a performance.
 3. **Steps set up later steps.** The "few seconds delay is fine" agreement
    in Step 1 got cashed in twice — at the deep dive and at tradeoffs.
-4. **The candidate drove, but took hints.** They offered the interviewer
-   choices, followed redirections, and parked topics politely instead of
-   derailing.
+4. **The candidate drove, but took hints.** Offered choices, followed
+   redirections, parked topics politely.
 5. **The design attacked itself.** Failure modes and weaknesses came from
    the candidate first.
 
-## 13. Final memory hook
+## Remember this
 
 <a id="memory-hook" />
 
@@ -397,16 +379,15 @@ first to say where it leaks."**
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① The scale math" description="Re-read Step 2 — how the numbers drove everything." href="#step-2" />
-  <Card title="② The feed deep dive" description="Push vs pull vs hybrid, one more time." href="#step-6" />
-  <Card title="③ The final summary" description="The 2-minute close, word for word." href="#step-9" />
-  <Card title="④ The five patterns to steal" description="What made this interview strong." href="#lessons" />
+  <Card title="The scale math" description="Re-read Step 2 — how the numbers drove everything." href="#step-2" />
+  <Card title="The feed deep dive" description="Push vs pull vs hybrid, one more time." href="#step-6" />
+  <Card title="The five patterns to steal" description="What made this interview strong." href="#lessons" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Red flags and power moves — what makes candidates fail or shine."
+    title="Next: Red Flags and Power Moves →"
+    description="What makes candidates fail or shine."
     href="/docs/module-15/lesson-3-red-flags-and-power-moves"
   />
 </Cards>

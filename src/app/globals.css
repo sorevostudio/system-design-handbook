@@ -7,18 +7,14 @@
   --font-mono: var(--font-geist-mono);
 }
 
-/* Blueprint brand: electric indigo primary with cyan support.
-   Boxes, arrows, and architecture-grid — our own identity. */
+/* Vercel-style minimal: neutral monochrome primary (from the fumadocs
+   neutral preset) plus ONE restrained blue accent for interactive details. */
 :root {
-  --color-fd-primary: oklch(0.55 0.22 272);
-  --color-fd-ring: oklch(0.55 0.22 272);
-  --brand-indigo: #6366f1;
-  --brand-cyan: #22d3ee;
+  --brand-accent: #0070f3;
 }
 
 .dark {
-  --color-fd-primary: oklch(0.75 0.15 268);
-  --color-fd-ring: oklch(0.75 0.15 268);
+  --brand-accent: #3291ff;
 }
 
 /* Smooth anchor jumps, but never for users who prefer reduced motion. */
@@ -82,14 +78,9 @@ figure.shiki > div:has(> figcaption)::after {
   left: 0;
   bottom: -1px;
   height: 2px;
-  width: 40%;
-  max-width: 12rem;
+  width: 30%;
+  max-width: 10rem;
   pointer-events: none;
-  background: linear-gradient(
-    to right,
-    var(--brand-indigo),
-    var(--brand-cyan) 60%,
-    transparent
-  );
-  opacity: 0.65;
+  background: var(--brand-accent);
+  opacity: 0.7;
 }

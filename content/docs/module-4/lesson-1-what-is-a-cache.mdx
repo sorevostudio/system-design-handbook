@@ -5,48 +5,39 @@ description: Snacks in your school bag, cache hits and misses, and why a cache i
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A cache is a small, super-fast storage that keeps **copies of the
+  most-asked-for answers**, so the system doesn't fetch them from a slow
+  place again and again.
+</Callout>
 
-A **cache** is a small, super-fast storage that keeps **copies** of the
-answers people ask for most often, so the system doesn't have to fetch
-them from a slow place again and again.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine you're at school, and every time you feel hungry you have two
-choices:
+At school, every time you're hungry you have two choices: **walk to the
+shop** outside the gate — 10 minutes, maybe a queue, but it has
+*everything* — or **open your school bag**, where your mom packed some
+snacks. Five seconds, but only a few things fit.
 
-- **Walk to the shop** outside the school gate. It takes 10 minutes, you
-  have to cross the road, and there might be a queue. But the shop has
-  *everything*.
-- **Open your school bag**, where your mom packed some snacks in the
-  morning. It takes 5 seconds. But the bag only has a *few* things in it.
+Every smart kid keeps their **favourite snacks in the bag** and only walks
+to the shop for the rest.
 
-What does every smart kid do? They keep their **favourite snacks in the
-bag** and only walk to the shop for things the bag doesn't have.
+Three things about the bag:
 
-Notice three things about the bag:
-
-- The bag is **much faster** than the shop, but **much smaller**. It can't
-  hold everything the shop has — only the few things you reach for again
-  and again.
-- The snacks in the bag are **copies of what the shop sells**, not new
-  inventions. If your bag gets stolen, you're sad for a minute, but nothing
-  is truly lost — you can always walk to the shop and buy them again.
-- Sometimes the bag lets you down. You reach in for a biscuit and it's
-  **not there** — your little brother ate it. Now you have to walk to the
-  shop anyway. Reaching in and finding the snack is a **hit**. Reaching in
-  and finding nothing is a **miss**.
+- It's **much faster** than the shop, but **much smaller** — it holds only
+  the few things you reach for again and again.
+- The snacks are **copies of what the shop sells**. If the bag is stolen,
+  nothing is truly lost — you can always buy them again.
+- Sometimes you reach in and the biscuit is **not there** — your little
+  brother ate it. Finding the snack is a **hit**; finding nothing is a
+  **miss**, and you walk to the shop anyway.
 
 **A cache is the school bag. The shop is the database. Smart systems keep
 the most-asked-for stuff in the bag, and only walk to the shop when the
 bag doesn't have it.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Here's how the school-bag story maps to real software:
 
@@ -58,16 +49,8 @@ Here's how the school-bag story maps to real software:
 | Bag is empty, walk to shop | **Cache miss** | The data wasn't in the cache — the system must fetch it from the database, which is slower |
 | Packing your favourite snacks | **Populating the cache** | Storing a copy of data in the cache after fetching it, so the *next* request is fast |
 
-Two jargon words, explained immediately:
-
-- **RAM (memory)** — a computer's fast, temporary workspace. Reading from
-  RAM takes about 100 nanoseconds. Reading from a disk-based database can
-  take milliseconds — that's roughly **10,000x slower**. RAM is fast but
-  small and forgets everything when the power goes off.
-- **Latency** — the waiting time between asking for something and getting
-  it. Caches exist to cut latency.
-
-### Mandatory comparison: cache vs database
+One jargon word, explained immediately: **latency** — the waiting time
+between asking for something and getting it. Caches exist to cut latency.
 
 These two get confused constantly, so let's be very clear:
 
@@ -86,9 +69,37 @@ These two get confused constantly, so let's be very clear:
   bug, not a design choice.
 </Callout>
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+```mermaid
+flowchart LR
+    U[User] --> S[App Server]
+    S -->|1. check first| C[Cache\nfast, small, copies]
+    C -->|hit: found it!| S
+    S -->|2. only on miss| DB[(Database\nslow, huge, original)]
+    DB -->|data| S
+    S -->|3. save copy\nfor next time| C
+```
+
+Read it like the school bag: check the bag first (step 1). Only if the bag
+is empty, walk to the shop (step 2). And when you come back from the shop,
+**put a copy in the bag** so tomorrow you don't have to walk again
+(step 3).
+
+<Callout title="Good to know">
+  Reading from RAM takes about 100 nanoseconds. Reading from a disk-based
+  database can take milliseconds — roughly **10,000x slower**. That gap is
+  the entire reason caches exist.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Caching exists because of one simple observation: **most requests ask for
 the same things.**
@@ -113,28 +124,8 @@ Caching is often the **single cheapest performance win** in all of System
 Design: one small layer, and suddenly your database is doing 1% of its old
 work.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-```mermaid
-flowchart LR
-    U[User] --> S[App Server]
-    S -->|1. check first| C[Cache\nfast, small, copies]
-    C -->|hit: found it!| S
-    S -->|2. only on miss| DB[(Database\nslow, huge, original)]
-    DB -->|data| S
-    S -->|3. save copy\nfor next time| C
-```
-
-Read it like the school bag: check the bag first (step 1). Only if the bag
-is empty, walk to the shop (step 2). And when you come back from the shop,
-**put a copy in the bag** so tomorrow you don't have to walk again
-(step 3).
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: opening a restaurant menu" id="flow">
 
 Here's what happens when a user opens a restaurant's menu in a food
 delivery app:
@@ -165,9 +156,8 @@ a **cache stampede** risk. A well-designed system makes sure the database
 can survive (even slowly) without the cache, because the cache is a
 speed-up, not a crutch.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Netflix" id="company-example">
 
 **Netflix** has publicly described how heavily it depends on caching. When
 you open Netflix, the rows of shows, titles, and personalized data you see
@@ -185,9 +175,8 @@ confidential detail.*
 The lesson: at Netflix scale, the cache isn't a nice-to-have garnish. The
 **database answers rarely; the cache answers almost always.**
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Using the cache as the source of truth.** Storing data *only* in the
   cache. Caches can be wiped, restarted, or evict data when full — and
@@ -204,9 +193,8 @@ The lesson: at Netflix scale, the cache isn't a nice-to-have garnish. The
   full. On a cold start (empty cache), every request is a miss — if the
   database can't handle that burst, the app dies exactly when it restarts.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** You honestly might not need a cache at all. The database
 handles 100 users' queries without breaking a sweat. Adding a cache now is
@@ -229,9 +217,8 @@ keeping them all correct becomes the hard problem (Lesson 4).
 The pattern from Module 0 repeats: you don't invent new pieces at scale —
 you add **more caches at more layers, plus coordination.**
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Speed vs freshness.** A cached answer is fast but might be slightly
   old (**stale** — out of date compared to the database). Fresh answers
@@ -247,12 +234,8 @@ you add **more caches at more layers, plus coordination.**
   is temporarily slow (or at risk of overload) until the cache "warms up"
   with popular data again.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"What is a cache and when would you use one?"* —
-here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "A cache is a fast, small storage layer — usually in memory — that holds
 > copies of frequently accessed data so repeated reads don't have to hit
@@ -271,9 +254,8 @@ Interviewers are listening for: do you know a cache holds **copies, not
 originals**, and do you volunteer the **staleness tradeoff** without being
 asked?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Open any app you use daily and play "spot the cache":
 
@@ -290,7 +272,10 @@ Open any app you use daily and play "spot the cache":
 Hint for #3: how often does each one change, and how bad is it if the
 user sees an old copy?
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -303,16 +288,15 @@ database — is always the real source of truth.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the school bag story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the cache hit/miss diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The school bag, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Browser cache & CDN cache — copies that live near the user."
+    title="Next: Browser Cache & CDN Cache →"
+    description="Copies that live near the user."
     href="/docs/module-4/lesson-2-browser-and-cdn-cache"
   />
 </Cards>

@@ -5,9 +5,9 @@ description: The classic file-sync interview question — block storage, delta s
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
-Dropbox is a folder on your computer that is secretly connected to the internet. Anything you drop into that folder appears — automatically, with no "upload" button — on all your other devices and on the Dropbox website. It made "file sync" famous, and "Design Dropbox" became one of the most-asked system design interview questions in the world.
+Dropbox is a folder on your computer that is secretly connected to the internet. Anything you drop into that folder appears — automatically, with no "upload" button — on all your other devices and on the Dropbox website. "Design Dropbox" became one of the most-asked system design interview questions in the world.
 
 **Class-2 analogy:** Imagine you and your twin have two toy boxes, one in each of your rooms. A helpful robot watches both boxes. The moment you put a toy car in your box, the robot quietly puts an identical toy car in your twin's box. If you paint your car red, the robot paints the twin's car red too — and it's clever: it only carries the *paint*, not a whole new car. Dropbox's desktop client is that robot.
 
@@ -15,7 +15,49 @@ Dropbox is a folder on your computer that is secretly connected to the internet.
 **Drive vs Dropbox — why two case studies?** The products overlap a lot, and so do the designs. This chapter goes deeper on the parts Dropbox is famous for: the **desktop sync engine**, **block-level delta sync**, and the **long-polling notification** design Dropbox described publicly. If you haven't read the [Google Drive case study](/docs/module-14/08-google-drive), read it first — we build on it.
 </Callout>
 
-## 2. Requirements
+## The architecture
+
+```mermaid
+flowchart TB
+    subgraph Device
+        W[Folder Watcher] --> IDX[Indexer\nchunk + hash]
+        IDX --> LDB[(Local DB\nlast synced state)]
+    end
+    IDX --> MS[Meta Service]
+    MS --> MDB[(Metadata DB\nfile journal, sharded)]
+    IDX -- new blocks only --> BS[Block Service]
+    BS --> BST[(Block Storage\ncontent-addressed, replicated)]
+    MS --> NQ[Change events] --> NT[Notification Tier\nmillions of long polls]
+    NT -.wake up.-> OD[Other devices]
+    OD --> MS
+```
+
+**Walk through "you save a file":**
+
+1. The **watcher** gets an OS event: `report.docx` changed.
+2. The **indexer** splits the file into 4 MB blocks and hashes each one. Comparing against the local DB, it sees blocks 1–9 are unchanged and block 10 is new.
+3. Client calls `POST /commit` with the full block list (just hashes). The meta service checks its block index: "I already have blocks 1–9 (maybe from you, maybe from *anyone on Earth*). Send block 10."
+4. Client uploads block 10 to the **block service**, which stores it replicated.
+5. Client re-commits; the meta service appends a new `file_journal` row and bumps the namespace cursor.
+6. The notification tier releases the long-poll requests of your other devices: "namespace moved past cursor c42."
+7. Each device calls `GET /delta?cursor=c42`, learns the new block list, downloads only block 10, and rebuilds the file locally.
+
+Total bytes moved for a 40 MB file with one edited section: **~4 MB**, not 40.
+
+<Callout title="Good to know">
+  The single most impressive thing to draw is the **commit-with-hashes
+  handshake**: the client proposes a change by sending only block hashes
+  (a few bytes each), and the server replies with the short list of blocks
+  it has never seen. Only those get uploaded. That one move gives you
+  dedup, delta sync, and bandwidth thrift all at once.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
 
 > **You:** Is the main client a desktop app watching a folder, rather than a web upload page?
 > **Interviewer:** Yes — the desktop sync client is the heart of the product. Web and mobile also exist.
@@ -44,12 +86,13 @@ Dropbox is a folder on your computer that is secretly connected to the internet.
 - Very bandwidth-frugal — many users are on slow or metered connections
 - Scale: hundreds of millions of users, exabyte-class storage
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 **Users and files:**
 - Registered users: 700 million; daily active: 100 million
 - Average user stores 5 GB → total ≈ 700M × 5 GB = **3.5 exabytes** logical storage
-- Dedup + compression typically cut real stored bytes substantially (many users store the same popular files), but plan raw capacity in exabytes regardless.
+- Dedup + compression typically cut real stored bytes substantially, but plan raw capacity in exabytes regardless.
 
 **Write traffic:**
 - Each active user changes ~10 files/day (autosaves count!)
@@ -65,7 +108,8 @@ Dropbox is a folder on your computer that is secretly connected to the internet.
 - Average transferred payload per change ≈ 200 KB (thanks to delta sync)
 - 10,000 changes/sec × 200 KB = **~2 GB/sec** sustained upload into storage, plus larger download traffic for fan-out to other devices.
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 The desktop client speaks to three logical services. Simplified endpoints:
 
@@ -87,9 +131,10 @@ Sharing:
   POST /shares               → share a folder: { folderId, email, role }
 ```
 
-The two-step **commit** design is the clever bit: the client first *proposes* a change by sending only block hashes (a few bytes each). The server answers with the short list of blocks it has never seen. Only those get uploaded. Then the commit finalizes.
+The two-step **commit** design is the clever bit: the client first *proposes* a change by sending only block hashes. The server answers with the short list of blocks it has never seen. Only those get uploaded. Then the commit finalizes.
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 **`users`** — user_id, email, quota, used_bytes
 
@@ -122,38 +167,8 @@ The two-step **commit** design is the clever bit: the client first *proposes* a 
 
 **Client-side local DB** (often overlooked in interviews — mention it!): the desktop client keeps its own small database (SQLite in practice) recording the last-synced state of every local file — path, hashes, mtime. This is how it can tell "changed locally," "changed remotely," or "changed in both places" after being offline.
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    subgraph Device
-        W[Folder Watcher] --> IDX[Indexer\nchunk + hash]
-        IDX --> LDB[(Local DB\nlast synced state)]
-    end
-    IDX --> MS[Meta Service]
-    MS --> MDB[(Metadata DB\nfile journal, sharded)]
-    IDX -- new blocks only --> BS[Block Service]
-    BS --> BST[(Block Storage\ncontent-addressed, replicated)]
-    MS --> NQ[Change events] --> NT[Notification Tier\nmillions of long polls]
-    NT -.wake up.-> OD[Other devices]
-    OD --> MS
-```
-
-**Walk through "you save a file":**
-
-1. The **watcher** gets an OS event: `report.docx` changed.
-2. The **indexer** splits the file into 4 MB blocks and hashes each one. Comparing against the local DB, it sees blocks 1–9 are unchanged and block 10 is new.
-3. Client calls `POST /commit` with the full block list (just hashes). The meta service checks its block index: "I already have blocks 1–9 (maybe from you, maybe from *anyone on Earth*). Send block 10."
-4. Client uploads block 10 to the **block service**, which stores it replicated.
-5. Client re-commits; the meta service appends a new `file_journal` row and bumps the namespace cursor.
-6. The notification tier releases the long-poll requests of your other devices: "namespace moved past cursor c42."
-7. Each device calls `GET /delta?cursor=c42`, learns the new block list, downloads only block 10, and rebuilds the file locally.
-
-Total bytes moved for a 40 MB file with one edited section: **~4 MB**, not 40.
-
-## 7. Deep dives
-
-### Deep dive 1: The sync engine's three-way comparison
+</Accordion>
+<Accordion title="The sync engine's three-way comparison" id="deep-dive-1">
 
 After a laptop has been offline for a week, the client must decide, *per file*, what happened. It compares three snapshots:
 
@@ -172,11 +187,12 @@ Without the recorded middle state **S**, you cannot tell "I changed it" from "th
 
 On conflict, Dropbox's public behavior is the honest one: keep the server's version at the original name, and save yours as `report (Prince's conflicted copy 2026-07-02).docx`. Both sync everywhere. **Never silently drop an edit.**
 
-### Deep dive 2: Delta sync when content shifts — rolling hashes
+</Accordion>
+<Accordion title="Delta sync when content shifts — rolling hashes" id="deep-dive-2">
 
 Fixed 4 MB blocks have a weakness: insert one sentence at the **top** of a big file and every block boundary shifts — all blocks hash differently, and "delta" sync degenerates into a full upload.
 
-The fix used by rsync-style systems: **content-defined chunking** with a rolling hash. Instead of cutting every 4 MB exactly, cut wherever the last few bytes' rolling hash hits a magic pattern. Boundaries then "stick" to content, so inserting text early in the file only changes the one chunk it lands in — later chunks keep their boundaries and hashes.
+The fix used by rsync-style systems: **content-defined chunking** with a rolling hash. Instead of cutting every 4 MB exactly, cut wherever the last few bytes' rolling hash hits a magic pattern. Boundaries then "stick" to content, so inserting text early in the file only changes the one chunk it lands in.
 
 <CompareDiagrams>
 <CompareCol label="Fixed-size blocks — insert at top shifts everything">
@@ -203,7 +219,8 @@ flowchart LR
 
 Tradeoff: content-defined chunking costs more CPU on the client and produces variable-size chunks (messier bookkeeping). Fixed blocks are fine for append-mostly files; rolling hashes shine for edited documents. Mentioning this distinction is a strong senior signal.
 
-### Deep dive 3: Notifications at 50M connections — long polling
+</Accordion>
+<Accordion title="Notifications at 50M connections — long polling" id="deep-dive-3">
 
 Dropbox publicly described using **HTTP long polling** for change notifications:
 
@@ -221,16 +238,18 @@ sequenceDiagram
     D->>N: GET /subscribe?cursor=c43  (immediately re-subscribe)
 ```
 
-Why long polling instead of WebSockets? It's plain HTTP — friendly to old proxies and corporate firewalls, trivially load-balanced, and each held request is cheap if servers use event-driven I/O. The notification tier does **no heavy work**: it answers only "something changed, go ask the meta service" — a tiny, stateless "wake-up bell" that's easy to scale horizontally. Timed-out polls simply reconnect, which doubles as a liveness check.
+Why long polling instead of WebSockets? It's plain HTTP — friendly to old proxies and corporate firewalls, trivially load-balanced, and each held request is cheap with event-driven I/O. The notification tier does **no heavy work**: it answers only "something changed, go ask the meta service" — a tiny, stateless "wake-up bell" that's easy to scale horizontally. Timed-out polls simply reconnect, which doubles as a liveness check.
 
-### Deep dive 4: Cross-user dedup and its garbage problem
+</Accordion>
+<Accordion title="Cross-user dedup and its garbage problem" id="deep-dive-4">
 
 Blocks are content-addressed, so dedup is *global*: if a million users store the same movie file, its blocks are stored once with `ref_count = 1,000,000`. Massive savings — but two hard edges:
 
 - **Deletion is never simple.** Deleting your file only decrements ref counts. A block dies only when its count hits zero AND the 30-day version-history window has passed. In practice this is an offline **garbage collection** job, because synchronous ref-counting under concurrent commits is race-prone.
 - **Security wrinkle:** naive cross-user dedup lets an attacker "probe" whether some exact file already exists (upload is suspiciously instant). Real systems mitigate — e.g., always require proof of possession of the full content, not just its hash.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 | Failure | Impact | Handling |
 |---|---|---|
@@ -242,15 +261,17 @@ Blocks are content-addressed, so dedup is *global*: if a million users store the
 | Clock skew / weird mtimes on client | False change detection | Never trust mtime alone — verify with content hashes before uploading |
 | User's own bug: sync loop (app rewrites file endlessly) | Bandwidth storm | Rate-limit per device, detect rapid identical-size oscillations, back off with jitter |
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
-- **Thick smart client vs thin client.** Dropbox's power is a heavy desktop client (watcher, chunker, local DB, retry logic). More engineering, more platform pain (Windows/macOS/Linux file-system quirks) — but it's what makes sync magical. A web-only product could skip nearly all of it.
+- **Thick smart client vs thin client.** Dropbox's power is a heavy desktop client (watcher, chunker, local DB, retry logic). More engineering, more platform pain — but it's what makes sync magical. A web-only product could skip nearly all of it.
 - **Fixed blocks vs content-defined chunks.** Simplicity + cheap CPU vs much better deltas on edited files. Many systems use fixed blocks and accept occasional full re-uploads.
 - **Long polling vs WebSockets vs plain polling.** Long polling: firewall-friendly, simple. WebSockets: lower overhead per message, but stateful and prouder infrastructure. Plain polling: simplest, wasteful at 50M devices.
 - **Build your own block store vs cloud object storage.** Dropbox famously started on Amazon S3 and later migrated to its own storage system ("Magic Pocket") once scale made owning hardware cheaper. Lesson for interviews: **start on S3; owning exabytes is a later optimization**, justified only by enormous, predictable scale.
 - **Sync granularity: file vs block.** File-level sync (re-upload whole file) is dramatically simpler and fine for small files. Block-level pays off exactly when files are big and edited often.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 One breath: **a smart desktop client chunks and hashes files, a meta service keeps an append-only per-namespace journal, a content-addressed block store holds deduplicated bytes, and a long-poll notification tier turns polling into push.** Cursors make offline catch-up trivial; version-checked commits turn races into visible conflicted copies instead of silent data loss.
 
@@ -269,7 +290,8 @@ flowchart TB
     GC[GC job\nref counts] --> BS
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 1. **The commit-with-hashes handshake** ("client sends hashes, server says which blocks to upload") is the single most impressive thing to draw. It shows you understand dedup, delta sync, and bandwidth thrift in one move.
 2. **Explain how the client detects changes** — three-way compare against a local last-synced DB. Most candidates never mention the client database; interviewers notice when you do.
@@ -277,6 +299,9 @@ flowchart TB
 4. **Conflicted copies, not merges.** Say explicitly: version check on commit, loser becomes a conflicted copy, nothing is ever silently lost.
 5. **Numbers discipline:** call out that 50M concurrent idle connections is its own scaling problem, separate from data bandwidth. Splitting the "wake-up bell" tier from the meta tier shows architectural maturity.
 6. **Classic follow-ups:** "What if a file changes while you're reading it for upload?" (hash again after read; commit only stable snapshots), "How do shared folders work?" (namespaces + mounts), and "Why did Dropbox leave S3?" (cost at exabyte scale — and why you *shouldn't* start there).
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

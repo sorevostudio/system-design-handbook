@@ -5,50 +5,46 @@ description: Neighborhood library branches, the catalog that finds every book, a
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A **CDN** keeps copies of your files in hundreds of locations near users
+  so downloads are fast and your storage isn't crushed — and a **metadata
+  database** is the catalog that remembers what every file is, who owns
+  it, and where it lives.
+</Callout>
 
-A **CDN** keeps copies of your files in hundreds of locations near users so
-downloads are fast and your storage isn't crushed — and a **metadata
-database** is the catalog that remembers what every file is, who owns it,
-and where it lives.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine a country with exactly **one giant central library**, in one city.
-Every book in the nation lives there. If you live in that city — great. If
-you live 2,000 km away, every time you want a book you mail a request,
-wait days for delivery, and during exam season the central library's
-mailroom collapses under a million requests.
+Imagine a country with exactly **one giant central library**, in one
+city. Every book in the nation lives there. If you live in that city —
+great. If you live 2,000 km away, every book means mailing a request and
+waiting days — and during exam season the central mailroom collapses
+under a million requests.
 
-So the country builds **neighborhood branch libraries** — small buildings
-in every town. Branches don't hold every book; they hold **copies of the
-books people around here actually read**: this month's bestsellers, local
-school textbooks. When you ask your branch for a popular book, it's on the
-shelf — you get it in minutes. If you ask for something rare, the branch
-orders it from the central library once, hands it to you a bit slower, and
-**keeps a copy on its shelf** for the next neighbor who asks.
+So the country builds **neighborhood branch libraries**. Branches don't
+hold every book; they hold **copies of the books people around here
+actually read** — this month's bestsellers, local textbooks. Ask for a
+popular book and it's on the shelf in minutes. Ask for something rare and
+the branch orders it from the central library once, hands it to you a bit
+slower, and **keeps a copy on its shelf** for the next neighbor who asks.
 
 Two more details make the system work:
 
-- **The catalog.** Every library has a card catalog — a drawer of small
-  cards. The card is not the book. It tells you *about* the book: title,
-  author, which shelf, is it borrowed, who borrowed it. Without the
-  catalog, a million books is just a warehouse of paper nobody can find
-  anything in.
-- **Old copies get cleared out.** Branch shelves are small. Books nobody
-  has touched in months get removed to make room for new bestsellers. And
-  when the central library issues a corrected new edition, branches must
-  toss the old copies — otherwise readers keep getting the wrong version.
+- **The catalog.** The card is not the book — it tells you *about* the
+  book: title, author, which shelf, is it borrowed, who borrowed it.
+  Without the catalog, a million books is just a warehouse of paper
+  nobody can find anything in.
+- **Old copies get cleared out.** Branch shelves are small: books nobody
+  has touched in months get removed for new bestsellers. And when the
+  central library issues a corrected new edition, branches must toss the
+  old copies — otherwise readers keep getting the wrong version.
 
 **The CDN is the branch library network. The object store is the central
 library. Metadata is the card catalog. And "clearing old copies" is the
 cache problem you'll fight your whole career.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Library piece | Software piece | What it means |
 |---|---|---|
@@ -63,52 +59,23 @@ cache problem you'll fight your whole career.**
 
 Two patterns worth naming:
 
-- **Immutable URLs beat invalidation.** Remember from Lesson 1 that
-  objects never change in place. If every new version of a file gets a
-  *new key* (`avatar-v2-8fk2.jpg`), you never need to invalidate anything
-  — old URLs keep serving old bytes, new pages reference new URLs, and
-  caches can hold copies forever. Most media systems avoid cache
-  invalidation almost entirely this way.
+- **Immutable URLs beat invalidation.** From Lesson 1, objects never
+  change in place. If every new version of a file gets a *new key*
+  (`avatar-v2-8fk2.jpg`), you never need to invalidate anything — old
+  URLs keep serving old bytes, new pages reference new URLs, and caches
+  can hold copies forever. Most media systems avoid cache invalidation
+  almost entirely this way.
 - **Signed URLs at the edge.** For private files, the CDN can check a
   cryptographic signature and expiry on each URL (like Lesson 2's
   presigned upload slips, but for downloads) — so even cached private
   content is only served to people your backend authorized.
 
-And to be crystal clear about the split: when your app shows a video page,
-the **metadata DB** answers "what is this video, who made it, which
-qualities exist, may this user watch it?" — and the **CDN** answers "here
-are the actual bytes, from a server 20 km away."
+The split, crystal clear: when your app shows a video page, the
+**metadata DB** answers "what is this video, who made it, which qualities
+exist, may this user watch it?" — and the **CDN** answers "here are the
+actual bytes, from a server 20 km away."
 
-## 4. Why this exists
-
-<a id="why" />
-
-Why not just serve every file straight from the object store?
-
-- **Physics.** Data can't travel faster than light through cables. A user
-  in Delhi fetching from a store in Virginia pays ~200+ milliseconds of
-  round-trip *per request* — and video players make many requests. Far
-  away = slow, always, no matter how good your code is.
-- **Origin overload and cost.** A viral video watched 10 million times,
-  served straight from origin, means 10 million reads and an enormous
-  bandwidth bill. Through a CDN, the origin might serve each segment a
-  few hundred times (once-ish per edge location) — the other 9,999,700
-  reads come from edge shelves. CDNs turn viral moments from outages into
-  non-events.
-- **Media is the perfect cache customer.** Files are immutable, read
-  millions of times, written once. Caching things that never change is
-  the easy, glorious case of caching (compare Module 4's harder cases).
-
-And why does metadata get its own emphasis? Because **the object store
-can't answer questions.** It can only fetch by exact key. "Show this
-user's photos, newest first," "list videos over 10 minutes," "is this
-private?" — every one of those is a *database* query. A media system
-without a metadata DB is the warehouse without the catalog: the bytes
-exist, but nothing can be found, listed, secured, or counted. Losing files
-is a disaster, but losing *metadata* is arguably worse — the files are
-still there and nobody knows what any of them are.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -141,12 +108,45 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-Note the bottom-left of the second diagram: the metadata database never
-touches file bytes. It hands out *URLs*; the CDN hands out *bytes*.
+<Callout title="Good to know">
+  Note the bottom-left of the second diagram: the metadata database never
+  touches file bytes. It hands out *URLs*; the CDN hands out *bytes*.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Why not just serve every file straight from the object store?
+
+- **Physics.** Data can't travel faster than light through cables. A user
+  in Delhi fetching from a store in Virginia pays ~200+ milliseconds of
+  round-trip *per request* — and video players make many requests. Far
+  away = slow, always, no matter how good your code is.
+- **Origin overload and cost.** A viral video watched 10 million times,
+  served straight from origin, means 10 million reads and an enormous
+  bandwidth bill. Through a CDN, the origin might serve each segment a
+  few hundred times (once-ish per edge location) — the other 9,999,700
+  reads come from edge shelves. CDNs turn viral moments from outages into
+  non-events.
+- **Media is the perfect cache customer.** Files are immutable, read
+  millions of times, written once. Caching things that never change is
+  the easy, glorious case of caching (compare Module 4's harder cases).
+
+And why does metadata get its own emphasis? Because **the object store
+can't answer questions.** It can only fetch by exact key. "Show this
+user's photos, newest first," "list videos over 10 minutes," "is this
+private?" — every one of those is a *database* query. A media system
+without a metadata DB is the warehouse without the catalog: the bytes
+exist, but nothing can be found, listed, secured, or counted. Losing files
+is a disaster, but losing *metadata* is arguably worse — the files are
+still there and nobody knows what any of them are.
+
+</Accordion>
+<Accordion title="Step by step: pressing play in Delhi" id="flow">
 
 A viewer in Delhi presses play on a video (continuing Lesson 3's story):
 
@@ -184,9 +184,8 @@ A viewer in Delhi presses play on a video (continuing Lesson 3's story):
 - *A signed URL expires mid-binge:* the player quietly asks the backend
   for a fresh one. Users never see it.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Netflix" id="company-example">
 
 **Netflix** is public and proud about its delivery design. It built its
 own CDN, **Open Connect**, and ships physical caching appliances — servers
@@ -208,9 +207,8 @@ Netflix is the branch-library idea taken to its extreme: the branch is
 inside your neighborhood's ISP, and the bestsellers are stocked the night
 before you ask.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Serving media from your API servers.** The final boss of this
   module's repeated warning: bytes belong on the object-store-plus-CDN
@@ -236,9 +234,8 @@ before you ask.
   hit rates are low and origin latency still matters — measure, don't
   assume.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** object store URLs served directly are honestly fine, and
 your metadata fits in one small database. But CDNs have generous free
@@ -268,9 +265,8 @@ and a cache (Module 4) for hot catalog rows.
   *and* objects *and* eventually CDN copies — a coordinated,
   multi-system deletion pipeline.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Freshness vs speed.** Long cache TTLs mean fast serving and cheap
   origins, but stale content lingers after changes. Immutable versioned
@@ -291,9 +287,8 @@ and a cache (Module 4) for hot catalog rows.
   by reconciliation, updated in careful order (write object first, then
   metadata; delete metadata first, then object).
 
-## 11. Interview answer version
-
-<a id="interview" />
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 If an interviewer asks, *"How would you deliver photos and videos to
 users globally, and how do you track what you've stored?"* — here's a
@@ -320,9 +315,8 @@ object-store origin, immutable versioned URLs instead of invalidation,
 signed URLs for private content, and metadata as a first-class database
 problem.**
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design (on paper) delivery + metadata for a **music streaming app** with
 listeners across India, Europe, and Brazil:
@@ -342,7 +336,10 @@ listeners across India, Europe, and Brazil:
 There's no single correct answer — the goal is to feel how bytes and
 catalog are different problems with different failure modes.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -356,16 +353,15 @@ and can find none of them.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the branch library story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the two Mermaid diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The branch libraries, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Module 8 — the next stop on the roadmap."
+    title="Next: Module 8 →"
+    description="The next stop on the roadmap."
     href="/docs/module-8"
   />
 </Cards>

@@ -5,14 +5,14 @@ description: A token gate that stops crowd-crush, and a doorman who says "defini
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A **rate limiter caps how many requests a caller may make per unit of
+  time** so no one can drown the system, and a **Bloom filter** is a tiny
+  memory trick that answers "have I seen this before?" with either
+  *definitely no* or *probably yes* — using almost no space.
+</Callout>
 
-A **rate limiter** caps how many requests a caller may make per unit of
-time so no one can drown the system, and a **Bloom filter** is a
-tiny memory trick that answers "have I seen this before?" with either
-*definitely no* or *probably yes* — using almost no space.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
@@ -20,39 +20,33 @@ Two gatekeepers stand at the entrance of a giant amusement park.
 
 **Gatekeeper 1: the token gate (rate limiter).** The most popular ride
 can safely run 10 people per minute. Without a gate, a school trip of 300
-kids rushes it at once — crush, chaos, ride breaks. So the park gives
-each visitor a small **bucket of tokens**: your bucket holds at most 5
-tokens, and one new token drops in every 12 seconds. Riding costs one
-token. Want 3 quick rides in a row? Fine — you saved tokens, spend the
-burst. Want to ride 50 times a minute? Impossible — your bucket refills
-at a fixed drip, and when it's empty the gate politely says **"wait a
-bit, then try again."** The ride never gets crushed, no matter how
-excited the crowd is, and normal visitors barely notice the gate exists.
+kids rushes it at once — crush, chaos, ride breaks. So each visitor gets
+a small **bucket of tokens**: it holds at most 5, and one new token drops
+in every 12 seconds. Riding costs one token. Three quick rides in a row?
+Fine — you saved tokens, spend the burst. Fifty rides a minute?
+Impossible — the bucket refills at a fixed drip, and when it's empty the
+gate says **"wait a bit, then try again."** The ride never gets crushed,
+and normal visitors barely notice the gate exists.
 
 **Gatekeeper 2: the maybe-doorman (Bloom filter).** The park has a
-banned-visitors list with 10 million names, kept in a huge record room —
-checking it takes a slow walk to the back office. Looking up *every*
-visitor there would make the queue a mile long. So the doorman keeps a
-strange little card of, say, 100 stamp-boxes. When someone is banned,
-three boxes — chosen by a fixed rule from the letters of their name — get
-stamped. Now when a visitor arrives, the doorman checks their three
-boxes:
+banned-visitors list of 10 million names in a huge record room — checking
+it means a slow walk to the back office. So the doorman keeps a strange
+little card of 100 stamp-boxes. When someone is banned, three boxes —
+chosen by a fixed rule from their name — get stamped. When a visitor
+arrives, the doorman checks their three boxes:
 
-- **Any box unstamped?** "You're **definitely not** on the banned list —
-  walk in." No trip to the record room. This happens for almost everyone.
-- **All three stamped?** "You're **maybe** on the list — please step
-  aside while we check the record room." Sometimes it's a real banned
-  person; sometimes it's an innocent visitor whose three boxes happen to
-  overlap with stamps from *other* names — a **false alarm**.
+- **Any box unstamped?** "You're **definitely not** banned — walk in."
+  No trip to the record room. This happens for almost everyone.
+- **All three stamped?** "You're **maybe** on the list — step aside while
+  we check." Sometimes it's a real banned person; sometimes an innocent
+  visitor whose boxes happen to overlap with stamps from *other* names —
+  a **false alarm**.
 
-The card can never miss a truly banned person (their boxes were
-definitely stamped), but it occasionally flags an innocent one. In
-exchange, a card the size of a postcard filters a list of 10 million
+The card can never miss a truly banned person, but it occasionally flags
+an innocent one. In exchange, a postcard-sized card filters 10 million
 names, and the slow record room is visited rarely.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 **A rate limiter** is a component (usually in the API gateway from
 Lesson 2, or a middleware) that tracks how many requests each caller —
@@ -86,9 +80,36 @@ at extra cost). Classic uses: "is this username taken?", "is this URL
 malicious?", "is this key even present in that database file?" — anywhere
 a cheap "definitely no" avoids an expensive lookup.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+Both gatekeepers in one request path:
+
+```mermaid
+flowchart TB
+    U[Client] --> RL[Rate Limiter\ntoken bucket per user]
+    RL -->|has token| API[API Server]
+    RL -->|bucket empty| R429[429 Too Many Requests\nretry after 20s]
+    RL --- Redis[(Redis\nshared counters)]
+    API --> BF{Bloom Filter\nusername taken?}
+    BF -->|definitely no| OK[Create account\nno DB lookup needed]
+    BF -->|maybe yes| DB[(Database\nreal check)]
+    DB -->|actually free| OK
+    DB -->|actually taken| Taken[Ask for another name]
+```
+
+<Callout title="Good to know">
+  The limiter guards the front door; the Bloom filter guards the
+  expensive database trip. **Both exist to say cheap "no"s early.**
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 **Why rate limiters exist:**
 
@@ -111,31 +132,8 @@ is too slow. A Bloom filter answers the overwhelming "no" cases instantly
 in tiny memory, and only the rare "maybe" pays for the real lookup. It's
 a bouncer for expensive work.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-Both gatekeepers in one request path:
-
-```mermaid
-flowchart TB
-    U[Client] --> RL[Rate Limiter\ntoken bucket per user]
-    RL -->|has token| API[API Server]
-    RL -->|bucket empty| R429[429 Too Many Requests\nretry after 20s]
-    RL --- Redis[(Redis\nshared counters)]
-    API --> BF{Bloom Filter\nusername taken?}
-    BF -->|definitely no| OK[Create account\nno DB lookup needed]
-    BF -->|maybe yes| DB[(Database\nreal check)]
-    DB -->|actually free| OK
-    DB -->|actually taken| Taken[Ask for another name]
-```
-
-The limiter guards the front door; the Bloom filter guards the expensive
-database trip. Both exist to say cheap "no"s early.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: a signup rush hits both gatekeepers" id="flow">
 
 A signup rush hits an app — watch both blocks work:
 
@@ -162,9 +160,8 @@ A signup rush hits an app — watch both blocks work:
    so future checks see it. Note the filter never *replaces* the
    database's final word — it only shields it.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: GitHub and Chrome" id="company-example">
 
 **GitHub's public API** rate limits are documented openly: authenticated
 callers get around 5,000 requests per hour, responses carry headers like
@@ -181,9 +178,8 @@ contain.
 *This is a simplified, educational summary based on public documentation
 and engineering write-ups — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Per-server counters behind a load balancer.** Ten servers, each
   allowing "100/minute" from its own memory = a real limit of 1,000.
@@ -206,9 +202,8 @@ and engineering write-ups — not internal confidential detail.*
   deleting isn't supported — plan capacity, and rebuild the filter
   periodically from the source of truth.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** No rate limiter beyond maybe a login-attempt cap
 (security, not scale), and a plain database index answers "username
@@ -232,9 +227,8 @@ sized with headroom. At this scale, both blocks are also *observed*
 (Module 12): dashboards track 429 rates and filter false-positive rates,
 because a mis-tuned gatekeeper silently turns away real customers.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Rate limiter: protection vs friction.** Every cap that stops abusers
   will occasionally stop a legitimate power user or a spiky-but-honest
@@ -255,12 +249,8 @@ because a mis-tuned gatekeeper silently turns away real customers.
   underlying set changes rapidly, keeping the filter honest becomes its
   own job.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Design a rate limiter"* or *"When would you
-use a Bloom filter?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "For a rate limiter, I'd use the token bucket algorithm: each caller
 > gets a bucket with a capacity and a steady refill rate, each request
@@ -285,9 +275,8 @@ Interviewers are listening for: distributed counters (not per-server),
 burst handling, the 429/Retry-After contract — and for Bloom filters,
 the exact asymmetry: *no false negatives, some false positives*.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Be the gatekeeper for a small URL-shortener API:
 
@@ -306,7 +295,10 @@ Be the gatekeeper for a small URL-shortener API:
    fail-closed for the "open short link" endpoint, and defend it in one
    sentence.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -320,16 +312,15 @@ system you'll ever design.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the two gatekeepers story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The two gatekeepers, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Module 14: Company Case Studies — see all these patterns inside WhatsApp, Netflix, and Uber."
+    title="Next: Company Case Studies →"
+    description="See all these patterns inside WhatsApp, Netflix, and Uber."
     href="/docs/module-14"
   />
 </Cards>

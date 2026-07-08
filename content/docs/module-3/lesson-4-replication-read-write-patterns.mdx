@@ -5,13 +5,13 @@ description: Photocopies of the class register — keeping data safe and serving
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **Replication** keeps live copies of your database on other machines — so
+  one machine dying loses nothing, and the copies can serve the flood of
+  **reads**, which in most apps massively outnumber **writes**.
+</Callout>
 
-**Replication** keeps live copies of your database on other machines — so
-one machine dying loses nothing, and the copies can serve the flood of
-**reads**, which in most apps massively outnumber **writes**.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
@@ -22,35 +22,29 @@ Two problems keep happening:
 
 1. **The register might get lost.** One monsoon leak over the teacher's
    desk and a year of records is gone forever.
-2. **Everyone keeps borrowing it.** The sports teacher wants to check
-   attendance, the office clerk wants it for reports, the principal wants
-   it for an inspection. The register is with someone else half the day,
-   and the class teacher can't even mark today's attendance.
+2. **Everyone keeps borrowing it.** The sports teacher, the office clerk,
+   the principal — the register is with someone else half the day, and
+   the class teacher can't even mark today's attendance.
 
-The school's fix: **photocopies**. Every afternoon (or better, every few
-minutes), the register is photocopied and copies go to the office, the
-sports room, and the principal.
-
-New rules come with the copies:
+The school's fix: **photocopies**. Every few minutes, the register is
+photocopied and copies go to the office, the sports room, and the
+principal. New rules come with the copies:
 
 - **Only the teacher writes in the original.** If the sports teacher
-  scribbled changes on his photocopy, the copies would all disagree and
-  nobody would know the truth. One writer, one original.
+  scribbled changes on his photocopy, the copies would all disagree.
+  One writer, one original.
 - **Anyone can read from any copy.** Ten people can check attendance at
   the same time without touching the original.
-- **Copies lag slightly.** If Anu arrived late and was marked present at
-  10:00, the office's copy might still say "absent" until the next
-  photocopy run. Someone reading the office copy at 10:02 gets slightly
-  **stale** (out-of-date) information.
-- **If the original is destroyed**, the school doesn't lose the year —
-  they take the freshest copy and declare it the new original.
+- **Copies lag slightly.** If Anu was marked present at 10:00, the
+  office's copy might still say "absent" until the next photocopy run.
+  Someone reading it at 10:02 gets slightly **stale** information.
+- **If the original is destroyed**, the school takes the freshest copy
+  and declares it the new original.
 
 That's replication, complete with its superpowers (safety, many readers)
 and its famous headache (copies lag behind the original).
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | School thing | Database thing | What it means |
 |---|---|---|
@@ -63,8 +57,8 @@ and its famous headache (copies lag behind the original).
 And the reason this matters so much — **read/write patterns**:
 
 - Most applications are **read-heavy**. On a social app, one posted photo
-  (1 write) may be viewed thousands of times (thousands of reads).
-  Ratios of 100:1 or 1000:1 reads-to-writes are normal.
+  (1 write) may be viewed thousands of times. Ratios of 100:1 or 1000:1
+  reads-to-writes are normal.
 - So the winning move is **read/write splitting**: send all writes to the
   leader, spread reads across many replicas. One leader plus five
   replicas can serve roughly six machines' worth of reads while writes
@@ -75,14 +69,41 @@ And the reason this matters so much — **read/write patterns**:
   from replicas — replicas repeat every write anyway — and needs
   sharding (Lesson 5) instead.
 
-One more term you'll meet: this leader-follower setup gives
-**eventual consistency** for replica reads — replicas *will* match the
-leader, just not instantly. Reads from the leader itself remain fully
-up-to-date (**strong consistency**).
+One more term: this leader-follower setup gives **eventual consistency**
+for replica reads — replicas *will* match the leader, just not instantly.
+Reads from the leader itself remain fully up-to-date (**strong
+consistency**).
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+One leader, three replicas, and the read/write split:
+
+```mermaid
+flowchart TB
+    App[Application servers] -- all writes --> L[(Leader\nthe original)]
+    L -- change stream --> R1[(Replica 1)]
+    L -- change stream --> R2[(Replica 2)]
+    L -- change stream --> R3[(Replica 3\nin another city)]
+    App -- reads --> R1
+    App -- reads --> R2
+    App -- reads --> R3
+    L -. leader dies:\npromote a replica .-> R1
+```
+
+<Callout title="Good to know">
+  Reads fan out across three machines; writes stay ordered on one. And the
+  replica in another city doubles as disaster insurance — a whole data
+  center can burn down without losing the data.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Three separate needs, one mechanism:
 
@@ -103,31 +124,8 @@ Every replica holds *all* the data and repeats *all* the writes. If
 writes or sheer volume are the bottleneck, you need to split the data
 itself — that's sharding, next lesson.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-One leader, three replicas, and the read/write split:
-
-```mermaid
-flowchart TB
-    App[Application servers] -- all writes --> L[(Leader\nthe original)]
-    L -- change stream --> R1[(Replica 1)]
-    L -- change stream --> R2[(Replica 2)]
-    L -- change stream --> R3[(Replica 3\nin another city)]
-    App -- reads --> R1
-    App -- reads --> R2
-    App -- reads --> R3
-    L -. leader dies:\npromote a replica .-> R1
-```
-
-Reads fan out across three machines; writes stay ordered on one. And the
-replica in another city doubles as disaster insurance — a whole data
-center can burn down without losing the data.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: change your photo, reload, see the old one" id="flow">
 
 You change your profile photo, then immediately open your profile:
 
@@ -152,9 +150,8 @@ You change your profile photo, then immediately open your profile:
    leader waits for at least one replica to confirm before telling the
    user "saved" — trading a little write speed for zero-loss failover.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Wikipedia" id="company-example">
 
 **Wikipedia** (run by the Wikimedia Foundation) publishes its
 infrastructure openly: its articles live in MariaDB — a MySQL-family SQL
@@ -170,9 +167,8 @@ documented infrastructure — not internal confidential detail.*
 One of the internet's busiest sites, and its core recipe is this lesson:
 one leader for writes, replicas for a read-heavy pattern.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Forgetting replication lag exists.** Writing data and immediately
   reading it back from a replica — users see their action "not work,"
@@ -195,9 +191,8 @@ one leader for writes, replicas for a read-heavy pattern.
   capacity only. If writes are the bottleneck, more replicas make
   *nothing* faster — you need sharding.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** One database, no replicas — honestly fine. Take automated
 backups and sleep well. Replication now would be extra machinery to
@@ -217,9 +212,8 @@ dataset, which is getting huge; and the single leader is nearing its
 write ceiling. Replication has done all it can — the next tool is
 splitting the data itself across machines: **sharding, Lesson 5.**
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Freshness vs read scale.** Reads from replicas are cheap and
   plentiful but slightly stale. Reads from the leader are always fresh
@@ -239,12 +233,8 @@ splitting the data itself across machines: **sharding, Lesson 5.**
   introduces **write conflicts** — two regions editing the same record —
   that someone must detect and resolve. Avoid until genuinely needed.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How does replication work and why use it?"* —
-here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "Replication keeps live copies of the database on multiple machines,
 > usually in a leader-follower arrangement: all writes go to the leader,
@@ -264,9 +254,8 @@ Interviewers are listening for: do you know **what replication scales
 (reads) and what it doesn't (writes)**, and can you discuss **lag and
 failover** honestly?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Take three apps: a news website, a chat app, and a banking app.
 
@@ -284,7 +273,10 @@ Take three apps: a news website, a chat app, and a banking app.
 If your three answers differ per app — good. That's read/write-pattern
 thinking, and it's exactly what interviewers probe.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -298,16 +290,15 @@ morning's late arrivals yet (lag).
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the photocopied register story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="See the leader-and-replicas diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The photocopied register, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Sharding and Partitioning — splitting data across many machines."
+    title="Next: Sharding and Partitioning →"
+    description="Splitting data across many machines."
     href="/docs/module-3/lesson-5-sharding-and-partitioning"
   />
 </Cards>

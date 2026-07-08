@@ -3,16 +3,20 @@ title: "Design Live Location Tracking"
 description: "Millions of GPS pings a second — how apps show a moving car on your map in real time."
 ---
 
+<Callout title="In one line">
+  We are building the "moving dot on a map" system — millions of phones send
+  their GPS position every few seconds, and millions of other phones watch
+  those dots move, almost instantly.
+</Callout>
+
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
-We are building the "moving dot on a map" system — the thing behind an
-Uber driver crawling toward your house, a Swiggy rider zig-zagging through
-traffic, or a friend sharing live location on WhatsApp. Millions of phones
-send their GPS position (latitude and longitude — two numbers that say
-exactly where on Earth you are) every few seconds, and millions of other
-phones watch those dots move, almost instantly. The full Uber case study
+This is the thing behind an Uber driver crawling toward your house, a Swiggy
+rider zig-zagging through traffic, or a friend sharing live location on
+WhatsApp. Phones report latitude and longitude (two numbers that say exactly
+where on Earth you are) every few seconds. The full Uber case study
 (matching, surge pricing) lives in [the Uber lesson](/docs/module-14/05-uber);
 this lesson is **only the location pipeline** — getting the dots onto the
 map, fresh and fast.
@@ -26,7 +30,64 @@ at the pin. Nobody replays old shouts. Nobody cares where bus 12 was ten
 minutes ago. **Only the pin's current spot matters** — and that one idea
 shapes this whole design.
 
-## 2. Requirements
+## The architecture
+
+```mermaid
+flowchart LR
+    D1[Driver app 1] --> GW[Ingest gateway\nWebSocket or MQTT]
+    D2[Driver app 2] --> GW
+    D3[Driver app N] --> GW
+    GW --> K[Kafka\nlocation topic]
+    K --> LP[Location processor]
+    LP --> R[(Redis\nlatest position)]
+    LP --> GI[(Redis\ngeo index cells)]
+    LP --> H[(History store\nhourly buckets)]
+    LP --> PS[Pub/sub\nchannel per driver]
+    PS --> WS[WebSocket fanout servers]
+    WS --> V1[Rider app watching]
+    V2[Rider app browsing] --> NQ[Nearby query API] --> GI
+```
+
+**One ping's journey:**
+
+1. **The driver's phone wakes up** every 4 seconds, reads GPS, and writes
+   ~100 bytes down its already-open connection to the ingest gateway. No
+   handshake, no waiting for a reply.
+2. **The ingest gateway** does the bare minimum — authenticate, sanity-check
+   the numbers, stamp an arrival time — and drops the ping onto **Kafka**
+   (a durable queue that absorbs floods of writes; Module 7).
+3. **The location processor** (a pool of consumers reading from Kafka)
+   picks it up and does four cheap things:
+   - **Redis latest:** overwrite `driver:loc:driver123`, refresh the TTL.
+   - **Geo index:** compute the geohash cell; if it changed since the last
+     ping, move the driver from the old cell's set to the new one.
+   - **History:** append the point to the driver's current hourly bucket
+     (batched, not one write per ping).
+   - **Pub/sub:** *only if someone is subscribed to this driver*, publish
+     the position to channel `loc:driver123`.
+4. **The WebSocket fanout server** holding the rider's connection is
+   subscribed to `loc:driver123` and pushes the position down the socket.
+5. **The rider's app** gets the point ~1–2 seconds after the GPS reading
+   and animates the car toward it.
+
+A rider browsing before booking hits the **nearby query API**, which never
+touches Kafka at all — it reads a few geo index sets straight out of Redis.
+
+<Callout title="Good to know">
+  Location pings are **ephemeral, high-frequency writes** — each one is
+  worthless 30 seconds later because a fresher ping supersedes it. So the
+  live view holds only the *latest* position in RAM (Redis with a TTL) and
+  fans out via pub/sub, instead of durably storing every ping on the hot
+  path. Everything cheap in this design flows from that one idea.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
 
 Start the interview by narrowing the problem:
 
@@ -41,8 +102,7 @@ Start the interview by narrowing the problem:
 >
 > **Interviewer:** "Yes, that's core."
 >
-> **You:** "Can one driver be watched by many viewers? Like WhatsApp live
-> location shared to a group?"
+> **You:** "Can one driver be watched by many viewers?"
 >
 > **Interviewer:** "Design for one-to-few viewers, but don't paint yourself
 > into a corner."
@@ -52,8 +112,7 @@ Start the interview by narrowing the problem:
 > **Interviewer:** "2–5 seconds is fine. It's a map dot, not a heart
 > monitor."
 >
-> **You:** "If we lose one GPS ping out of a thousand, is that OK? The next
-> ping arrives 4 seconds later anyway."
+> **You:** "If we lose one GPS ping out of a thousand, is that OK?"
 >
 > **Interviewer:** "Yes — losing an occasional ping is completely fine."
 >
@@ -73,7 +132,7 @@ Start the interview by narrowing the problem:
 **Non-functional requirements:**
 
 - **Freshness:** position on the viewer's screen is at most ~2–5 s old
-- **Huge write volume:** this is a write-heavy system — far more pings in than reads out
+- **Huge write volume:** far more pings in than reads out
 - **Loss-tolerant:** dropping an occasional ping is fine (the next one supersedes it)
 - **Battery-friendly:** the driver's phone must not die by lunchtime
 - **Availability over consistency:** a slightly stale dot beats no dot
@@ -85,7 +144,8 @@ seconds later. When the interviewer says "losing a ping is OK," they are
 handing you permission to build a much simpler, cheaper system. Take it.
 </Callout>
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 Slow arithmetic, step by step.
 
@@ -127,11 +187,12 @@ rules out "just UPDATE a row in SQL" — we'll prove why in the deep dives.
 
 - 500,000 pings/s × 86,400 s/day ≈ **43 billion pings/day**
 - At ~30 bytes each after compaction (delta-encoding — storing only the
-  *change* from the previous point, not full coordinates) ≈ **~1.3 TB/day**
+  *change* from the previous point) ≈ **~1.3 TB/day**
 - Even raw at 100 bytes it's ~4.3 TB/day — big but routine for an
   append-only store, and old trails can be downsampled or expired.
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 Five core operations:
 
@@ -164,7 +225,8 @@ Two things worth saying out loud in an interview:
   is my driver?" every 2 seconds would recreate our write problem on the
   read side.
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 Four stores, each shaped for exactly one job.
 
@@ -217,54 +279,8 @@ rows a day would crush any index; ~2 million×24 buckets a day is easy, and
 | expiresAt | trip end / +1 h | sessions always expire |
 | status | active | soft-ended, never hard-deleted mid-audit |
 
-## 6. High-level design
-
-```mermaid
-flowchart LR
-    D1[Driver app 1] --> GW[Ingest gateway\nWebSocket or MQTT]
-    D2[Driver app 2] --> GW
-    D3[Driver app N] --> GW
-    GW --> K[Kafka\nlocation topic]
-    K --> LP[Location processor]
-    LP --> R[(Redis\nlatest position)]
-    LP --> GI[(Redis\ngeo index cells)]
-    LP --> H[(History store\nhourly buckets)]
-    LP --> PS[Pub/sub\nchannel per driver]
-    PS --> WS[WebSocket fanout servers]
-    WS --> V1[Rider app watching]
-    V2[Rider app browsing] --> NQ[Nearby query API] --> GI
-```
-
-**One ping's journey, step by step:**
-
-1. **The driver's phone wakes up** every 4 seconds, reads GPS, and writes
-   ~100 bytes down its already-open connection to the ingest gateway. No
-   handshake, no waiting for a reply.
-2. **The ingest gateway** does the bare minimum — authenticate, sanity-check
-   the numbers, stamp an arrival time — and drops the ping onto **Kafka**
-   (a durable queue that absorbs floods of writes; Module 7). Done in well
-   under a millisecond.
-3. **The location processor** (a pool of consumers reading from Kafka)
-   picks it up and does four cheap things:
-   - **Redis latest:** overwrite `driver:loc:driver123`, refresh the TTL.
-   - **Geo index:** compute the geohash cell; if it changed since the last
-     ping, move the driver from the old cell's set to the new one.
-   - **History:** append the point to the driver's current hourly bucket
-     (batched, not one write per ping).
-   - **Pub/sub:** *only if someone is subscribed to this driver*, publish
-     the position to channel `loc:driver123`.
-4. **The WebSocket fanout server** holding the rider's connection is
-   subscribed to `loc:driver123` and pushes the position down the socket.
-5. **The rider's app** gets the point ~1–2 seconds after the GPS reading
-   and animates the car toward it (see deep dive d).
-
-Meanwhile, a rider browsing before booking hits the **nearby query API**,
-which never touches Kafka at all — it reads a few geo index sets straight
-out of Redis.
-
-## 7. Deep dives
-
-### a) Geospatial indexing — how "nearby" actually works
+</Accordion>
+<Accordion title="Geospatial indexing: how nearby actually works" id="deep-dive-1">
 
 First, why the obvious thing dies. Store every driver as a row
 `(driverId, lat, lng)` and answer "who is within 3 km of me?" with:
@@ -293,18 +309,17 @@ precise with each letter:
 
 Two magic properties fall out: **nearby places usually share a prefix**
 (`tdr1vt` and `tdr1vu` are next-door squares), and **point → cell name is
-pure arithmetic** — no database lookup, computed in nanoseconds. "Who is
+pure arithmetic** — computed in nanoseconds, no database lookup. "Who is
 near me?" becomes: compute *my* cell, fetch that cell's driver set from
 Redis, done.
 
 **The neighbor-cell edge problem:** if I'm standing at the very edge of my
-square, a driver 100 meters away might be in the *next* square, and looking
-only in mine would miss them. Worse, "usually share a prefix" has
-exceptions — squares touching across a major grid boundary can have
-completely different codes, like houses facing each other across a pincode
-border. The standard fix: **always fetch your cell plus its 8 surrounding
-neighbors** — a 3×3 patch — then compute exact distances on that small
-candidate list and sort.
+square, a driver 100 meters away might be in the *next* square. Worse,
+"usually share a prefix" has exceptions — squares touching across a major
+grid boundary can have completely different codes, like houses facing each
+other across a pincode border. The standard fix: **always fetch your cell
+plus its 8 surrounding neighbors** — a 3×3 patch — then compute exact
+distances on that small candidate list and sort.
 
 ```mermaid
 flowchart TB
@@ -344,16 +359,16 @@ flowchart TB
 **Uber open-sourced H3**, its hexagonal grid library, because hexagons fix
 an annoyance of squares: a square has 4 edge-neighbors and 4 farther
 corner-neighbors, so neighbor distances are uneven; every hexagon has
-exactly **6 neighbors at the same distance**, making expanding ring
-searches and area statistics cleaner. Lyft's engineering blog has likewise
-written publicly about cell-based indexing of driver positions. Two more
-cousins worth naming: Google's **S2** (squares projected onto a sphere, so
-cells stay well-shaped near the poles) and **quadtrees** (a tree that
-splits only crowded squares, so downtown gets tiny cells and farmland stays
-one big one). For an interview, geohash is easiest to explain; naming H3/S2
-as refinements shows depth.
+exactly **6 neighbors at the same distance**. Lyft has likewise written
+publicly about cell-based indexing of driver positions. Two more cousins
+worth naming: Google's **S2** (squares projected onto a sphere, so cells
+stay well-shaped near the poles) and **quadtrees** (a tree that splits only
+crowded squares, so downtown gets tiny cells and farmland stays one big
+one). For an interview, geohash is easiest to explain; naming H3/S2 as
+refinements shows depth.
 
-### b) Handling 500,000 writes per second
+</Accordion>
+<Accordion title="Handling 500,000 writes per second" id="deep-dive-2">
 
 Three principles make this volume boring instead of terrifying.
 
@@ -372,9 +387,9 @@ directly from the gateway?
   which our requirements explicitly allow.
 - **One write, many readers:** the latest-store updater, the geo indexer,
   the history writer, and tomorrow's ETA team all consume the *same*
-  stream independently. Nobody asks the phone to send anything twice.
+  stream independently.
 - **Replay:** if Redis loses a node, replay the last minute of the stream
-  to rebuild it (section 8).
+  to rebuild it.
 
 **Principle 3 — Redis, not Postgres, for the latest position.** Not
 fashion — physics:
@@ -396,7 +411,8 @@ everything" works great at 500 writes/second and collapses at 500,000.
 Always attach the write-volume number to your storage choice.
 </Callout>
 
-### c) Fanout to viewers — pub/sub, but only when someone's watching
+</Accordion>
+<Accordion title="Fanout to viewers: pub/sub, but only when someone's watching" id="deep-dive-3">
 
 Every ping updating Redis is unavoidable. But **pushing** every ping to
 viewers is not — most drivers, most of the time, have *nobody* watching
@@ -430,7 +446,8 @@ WhatsApp live location) this is trivially cheap. If one channel ever had
 making sense and that channel would switch to broadcast-style fanout. Say
 that sentence in an interview; don't build it here.
 
-### d) Making the car move smoothly
+</Accordion>
+<Accordion title="Making the car move smoothly" id="deep-dive-4">
 
 Raw reality: the client receives a position every ~4 seconds. Teleporting
 the marker to each new point makes the car *jump* — it looks broken even
@@ -451,19 +468,19 @@ Two details make it robust:
   than device clocks, which drift and get changed by users.
 - **Dead reckoning, briefly.** (Guessing forward motion from last known
   speed and heading.) If no ping arrives for 8–10 s, glide the car gently
-  along its last heading — but honestly: past ~15 s, stop guessing, grey
-  the marker out, show "last seen 20 s ago." A confident-looking lie is
-  worse than an honest stale dot.
+  along its last heading — but past ~15 s, stop guessing, grey the marker
+  out, show "last seen 20 s ago." A confident-looking lie is worse than an
+  honest stale dot.
 
 **And the battery bill.** GPS plus radio every 4 seconds all day drains a
-phone, so the driver app adapts: moved less than ~10 meters? Skip the ping
-(parked drivers cost almost nothing). Stuck at a red light? Slow to every
-10–15 s. Online but not on a trip? Ping every 30 s using cheaper
-cell-tower positioning, switching to full-rate GPS when a trip starts. And
-when nobody is watching live, batch a few pings and send them together so
-the radio can sleep between bursts.
+phone, so the driver app adapts: moved less than ~10 meters? Skip the ping.
+Stuck at a red light? Slow to every 10–15 s. Online but not on a trip? Ping
+every 30 s using cheaper cell-tower positioning, switching to full-rate GPS
+when a trip starts. And when nobody is watching live, batch a few pings and
+send them together so the radio can sleep between bursts.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 **Driver enters a tunnel.** GPS and network vanish; pings stop. The Redis
 TTL expires after 30 s, subscribed viewers get a "stale" signal, and the
@@ -500,7 +517,8 @@ freely. The sequence-number rule handles both: lower than stored → drop
 twice) and monotonic (only moves forward) — two words worth using in the
 interview.
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 **Freshness vs battery vs bandwidth.** The eternal triangle. Ping every
 1 s: gorgeous map, dead phone by 2 PM, 4× the write load. Every 30 s:
@@ -543,7 +561,8 @@ demands exactness, widen the cell patch before the exact filter. Say the
 approximation *out loud* in the interview — knowing where your answer is
 fuzzy is worth more than pretending it isn't.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 - **Only the latest position matters for the live view** — the walkie-talkie
   wall map. Everything cheap in this design flows from that.
@@ -582,7 +601,8 @@ flowchart LR
     NA --> R
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 What interviewers actually probe on in this question:
 
@@ -611,6 +631,10 @@ What interviewers actually probe on in this question:
   channel to broadcast fanout), geofencing (alert when a driver's cell
   enters a watched cell set), and "where does ETA come from?" (a separate
   consumer of the same Kafka stream — the payoff of stream-in-the-middle).
+
+</Accordion>
+
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

@@ -5,25 +5,73 @@ description: Matching riders to drivers in seconds — geospatial indexing, live
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
-Uber connects a rider who wants to go somewhere with a nearby driver, in
-seconds. Under the hood: millions of drivers stream their GPS location
-every few seconds, the system answers "who's near this rider?"
-instantly, offers the trip to the best driver, tracks the ride live on a
-map, computes the fare, and adjusts prices when demand spikes (**surge**).
+Uber connects a rider with a nearby driver in seconds. Under the hood:
+millions of drivers stream GPS every few seconds, the system answers
+"who's near this rider?" instantly, offers the trip to the best driver,
+tracks the ride live, computes the fare, and raises prices when demand
+spikes (**surge**).
 
 **Class-2 analogy:** Imagine a city as a giant chessboard, and every
 auto-rickshaw driver keeps shouting their square — "I'm on B4! Now B5!" —
-every few seconds. A dispatcher with the board in front of her hears a
-customer say "I'm on B6, I need a ride," glances **only at squares B5, B6,
-B7 and their neighbors** (never the whole board), and calls the closest
-free driver: "Pick up on B6!" She then watches his piece move square by
-square until the trip ends. If too many customers stand in one square and
-too few drivers, she raises the price for that square so more drivers
-drift over.
+every few seconds. A dispatcher hears a customer say "I'm on B6, I need a
+ride," glances **only at squares B5, B6, B7 and their neighbors** (never
+the whole board), and calls the closest free driver: "Pick up on B6!" She
+watches his piece move square by square until the trip ends. Too many
+customers and too few drivers in one square? She raises the price for
+that square so more drivers drift over.
 
-## 2. Requirements
+## The architecture
+
+```mermaid
+flowchart TB
+    D[Driver apps] -->|GPS every 4s| GW[Connection Gateway]
+    R[Rider apps] --> GW
+    GW --> LOC[Location Service] --> GEO[(In-memory geo index\nsharded by city)]
+    LOC --> HIST[(Location history\nanalytics store)]
+    R2[Ride request] --> MATCH[Matching Service]
+    MATCH --> GEO
+    MATCH --> TRIP[Trip Service] --> TDB[(Trips DB\ntransactional)]
+    MATCH -->|offer| D
+    TRIP -->|state updates| GW
+    GEO --> SURGE[Surge Service] --> SDB[(Surge multipliers)]
+    TRIP --> PAY[Payments + Pricing]
+    MATCH --> ETA[ETA and Maps Service]
+```
+
+**The ride flow, end to end:**
+
+1. Drivers stream GPS pings; the Location Service updates the in-memory
+   **geo index** — "which cell is each driver in?" — and appends history.
+2. A rider requests a ride. The Matching Service converts the pickup
+   point to a cell, grabs available drivers from that cell **and its
+   neighbors**, and ranks them by real road ETA — not straight-line
+   distance.
+3. It offers the trip to the top driver (10–15 s to accept); decline or
+   timeout moves to the next. On accept, the Trip Service **atomically**
+   flips the driver to `on_trip` and creates the trip — one
+   all-or-nothing step, so two trips can never grab the same driver.
+4. Both apps get pushed updates; the rider watches the car crawl toward
+   them.
+5. Trip completes → fare = base + distance + time, × surge multiplier →
+   payment → both parties rate.
+
+<Callout title="Good to know">
+  The live driver map is **ephemeral data that heals itself**. If a
+  city's in-memory location index dies, replicas take over — and worst
+  case the entire index rebuilds from scratch within ~10 seconds, because
+  every driver re-reports their position every 4 seconds anyway. Losing a
+  few seconds of location data is a non-event, which is exactly why it
+  never needs durable storage.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
 
 > **You:** "Core scope: rider requests ride, match a nearby driver, live
 > trip tracking, fare and payment at the end?"
@@ -62,7 +110,8 @@ drift over.
   (a driver must never be assigned two trips at once)
 - Works city by city — natural geographic sharding
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 **Drivers and location pings:**
 
@@ -89,11 +138,12 @@ drift over.
   60 MB/s ≈ **~5 TB/day** appended to an analytics store — kept out of
   the hot path.
 
-**Read load:** each active rider's app polls/receives driver positions
-every few seconds during pickup — comparable magnitude to the ping
-firehose, served from the in-memory store.
+**Read load:** each active rider's app receives driver positions every
+few seconds during pickup — comparable magnitude to the ping firehose,
+served from the in-memory store.
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 ```http title="API design"
 // Driver side (persistent connection — like WhatsApp's)
@@ -113,10 +163,11 @@ POST /trips/{tripId}/cancel
 tripUpdate(tripId, state, driverPosition, eta)
 ```
 
-Both apps hold a **persistent connection** (WebSocket-style): drivers to
-push locations up cheaply, riders to receive live updates without polling.
+Both apps hold a **persistent connection** (WebSocket-style): drivers
+push locations up cheaply, riders receive live updates without polling.
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 ```text title="Data model"
 drivers
@@ -143,48 +194,12 @@ location_history            // append-only analytics store, off the hot path
   driver_id, trip_id?, lat, lng, at
 ```
 
-Two very different storage personalities on purpose: locations =
-in-memory, lossy-tolerant, blazing fast; trips = durable SQL-style,
-transactional, never lossy.
+Two storage personalities on purpose: locations = in-memory,
+lossy-tolerant, blazing fast; trips = durable, transactional, never
+lossy.
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    D[Driver apps] -->|GPS every 4s| GW[Connection Gateway]
-    R[Rider apps] --> GW
-    GW --> LOC[Location Service] --> GEO[(In-memory geo index\nsharded by city)]
-    LOC --> HIST[(Location history\nanalytics store)]
-    R2[Ride request] --> MATCH[Matching Service]
-    MATCH --> GEO
-    MATCH --> TRIP[Trip Service] --> TDB[(Trips DB\ntransactional)]
-    MATCH -->|offer| D
-    TRIP -->|state updates| GW
-    GEO --> SURGE[Surge Service] --> SDB[(Surge multipliers)]
-    TRIP --> PAY[Payments + Pricing]
-    MATCH --> ETA[ETA and Maps Service]
-```
-
-**The ride flow, end to end:**
-
-1. Drivers stream GPS pings; the Location Service updates the in-memory
-   **geo index** — "which cell is each driver in?" — and appends history.
-2. A rider requests a ride. The Matching Service converts the pickup
-   point to a cell, grabs available drivers from that cell **and its
-   neighbors**, and ranks them by real road ETA (not straight-line
-   distance — the river/highway problem).
-3. It offers the trip to the top driver (10–15 s to accept). Decline or
-   timeout → next driver. Accept → the Trip Service **atomically** flips
-   the driver to `on_trip` and creates the trip. Atomically = in one
-   all-or-nothing step, so two trips can never grab the same driver.
-4. Both apps get pushed updates; the rider watches the car crawl toward
-   them (driver pings relayed through the gateway).
-5. Trip completes → fare = base + distance + time, × surge multiplier →
-   payment → both parties rate.
-
-## 7. Deep dives
-
-### Deep dive 1: Geospatial indexing — finding "nearby" fast
+</Accordion>
+<Accordion title='Deep dive: geospatial indexing — finding "nearby" fast' id="deep-dive-1">
 
 The naive query — "distance between rider and each of 5M drivers, sort" —
 is 5 million calculations per request. Dead on arrival.
@@ -216,7 +231,8 @@ Cell size tradeoff: too big → each cell holds thousands of drivers
 (back to scanning); too small → must check many rings. Real systems pick
 resolution per zone density (downtown fine, countryside coarse).
 
-### Deep dive 2: The matching handshake — no double-booking
+</Accordion>
+<Accordion title="Deep dive: the matching handshake — no double-booking" id="deep-dive-2">
 
 The race: two riders request at the same instant; both queries return
 Driver 42 as the best. He must get exactly **one** offer.
@@ -244,7 +260,8 @@ sequenceDiagram
 - This is the "strong consistency where it counts" half of the system —
   contrast with the deliberately sloppy location data.
 
-### Deep dive 3: Surge pricing
+</Accordion>
+<Accordion title="Deep dive: surge pricing" id="deep-dive-3">
 
 Surge = per-cell price multiplier when demand outstrips supply.
 
@@ -258,7 +275,8 @@ Surge = per-cell price multiplier when demand outstrips supply.
   higher price → some riders wait → demand drops; drivers see the heat map
   → drive toward the surge → supply rises → surge decays.
 
-### Deep dive 4: ETAs and the map
+</Accordion>
+<Accordion title="Deep dive: ETAs and the map" id="deep-dive-4">
 
 "3 minutes away" is a graph problem: the road network is a graph (nodes =
 junctions, edges = road segments with live travel times learned from —
@@ -268,7 +286,8 @@ per city. The elegant loop: **driver GPS data is simultaneously the
 product (tracking), the matcher's input (nearby search), and the map's
 training data (traffic speeds).** One firehose, three uses.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 - **A location-shard (one city's index) dies** → replicas take over; worst
   case the index is *rebuilt from live pings within ~10 seconds*, because
@@ -291,7 +310,8 @@ training data (traffic speeds).** One firehose, three uses.
   the trips DB's conditional writes make one winner; the state log makes
   every transition auditable.
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 - **Freshness vs write load:** ping every second = 4× the load for
   precision nobody needs; every 30 s = drivers teleport on the map. 3–5 s
@@ -314,7 +334,8 @@ training data (traffic speeds).** One firehose, three uses.
 - **City sharding** is a gift: riders in Mumbai never query Delhi's index.
   Natural partition keys like this are rare — exploit them loudly.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 One sentence: **ingest a firehose of driver GPS into an in-memory,
 city-sharded cell index; match riders by searching neighbor cells and
@@ -336,7 +357,8 @@ flowchart TB
     TS --> PAY[Payments]
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 - **The signature question is "how do you find nearby drivers?"** Answer
   with cells (geohash/H3/S2), neighbor-ring expansion, and the cell-size
@@ -353,6 +375,9 @@ flowchart TB
   "near" but 20 minutes away) — small point, consistently impresses.
 - Don't drown in payments/ratings — confirm scope and spend your time on
   location + matching, which is where this question is won.
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

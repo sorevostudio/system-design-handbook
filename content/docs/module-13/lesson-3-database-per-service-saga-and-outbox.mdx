@@ -5,65 +5,53 @@ description: Every stall keeps its own notebook — and how to finish a job acro
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **Database per service** gives every microservice its own private data
+  store; the **saga pattern completes multi-service work as a chain of
+  steps with undo actions**; and the **outbox pattern** guarantees that
+  "save data" and "tell others about it" happen together or not at all.
+</Callout>
 
-**Database per service** gives every microservice its own private data
-store; the **saga pattern** completes multi-service work as a chain of
-steps with undo actions; and the **outbox pattern** guarantees that "save
-data" and "tell others about it" happen together or not at all.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-In our food court, every stall keeps its **own account notebook**. The
-dosa stall's notebook lists dosa sales; the juice stall's notebook lists
-juice sales. No stall is allowed to scribble in another stall's notebook —
-if the juice stall wants to know something about dosas, it must *ask* the
-dosa stall.
-
-Why so strict? Because when everyone wrote in one giant shared notebook,
-chaos followed: the ice-cream guy once crossed out a dosa entry by
-mistake, and when the dosa stall wanted to reorganize its pages, every
-other stall had to stop and agree first.
+In our food court, every stall keeps its **own account notebook**. No
+stall may scribble in another stall's notebook — if the juice stall wants
+to know something about dosas, it must *ask* the dosa stall. Why so
+strict? Because when everyone wrote in one giant shared notebook, the
+ice-cream guy once crossed out a dosa entry by mistake, and reorganizing
+any page needed every stall's agreement.
 
 **One notebook per stall = database per service.**
 
 But now a puzzle. A customer orders a **combo meal**: dosa + juice +
 ice cream, paid together. Three stalls, three notebooks — and either the
-*whole* combo happens or *none* of it. Nobody may keep the money for half
-a combo.
-
-The food court invents a routine — a **saga**:
+*whole* combo happens or *none* of it. The food court invents a routine —
+a **saga**:
 
 1. The dosa stall writes "combo #42: dosa reserved" and passes a token to
    the juice stall.
-2. The juice stall writes "combo #42: juice reserved" and passes the token
-   on.
+2. The juice stall writes "combo #42: juice reserved" and passes it on.
 3. The ice-cream stall is **out of stock**. Uh oh.
-4. The token travels *backwards*: the juice stall crosses out its entry
-   ("juice cancelled"), then the dosa stall crosses out its entry, and the
-   customer is refunded. Every notebook is clean again.
+4. The token travels *backwards*: the juice stall crosses out its entry,
+   then the dosa stall crosses out its entry, and the customer is
+   refunded. Every notebook is clean again.
 
-Each stall did its step, and each stall knew how to **undo** its step if a
-later stall failed. That undo step is called a *compensation*.
+Each stall knew how to **undo** its step if a later stall failed. That
+undo step is called a *compensation*.
 
-One more trap remains. The dosa stall writes "combo #42 reserved" in its
-notebook, then must *shout* to the juice stall — but what if the cook
-writes the entry and then faints before shouting? The entry exists, the
-message never went, and the juice stall waits forever.
+One trap remains. The dosa stall writes "combo #42 reserved," then must
+*shout* to the juice stall — but what if the cook writes the entry and
+faints before shouting? The entry exists, the message never went.
 
 The fix: next to the notebook sits a small **"letters to send" tray**
-(the outbox). Writing the entry and dropping the letter into the tray
-happen in one motion of the pen — same notebook, same instant. A runner
-comes by every minute, takes letters from the tray, and delivers them. If
-the cook faints, the letter is still in the tray; the runner delivers it
-when things recover. **The message can be late, but it can never be
-lost.**
+(the outbox). Writing the entry and dropping the letter in the tray
+happen in one motion of the pen. A runner takes letters from the tray and
+delivers them; if the cook faints, the letter is still there when things
+recover. **The message can be late, but it can never be lost.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 **Database per service** means each microservice owns its data
 completely: its own database (or schema), which no other service may read
@@ -101,9 +89,37 @@ messages to the queue, marking them sent. Delivery becomes *at-least-once*
 (be **idempotent**: processing the same message twice has the same effect
 as once).
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+A saga for "place order," with the outbox making each hand-off safe:
+
+```mermaid
+flowchart TB
+    O[Order Service] --> ODB[(Order DB\norders + outbox table)]
+    ODB --> Relay[Outbox Relay\nreads tray, publishes]
+    Relay --> Q[[Message Queue]]
+    Q --> P[Payment Service]
+    P --> PDB[(Payment DB\npayments + outbox table)]
+    Q --> S[Stock Service]
+    S --> SDB[(Stock DB)]
+    P -. payment failed event .-> Q
+    Q -. cancel order .-> O
+```
+
+<Callout title="Good to know">
+  Solid arrows are the happy path; dotted arrows are the compensation
+  path when payment fails. Notice every service touches **only its own
+  database** — all coordination flows through messages.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 - **Database per service exists** because a shared database is a hidden
   coupling: every schema change becomes an all-team negotiation, one
@@ -123,32 +139,8 @@ as once).
   find. Tying the message to the database transaction removes the gap
   entirely.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-A saga for "place order," with the outbox making each hand-off safe:
-
-```mermaid
-flowchart TB
-    O[Order Service] --> ODB[(Order DB\norders + outbox table)]
-    ODB --> Relay[Outbox Relay\nreads tray, publishes]
-    Relay --> Q[[Message Queue]]
-    Q --> P[Payment Service]
-    P --> PDB[(Payment DB\npayments + outbox table)]
-    Q --> S[Stock Service]
-    S --> SDB[(Stock DB)]
-    P -. payment failed event .-> Q
-    Q -. cancel order .-> O
-```
-
-Solid arrows are the happy path; dotted arrows are the compensation path
-when payment fails. Notice every service touches **only its own
-database** — all coordination flows through messages.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: 'place order' as a saga with outboxes" id="flow">
 
 "Place order" as a choreography saga with outboxes:
 
@@ -173,9 +165,8 @@ database** — all coordination flows through messages.
    money taken, no stock — but the compensations rolled everything back to
    a clean state.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Uber" id="company-example">
 
 **Uber** has publicly described how a trip involves many services — rider,
 driver, trip, pricing, payment — each owning its own storage, coordinated
@@ -193,9 +184,8 @@ made the problem universal.
 engineering blog and published research — not internal confidential
 detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Sharing one database "temporarily."** The order team reads the
   payment team's tables directly because it's quick. Two years later, no
@@ -216,9 +206,8 @@ detail.*
 - **Choreographing a 12-step saga.** Past a few steps, nobody can answer
   "where is order #42 stuck?" Use an orchestrator for long flows.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** You're on a monolith with one database. `BEGIN
 TRANSACTION` … `COMMIT` does everything this lesson describes, for free.
@@ -239,9 +228,8 @@ relay). Dashboards track "sagas stuck in compensation," because at this
 scale, some payment is *always* mid-rollback somewhere, and that's
 normal — as long as it finishes.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Independence vs easy consistency.** Database per service buys team
   autonomy and per-service tech choices — and sells off cross-service
@@ -259,12 +247,8 @@ normal — as long as it finishes.
   possibly-duplicated (consumers must be idempotent), and you now operate
   an outbox table and relay per service.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How do you keep data consistent across
-microservices?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "Each microservice should own its database — that's what keeps services
 > independently deployable — but it means I lose cross-service ACID
@@ -287,9 +271,8 @@ Interviewers are listening for: do you know *why* transactions break at
 service boundaries, and do you mention compensations, the dual-write
 problem, and idempotency unprompted?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design the "book a trip" saga for a travel app with three services:
 flights, hotels, payments.
@@ -306,7 +289,10 @@ flights, hotels, payments.
 If your compensations are vaguer than your forward steps, you've found
 the classic mistake — sharpen them.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -319,16 +305,15 @@ stroke, so it can be late but never lost (outbox).
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the notebooks, combo meal, and letter tray story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The notebooks, combo meal, and letter tray, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="CQRS & Event Sourcing — separate reading from writing, and store history instead of state."
+    title="Next: CQRS & Event Sourcing →"
+    description="Separate reading from writing, and store history instead of state."
     href="/docs/module-13/lesson-4-cqrs-and-event-sourcing"
   />
 </Cards>

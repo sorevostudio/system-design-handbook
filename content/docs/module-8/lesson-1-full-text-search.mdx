@@ -5,61 +5,48 @@ description: Why a database LIKE query breaks at scale, and why real apps need a
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Full-text search finds documents by the **words inside them** — fast,
+  forgiving of typos and word order — which a normal database `LIKE` query
+  simply cannot do at scale.
+</Callout>
 
-**Full-text search** is a way of finding documents by the words inside them
-— fast, forgiving of typos and word order — which a normal database `LIKE`
-query simply cannot do at scale.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine a huge **library** with 1 million books, and you walk in and ask:
-*"Which books mention the word 'volcano'?"*
+Imagine a huge **library** with 1 million books, and you ask: *"Which
+books mention the word 'volcano'?"* Two librarians could help you.
 
-There are two kinds of librarians who could help you.
-
-**Librarian 1 — the page-flipper.** She has no notes, no catalog, nothing.
-So she does the only thing she can: she picks up **book number 1**, flips
-through *every single page* looking for the word "volcano." Then book 2.
-Then book 3. All one million books, page by page.
+**Librarian 1 — the page-flipper.** She has no notes, no catalog. So she
+picks up book 1 and flips through *every single page* looking for
+"volcano." Then book 2. All one million books:
 
 - If "volcano" is in book 999,999, you wait days.
-- If you ask for "volcanoes" (plural), she starts all over again — to her,
-  "volcano" and "volcanoes" are different words.
-- If you spell it "volcanno" by mistake, she finds nothing at all and
-  shrugs.
+- Ask for "volcanoes" (plural) and she starts all over — to her, those are
+  different words.
+- Spell it "volcanno" by mistake and she finds nothing at all.
 
 **Librarian 2 — the one who did her homework.** Years ago, she read every
-book **once**, and wrote a giant notebook: for every word in every book,
-she noted *which books contain it*. Now when you ask about "volcano," she
-doesn't touch a single book. She opens her notebook to the "V" section,
-finds the entry **"volcano → books 12, 507, 88,213…"**, and hands you the
-list in **one second**.
+book **once** and wrote a giant notebook: for every word, *which books
+contain it*. Ask about "volcano" and she never touches a book — she opens
+the "V" section, finds **"volcano → books 12, 507, 88,213…"**, and hands
+you the list in **one second**.
 
-Even better, she was smart while making the notebook:
-
-- She wrote "volcano" and "volcanoes" under the **same** entry, so plurals
-  don't confuse her.
-- She knows common misspellings, so "volcanno" still gets you close to the
-  right entry.
-- She even remembers which books mention volcanoes *a lot* versus just
-  once, so she hands you the most relevant books **first**.
+She was smart while making the notebook, too: "volcano" and "volcanoes"
+share one entry, common misspellings still get you close, and she
+remembers which books mention volcanoes *a lot* — so the most relevant
+books come **first**.
 
 **A database `LIKE` query is Librarian 1. A search engine is Librarian 2.**
 The magic isn't speed at answer time — it's the homework done *before*
 anyone asked.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 **Full-text search** means searching for words *inside* text — product
-descriptions, restaurant names, people's job titles — instead of matching a
-whole exact value like an email address or an ID.
-
-Here's how the library story maps to software:
+descriptions, restaurant names, job titles — instead of matching a whole
+exact value like an email address or an ID.
 
 | Library piece | Software piece | What it does |
 |---|---|---|
@@ -70,50 +57,21 @@ Here's how the library story maps to software:
 | Handing the best books first | **Ranking / relevance scoring** | Sorting results by how well they match, not just whether they match (Lesson 3) |
 | Librarian 2 herself | **Search engine** | Software like Elasticsearch or OpenSearch that builds and queries the index for you |
 
-Why is `LIKE '%volcano%'` so bad? Two reasons, and both matter:
+Why is `LIKE '%volcano%'` so bad? Two reasons:
 
-1. **It can't use an index.** A normal database index (like a B-tree — a
-   sorted tree structure databases use to jump straight to a value) works
+1. **It can't use an index.** A normal database index (a B-tree) works
    like a phone book: great for finding names that *start with* something.
-   But `%volcano%` means "volcano appearing *anywhere* in the text" — and
-   you can't use a sorted phone book to find every name that *contains*
-   "olc" somewhere in the middle. So the database gives up on the index and
-   reads **every row**. This is called a **full table scan**.
-2. **It only knows characters, not language.** `LIKE` matches raw
-   characters. It doesn't know "running" and "run" are the same idea, that
-   "restraunt" means "restaurant," or that a product mentioning your word
-   five times is probably more relevant than one mentioning it once. It
-   returns an unranked pile of exact character matches — or nothing.
+   But `%volcano%` means "anywhere in the text" — so the database gives up
+   on the index and reads **every row**. This is a **full table scan**.
+2. **It only knows characters, not language.** `LIKE` doesn't know
+   "running" and "run" are the same idea, that "restraunt" means
+   "restaurant," or that five mentions beat one. It returns an unranked
+   pile of exact character matches — or nothing.
 
 A **search engine** fixes both: it builds the notebook (inverted index)
-ahead of time, and it understands text as *words in a language*, not just
-characters.
+ahead of time, and it understands text as *words in a language*.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Every app eventually grows a search box. And almost every team's first
-version is a `LIKE` query, because it works fine in the demo with 200 rows.
-
-Full-text search engines exist because that first version quietly fails in
-four ways as the app grows:
-
-- **Speed.** A scan of 200 rows takes microseconds. A scan of 50 million
-  product rows takes many seconds — per search, per user — and melts your
-  database.
-- **Forgiveness.** Real users make typos, use plurals, and put words in a
-  different order ("shoes running men" vs "men's running shoes"). `LIKE`
-  forgives nothing.
-- **Ranking.** With 40,000 matches for "phone case," *which 20 do you show
-  first?* `LIKE` has no concept of "better match." A search engine scores
-  every result.
-- **Protecting the database.** Search traffic is heavy and spiky. Running
-  it on the same database that handles orders and payments means one
-  popular search trend can slow down checkout. Moving search to a separate,
-  purpose-built system isolates that risk.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -148,13 +106,41 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-Notice the search engine never scans all 50 million products. It looks up
-two words in its notebook, intersects the two short lists, ranks them, and
-returns. The work was done **at indexing time**, not at query time.
+<Callout title="Good to know">
+  The search engine never scans all 50 million products. It looks up two
+  words in its notebook, intersects two short lists, ranks them, and
+  returns. The work was done **at indexing time**, not at query time.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Every app eventually grows a search box. And almost every team's first
+version is a `LIKE` query, because it works fine in the demo with 200 rows.
+
+Full-text search engines exist because that first version quietly fails in
+four ways as the app grows:
+
+- **Speed.** A scan of 200 rows takes microseconds. A scan of 50 million
+  product rows takes many seconds — per search, per user — and melts your
+  database.
+- **Forgiveness.** Real users make typos, use plurals, and put words in a
+  different order ("shoes running men" vs "men's running shoes"). `LIKE`
+  forgives nothing.
+- **Ranking.** With 40,000 matches for "phone case," *which 20 do you show
+  first?* `LIKE` has no concept of "better match." A search engine scores
+  every result.
+- **Protecting the database.** Search traffic is heavy and spiky. Running
+  it on the same database that handles orders and payments means one
+  popular search trend can slow down checkout. Moving search to a separate,
+  purpose-built system isolates that risk.
+
+</Accordion>
+<Accordion title="Step by step: from product update to search result" id="flow">
 
 Here's what happens end to end when an app uses a real search engine:
 
@@ -181,9 +167,8 @@ The key mental model: **the database stays the source of truth; the search
 engine holds a searchable copy.** If the search engine's copy is lost, you
 rebuild it from the database.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Amazon" id="company-example">
 
 **Amazon product search** is the classic example of why `LIKE` could never
 work. Amazon has publicly described operating catalogs with hundreds of
@@ -200,9 +185,8 @@ that traffic, is not slow — it is simply impossible.
 *This is a simplified, educational summary based on Amazon's public
 documentation and product pages — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Shipping `LIKE '%...%'` to production and forgetting about it.** It
   works in the demo, then becomes the slowest query in the system six
@@ -222,9 +206,8 @@ documentation and product pages — not internal confidential detail.*
   stemming, or typo handling gives you a fast engine that still can't find
   "Shoes" when someone types "shoe."
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** A `LIKE` query on a 10,000-row table returns in
 milliseconds. No search engine needed. Simplicity wins.
@@ -244,9 +227,8 @@ indexing pipeline becomes a stream of updates flowing from the database.
 The `LIKE` query didn't just get slow at this scale — it stopped being a
 sane option two stages ago.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Simplicity vs capability.** `LIKE` is one line of SQL with zero new
   infrastructure. A search engine is a whole new system to run, monitor,
@@ -264,9 +246,8 @@ sane option two stages ago.
   engine has endless tuning — analyzers, synonyms, boosts — which is
   powerful but is real ongoing work.
 
-## 11. Interview answer version
-
-<a id="interview" />
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 If an interviewer asked, *"Why not just use a SQL `LIKE` query for
 search?"* — here's a clean, spoken answer:
@@ -289,9 +270,8 @@ Interviewers are listening for: do you know **why** `LIKE` is slow (no
 index use → full scan), and do you understand the **copy-of-the-data**
 model with its consistency tradeoff?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Open any three apps you use (say Amazon, Zomato, and LinkedIn) and run the
 same experiment in each search box:
@@ -306,7 +286,10 @@ same experiment in each search box:
 For each app, write one sentence: could a `LIKE` query have produced this
 behavior? (Spoiler: almost never — and now you know exactly why.)
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -319,16 +302,15 @@ is just: **do the work before the question arrives.**
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the two-librarians story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the LIKE vs search engine diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The two librarians, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="The inverted index — the notebook itself, and how it's built."
+    title="Next: The Inverted Index →"
+    description="The notebook itself, and how it's built."
     href="/docs/module-8/lesson-2-inverted-index"
   />
 </Cards>

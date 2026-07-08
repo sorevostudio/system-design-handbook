@@ -1,36 +1,58 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# System Design Handbook
+
+A comprehensive, structured course on system design — from networking fundamentals to designing real-world systems like WhatsApp, Instagram, YouTube, Netflix, Uber, and more.
+
+Built with [Next.js](https://nextjs.org) and [Fumadocs](https://fumadocs.dev), rendered as an interactive documentation site with diagrams powered by [Mermaid](https://mermaid.js.org).
+
+## Curriculum
+
+The course spans 16 modules, progressing from fundamentals to full system design case studies:
+
+- **Module 0** — What is system design
+- **Module 1** — Networking fundamentals (client-server, IP, DNS, HTTP/HTTPS)
+- **Modules 2–9** — Core building blocks (databases, caching, scaling, messaging, storage, and more)
+- **Module 10** — Security (auth, sessions/JWT, OAuth, encryption, rate limiting)
+- **Module 11** — Reliability (availability, SLAs, redundancy, circuit breakers)
+- **Module 12** — Observability (logs/metrics/traces, dashboards, error budgets, incident response)
+- **Module 13** — Distributed systems patterns (microservices, CQRS, sagas, consistent hashing)
+- **Module 14** — Real-world system design case studies (WhatsApp, Instagram, YouTube, Netflix, Uber, Amazon, Twitter, Google Drive, Dropbox, and more)
+- **Module 15** — Interview prep and beyond
 
 ## Getting Started
 
-First, run the development server:
+Install dependencies and run the development server:
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) to view the site.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Building for Production
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run build
+npm run start
+```
 
-## Learn More
+## Tech Stack
 
-To learn more about Next.js, take a look at the following resources:
+- **Framework:** Next.js 16 (App Router)
+- **Docs engine:** Fumadocs (core + UI + MDX)
+- **Content:** MDX files under `content/docs/`
+- **Diagrams:** Mermaid
+- **Styling:** Tailwind CSS 4
+- **Language:** TypeScript
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Project Structure
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```
+content/docs/     # Course content as MDX, organized by module
+src/              # Next.js app, layouts, and Fumadocs integration
+source.config.ts  # Fumadocs content source configuration
+```
 
-## Deploy on Vercel
+## Deployment
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The site is a standard Next.js app and deploys cleanly to [Vercel](https://vercel.com), or any platform that supports Next.js.

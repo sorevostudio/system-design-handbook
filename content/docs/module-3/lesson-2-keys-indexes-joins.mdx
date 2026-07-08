@@ -5,51 +5,45 @@ description: Roll numbers, the index page at the back of a textbook, and matchin
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A **primary key** gives every record one unmistakable name, an **index**
+  lets the database find records without reading everything, and a **join**
+  stitches two tables together by matching keys — these three are how
+  databases stay fast and connected.
+</Callout>
 
-A **primary key** gives every record one unmistakable name, an **index**
-lets the database find records without reading everything, and a **join**
-stitches two tables together by matching keys — these three are how
-databases stay fast and connected.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Back to the school.
 
-**Primary key = roll number.** Two students in class can both be named
-"Anu." If the teacher shouts "Anu, stand up!" — chaos. So every student
-gets a **roll number** that belongs to exactly one student, never changes,
-and is never reused. "Roll number 7, stand up!" is always unambiguous.
+**Primary key = roll number.** Two students can both be named "Anu." If
+the teacher shouts "Anu, stand up!" — chaos. So every student gets a
+**roll number** that belongs to exactly one student, never changes, and
+is never reused. "Roll number 7, stand up!" is always unambiguous.
 
-**Index = the index page of a textbook.** Suppose you want to find
-"photosynthesis" in a 400-page science book. The slow way: read page 1,
-page 2, page 3... until you spot it. The fast way: flip to the **index at
-the back**, which says "photosynthesis — page 132," and jump straight
-there. The index page is extra paper — the book got slightly thicker to
-hold it — but finding anything went from minutes to seconds.
-
-One catch: every time the publisher adds a new topic to the book, someone
-must **also update the index page**. Keeping the index correct is extra
-work on every change. That's the price of fast lookups.
+**Index = the index page of a textbook.** You want "photosynthesis" in a
+400-page science book. The slow way: read page 1, page 2, page 3... The
+fast way: flip to the **index at the back** — "photosynthesis — page
+132" — and jump straight there. The index is extra paper, and every time
+the publisher adds a topic, someone must **also update the index page**.
+That's the price of fast lookups.
 
 **Join = matching two registers.** The class teacher has the **attendance
-register**. The school office has the **fees register**. The principal
-asks: "Which students were present today but haven't paid fees?" No single
-register has the answer. So a clerk puts both registers side by side and
-matches rows **by roll number**: roll 7 in one book lines up with roll 7
-in the other. That matching-by-a-shared-key is a join.
+register**; the office has the **fees register**. The principal asks:
+"Which students were present today but haven't paid fees?" No single
+register knows. A clerk puts both side by side and matches rows **by roll
+number**: roll 7 in one book lines up with roll 7 in the other. That
+matching-by-a-shared-key is a join.
 
 Now feel the pain of a *bad* join: if the fees register listed students by
-*name* instead of roll number, and there are two Anus... the clerk is
-stuck. **Joins only work cleanly because primary keys exist.** And if both
-registers have 10,000 rows and no ordering, the clerk compares every row
-with every row — 100 million comparisons. Indexes rescue joins too.
+*name*, and there are two Anus... the clerk is stuck. **Joins only work
+cleanly because primary keys exist.** And if both registers have 10,000
+unordered rows, the clerk compares every row with every row — 100 million
+comparisons. Indexes rescue joins too.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | School thing | Database thing | What it means |
 |---|---|---|
@@ -61,43 +55,21 @@ with every row — 100 million comparisons. Indexes rescue joins too.
 
 A few details worth knowing early:
 
-- Primary keys are usually **auto-generated numbers** or **UUIDs**
-  (long random identifiers). Never use something that can change — email
+- Primary keys are usually **auto-generated numbers** or **UUIDs** (long
+  random identifiers). Never use something that can change — email
   addresses change, names collide.
 - The database **automatically indexes the primary key**, which is why
   "find user by id" is always fast. Every *other* column you search by
   (email, phone, city) needs an index you create deliberately.
-- Most indexes are **B-trees** — a tree structure kept sorted so the
-  database can binary-search it, finding one row among millions in a
-  handful of hops instead of millions of reads.
+- Most indexes are **B-trees** — a tree kept sorted so the database can
+  binary-search it, finding one row among millions in a handful of hops.
 - NoSQL databases have the same concepts wearing different clothes:
   MongoDB documents have a mandatory `_id` (primary key) and support
   secondary indexes; what they mostly *lack* is rich, efficient joins —
-  which is exactly why Lesson 1 said "keep together what is read
-  together" in document stores.
+  which is exactly why Lesson 1 said "keep together what is read together"
+  in document stores.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Without primary keys, records have no reliable identity. "Update the
-address of the user named Anu" might update two people. Every system that
-must say *this exact one* — this order, this payment, this message —
-needs an unambiguous identifier. Keys exist because names lie.
-
-Without indexes, every question is a full read of everything. A table
-with 50 million users, asked "find the user with this email," would read
-50 million rows *per login attempt*. Indexes exist because computers,
-like humans, find things faster in sorted lists than in random piles —
-and because reading 20 pages will always beat reading 400.
-
-Without joins, related data must either be duplicated everywhere (and
-duplicated data drifts out of sync — one copy gets updated, the other
-doesn't) or gathered by many separate queries stitched together in
-application code. Joins exist so data can be stored **once**, in one
-place, and still be combined freely at question-time.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -113,15 +85,38 @@ flowchart TB
     Row --> Fast[Answer in ~2 milliseconds]
 ```
 
-Same table, same question, same answer — a **ten-thousand-times** speed
-difference, decided entirely by whether someone created an index.
+<Callout title="Good to know">
+  Same table, same question, same answer — a **ten-thousand-times** speed
+  difference, decided entirely by whether someone created an index.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Without primary keys, records have no reliable identity. "Update the
+address of the user named Anu" might update two people. Every system that
+must say *this exact one* — this order, this payment, this message —
+needs an unambiguous identifier. Keys exist because names lie.
+
+Without indexes, every question is a full read of everything. A table
+with 50 million users, asked "find the user with this email," would read
+50 million rows *per login attempt*. Indexes exist because computers,
+like humans, find things faster in sorted lists than in random piles.
+
+Without joins, related data must either be duplicated everywhere (and
+duplicated data drifts out of sync) or gathered by many separate queries
+stitched together in application code. Joins exist so data can be stored
+**once**, in one place, and still be combined freely at question-time.
+
+</Accordion>
+<Accordion title="Step by step: one query joining three tables" id="flow">
 
 What happens when your app runs *"show me Anu's orders with product
-names"* — a query joining three tables:
+names"*:
 
 1. The app sends one SQL query: join `users` to `orders` on
    `orders.user_id = users.id`, and `orders` to `products` on
@@ -146,9 +141,8 @@ per minute, the database melts. **Most "the database is slow" incidents in
 real companies are exactly this: a join or filter running without the
 index it needs.**
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Stack Overflow" id="company-example">
 
 **Stack Overflow** has publicly shared its architecture for years, and
 it's famously small: the entire question-and-answer site — hundreds of
@@ -165,9 +159,8 @@ The lesson: before reaching for exotic scaling tools, well-chosen keys and
 indexes routinely buy companies 10–100x headroom on hardware they already
 own.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Filtering or joining on unindexed columns.** The #1 database
   performance bug in the wild. If a query's `WHERE` or join column has no
@@ -187,9 +180,8 @@ own.
 - **Never checking the query plan.** Databases will *tell* you their plan
   (`EXPLAIN` in SQL). Engineers who never look are guessing.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Full table scans are invisible — scanning 100 rows takes
 microseconds. Missing indexes cause zero pain, which is exactly why the
@@ -210,9 +202,8 @@ into summary tables — and eventually by splitting data across machines
 (Lesson 5), where cross-machine joins become so costly that schema design
 starts avoiding them entirely.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Read speed vs write cost.** Every index makes some read faster and
   *every* write slower. A write-heavy table (logs, events) wants few
@@ -229,12 +220,8 @@ starts avoiding them entirely.
   index-friendly but guessable and awkward across multiple machines.
   UUIDs work anywhere but are bigger and index less efficiently.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How do indexes work, and what's the cost?"* —
-here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "An index is a sorted structure — typically a B-tree — that the database
 > maintains alongside a table, mapping a column's values to row locations.
@@ -253,9 +240,8 @@ Interviewers are listening for: do you know indexes are a **read/write
 tradeoff**, not free speed — and do you verify with **query plans**
 instead of hoping?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design tables for a tiny library app on paper: `members`, `books`, and
 `borrowings` (who borrowed what, when).
@@ -273,7 +259,10 @@ Design tables for a tiny library app on paper: `members`, `books`, and
 If you can answer these four, you can schema-design better than most
 beginners already.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -286,16 +275,15 @@ three ideas, done carefully, at scale.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the roll number and textbook-index story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="See the indexed vs unindexed query paths again." href="#diagram" />
+  <Card title="Re-read the story" description="Roll numbers and the textbook index, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Transactions and ACID — the guarantees that keep money from vanishing."
+    title="Next: Transactions and ACID →"
+    description="The guarantees that keep money from vanishing."
     href="/docs/module-3/lesson-3-transactions-and-acid"
   />
 </Cards>

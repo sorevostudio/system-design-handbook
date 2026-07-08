@@ -5,39 +5,36 @@ description: A screen for looking at your system's health, and an alarm that wak
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A **dashboard** shows a system's health at a glance, and an **alert**
+  automatically calls a human when a number crosses a dangerous line — so
+  problems are noticed by machines before they're noticed by users.
+</Callout>
 
-A **dashboard** is a screen that shows a system's health at a glance, and
-an **alert** is an automatic alarm that calls a human when a number crosses
-a dangerous line — so problems are noticed by machines before they're
-noticed by users.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Think about a **hospital ward** with 30 patients and 2 nurses on night
 duty.
 
-The nurses cannot stand beside every bed all night, staring at every
-patient. So each bed has a **monitor screen** showing the important
-numbers: heartbeat, oxygen, temperature. A nurse walking past can glance
-at a screen and know in two seconds whether this patient is fine. **That
-screen is a dashboard** — it doesn't fix anything, it just makes the
-patient's condition visible at a glance.
+The nurses cannot stand beside every bed all night, so each bed has a
+**monitor screen** showing the important numbers: heartbeat, oxygen,
+temperature. A nurse walking past can glance at it and know in two seconds
+whether this patient is fine. **That screen is a dashboard** — it doesn't
+fix anything, it just makes the patient's condition visible at a glance.
 
 But nurses can't stare at 30 screens all night either. So the monitors
-have **alarms**: if a heartbeat goes above or below a set line, the
-machine **beeps loudly and calls the nurse**. The nurse can safely do
-other work, because the machine is watching, and it will interrupt her
-only when a real threshold is crossed. **That beep is an alert.**
+have **alarms**: if a heartbeat crosses a set line, the machine **beeps
+loudly and calls the nurse**. She can safely do other work, because the
+machine is watching and will interrupt her only when a real threshold is
+crossed. **That beep is an alert.**
 
-Now, the part every hospital learns the hard way. If the alarm is set too
-sensitively — beeping every time a patient rolls over — the nurses hear
-beeps all night for nothing. Within a week, they start **ignoring the
-beeps**. And then one night, a real emergency beep gets ignored too. This
-is called **alarm fatigue**, and it kills the whole system: an alarm that
-cries wolf is worse than no alarm.
+Now, the part every hospital learns the hard way. If the alarm beeps every
+time a patient rolls over, the nurses hear beeps all night for nothing.
+Within a week they start **ignoring the beeps** — and one night, a real
+emergency beep gets ignored too. This is **alarm fatigue**, and it kills
+the whole system: an alarm that cries wolf is worse than no alarm.
 
 So a good ward has:
 
@@ -46,9 +43,7 @@ So a good ward has:
   genuinely need a human *right now*.
 - And a strict rule: **every beep must be worth waking up for.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Hospital piece | Software piece | What it really is |
 |---|---|---|
@@ -73,28 +68,7 @@ The relationship to Lesson 1: logs, metrics, and traces are the **raw
 data**. Dashboards and alerts are what make that data **useful without a
 human staring at it 24/7**.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Because raw data doesn't wake anyone up. After Lesson 1, your system emits
-millions of log lines and metric points per hour. Nobody can watch that.
-Two problems follow:
-
-- **Humans can't monitor continuously.** Even a dedicated person staring
-  at graphs gets tired, blinks, goes to lunch, sleeps. Machines check
-  thresholds every few seconds, forever, for free.
-- **Finding out from users is too late.** If your first signal of an
-  outage is a flood of support tickets or an angry post going viral,
-  you've already lost trust — and you're starting the investigation from
-  zero. A good alert fires **minutes before** most users even notice.
-
-This is the heart of this module's theme: the difference between a team
-that says *"we detected it at 9:14 PM and fixed it by 9:40 PM"* and a team
-that says *"a customer emailed us this morning"* is almost entirely
-dashboards and alerts.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -113,13 +87,39 @@ flowchart TB
     E --> D
 ```
 
-Notice the loop at the bottom: the alert **wakes** the engineer, and the
-dashboard is the **first thing they open**. Alerts and dashboards are a
-team — the alarm says "something is wrong," the screen says "here's what."
+<Callout title="Good to know">
+  Notice the loop at the bottom: the alert **wakes** the engineer, and the
+  dashboard is the **first thing they open**. Alerts and dashboards are a
+  team — the alarm says "something is wrong," the screen says "here's
+  what."
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Because raw data doesn't wake anyone up. After Lesson 1, your system emits
+millions of log lines and metric points per hour. Nobody can watch that.
+Two problems follow:
+
+- **Humans can't monitor continuously.** Even a dedicated person staring
+  at graphs gets tired, blinks, goes to lunch, sleeps. Machines check
+  thresholds every few seconds, forever, for free.
+- **Finding out from users is too late.** If your first signal of an
+  outage is a flood of support tickets or an angry post going viral,
+  you've already lost trust — and you're starting the investigation from
+  zero. A good alert fires **minutes before** most users even notice.
+
+This is the heart of this module's theme: the difference between a team
+that says *"we detected it at 9:14 PM and fixed it by 9:40 PM"* and a team
+that says *"a customer emailed us this morning"* is almost entirely
+dashboards and alerts.
+
+</Accordion>
+<Accordion title="Step by step: a bad deploy at 2 AM" id="flow">
 
 Here's what happens on a well-run team, minute by minute, when a deploy at
 2:03 AM quietly breaks checkout:
@@ -148,9 +148,8 @@ above 0.2%" — too sensitive — this engineer would have been woken up
 twenty times that month for nothing, and by tonight might have silenced
 their phone. Alert fatigue turns a 15-minute outage into an all-night one.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Etsy" id="company-example">
 
 **Etsy**, the handmade-goods marketplace, became famous in the engineering
 world around 2011 for its "measure anything, measure everything" culture,
@@ -174,9 +173,8 @@ The lesson: dashboards aren't a luxury add-on for big companies. Etsy
 treated cheap, universal measurement as the thing that made fast, frequent
 deploys *safe*.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Alerting on everything.** Paging a human for every CPU wiggle causes
   alert fatigue, and then real alerts get ignored. If it doesn't need a
@@ -200,9 +198,8 @@ deploys *safe*.
   "everything is fine." Monitor the monitor (a heartbeat check from an
   outside system).
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** You don't need any of this formally. Your cloud provider's
 built-in CPU graph plus an uptime checker that emails you if the site is
@@ -231,9 +228,8 @@ latency high). Two or three people share a simple on-call schedule.
   screen; each team drills into its own; nobody stares at raw machine
   graphs unless an alert sent them there.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Sensitivity vs noise.** Trigger fast and you catch problems early but
   page people for blips; add waiting periods and you sleep better but lose
@@ -251,12 +247,8 @@ latency high). Two or three people share a simple on-call schedule.
   dashboards stay focused but can hide the big picture. Most companies end
   up with both, layered.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How would you set up monitoring and alerting
-for a service?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "I'd start from the metrics pipeline and build two things on top of it:
 > dashboards for humans who are looking, and alerts for humans who aren't.
@@ -278,9 +270,8 @@ Interviewers are listening for: **symptoms over causes**, awareness of
 **alert fatigue**, and the idea that an alert is a **claim on a human's
 sleep** and must earn it.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design the night-shift safety net for an imaginary food delivery app:
 
@@ -297,7 +288,10 @@ Design the night-shift safety net for an imaginary food delivery app:
 There's no single right answer — the goal is to feel the tension between
 "catch everything" and "let humans sleep."
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -309,16 +303,15 @@ through the real fire.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the hospital ward story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The hospital ward, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Error Budgets — how teams decide how much failure is actually okay."
+    title="Next: Error Budgets →"
+    description="How teams decide how much failure is actually okay."
     href="/docs/module-12/lesson-3-error-budgets"
   />
 </Cards>

@@ -5,49 +5,42 @@ description: Your bookshelf, the neighbourhood library, and how Netflix thumbnai
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **Browser cache** keeps copies of files on the **user's own device**, and
+  a **CDN** keeps copies in **buildings near the user's city** — so most
+  requests are answered before they ever reach your servers.
+</Callout>
 
-**Browser cache** keeps copies of files on the **user's own device**, and a
-**CDN** keeps copies in **buildings near the user's city** — so most
-requests are answered before they ever reach your servers.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine every book in the world is stored in **one giant national library**
-in Delhi. You live in Bengaluru and you love one particular storybook.
-
-If you had to travel to Delhi *every single time* you wanted to read it,
-you'd spend two days travelling for ten minutes of reading. Nobody would
-read anything.
+Imagine every book in the world lives in **one giant national library** in
+Delhi. You live in Bengaluru and love one particular storybook. Travelling
+to Delhi *every single time* you want to read it means two days of travel
+for ten minutes of reading. Nobody would read anything.
 
 So the world invented two tricks:
 
 **Trick 1 — your own bookshelf at home.** The first time you get the book,
-you keep a copy on your shelf. The next time you want it, you reach out
-your arm. Zero travel. But your shelf is tiny, it only helps *you*, and if
-the author releases a new edition, your copy is old until you replace it.
+you keep a copy on your shelf. Next time, you reach out your arm. Zero
+travel. But the shelf is tiny, it only helps *you*, and if a new edition
+comes out, your copy is old until you replace it.
 
-**Trick 2 — a neighbourhood library branch.** The city builds small library
-branches in every neighbourhood. Each branch keeps copies of the **most
-popular books** in that area. When you ask for a book:
+**Trick 2 — a neighbourhood library branch.** Small branches in every
+neighbourhood keep copies of the **most popular books** in that area. If
+the branch has your book, you get it in 10 minutes. If not, the branch
+orders it from Delhi *once*, gives it to you, and **keeps a copy** for the
+next neighbour who asks.
 
-- If the branch has it — you get it in 10 minutes. 
-- If the branch doesn't have it — the branch orders it from Delhi *once*,
-  gives it to you, and **keeps a copy** so the next neighbour who asks
-  gets it in 10 minutes.
-
-The national library in Delhi stays calm and quiet, because millions of
-readers are served by their shelves and branches. Delhi only hears about a
-book when a branch needs it for the first time.
+Delhi stays calm and quiet: millions of readers are served by shelves and
+branches, and the national library only hears about a book when a branch
+needs it for the first time.
 
 **Your bookshelf is the browser cache. The neighbourhood branch is the
 CDN. The national library is your origin server.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Library piece | Software piece | What it does |
 |---|---|---|
@@ -58,16 +51,14 @@ CDN. The national library is your origin server.**
 
 Jargon, explained immediately:
 
-- **CDN (Content Delivery Network)** — a company-run network of hundreds
-  of server locations spread around the world (called **edge servers**
-  because they sit at the "edge" of the internet, close to users).
-  Cloudflare, Akamai, and CloudFront are famous CDNs. You don't build a
-  CDN; you rent one.
+- **CDN (Content Delivery Network)** — a network of hundreds of server
+  locations spread around the world (called **edge servers** because they
+  sit at the "edge" of the internet, close to users).
 - **Origin server** — your own backend, where the original files live. The
   CDN's job is to make sure almost nobody needs to talk to it directly.
 - **Static files** — files that are the same for every user (images,
-  videos, fonts, logos, CSS). These are perfect for browser and CDN
-  caching because a copy is as good as the original for everyone.
+  videos, fonts, logos, CSS). Perfect for browser and CDN caching because
+  a copy is as good as the original for everyone.
 - **Cache-Control header** — a small instruction your server attaches to
   every file it sends, telling browsers and CDNs *"you may keep a copy of
   this for X seconds."* This is literally how you switch these caches on.
@@ -77,27 +68,7 @@ Lesson 1's cache (and Lesson 3's Redis) protect your *database*. Browser
 and CDN caches protect your *entire backend* — the best request is one
 that never arrives.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Two hard facts of physics and money:
-
-- **Distance = delay.** Data travels through cables at a fixed speed. A
-  round trip from Bengaluru to a server in the US takes ~200–300
-  milliseconds *before your server does any work at all*. No code
-  optimization fixes geography. The only cure is moving the data **closer
-  to the user** — which is exactly what a CDN does.
-- **Repeat downloads are pure waste.** Your app's logo hasn't changed in
-  two years. Making every user re-download it on every visit wastes the
-  user's data plan, your bandwidth bill, and everyone's time. The browser
-  cache means each device downloads each file **once**.
-
-Without these two layers, every image on every page load would travel the
-full distance from your origin server, and your servers would spend most
-of their capacity re-sending files that never change.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -115,9 +86,37 @@ Three shelves, in order of distance: **device → city → origin.** Each
 layer only bothers the next one when it doesn't have the file. Most
 requests die happily at the first or second shelf.
 
-## 6. Step-by-step flow
+<Callout title="Good to know">
+  You don't build a CDN — you **rent one**. Cloudflare, Akamai, and
+  CloudFront run the edge locations; your job is mostly setting the right
+  Cache-Control headers.
+</Callout>
 
-<a id="flow" />
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Two hard facts of physics and money:
+
+- **Distance = delay.** Data travels through cables at a fixed speed. A
+  round trip from Bengaluru to a server in the US takes ~200–300
+  milliseconds *before your server does any work at all*. No code
+  optimization fixes geography. The only cure is moving the data **closer
+  to the user** — which is exactly what a CDN does.
+- **Repeat downloads are pure waste.** Your app's logo hasn't changed in
+  two years. Making every user re-download it on every visit wastes the
+  user's data plan, your bandwidth bill, and everyone's time. The browser
+  cache means each device downloads each file **once**.
+
+Without these two layers, every image on every page load would travel the
+full distance from your origin server, and your servers would spend most
+of their capacity re-sending files that never change.
+
+</Accordion>
+<Accordion title="Step by step: opening Netflix's homepage" id="flow">
 
 Here's what happens when you open Netflix and the homepage shows 40 show
 thumbnails:
@@ -146,9 +145,8 @@ slightly slower, still working. And if a stale file gets cached (say, an
 old logo after a rebrand), it stays wrong *at every edge worldwide* until
 it expires or you purge it — a preview of Lesson 4's invalidation problem.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Netflix" id="company-example">
 
 **Netflix** built its own CDN, publicly called **Open Connect**. Netflix
 places its own caching servers inside internet providers' facilities
@@ -168,9 +166,8 @@ confidential detail.*
 The same idea at a smaller scale: almost every website you use serves its
 images and scripts through a rented CDN like Cloudflare or CloudFront.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Caching private data on shared infrastructure.** Telling the CDN to
   cache "my account page" means the next user in your city might be served
@@ -191,9 +188,8 @@ images and scripts through a rented CDN like Cloudflare or CloudFront.
   site feeling fast from your desk says nothing about users on another
   continent hitting a cold edge.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Browser caching is already worth it — it's nearly free
 (just set correct headers). A CDN is optional; if all your users are in
@@ -215,9 +211,8 @@ branches.
 Notice the theme again: scale didn't change *what* a cache is — it added
 **more copies, at more layers, closer to users**, plus coordination.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Speed vs freshness (again).** Longer cache times = faster loads and
   cheaper bills, but slower propagation of changes. A thumbnail cached for
@@ -234,12 +229,8 @@ Notice the theme again: scale didn't change *what* a cache is — it added
   stale copy can hide when you're debugging "why is the user seeing the
   old version?"
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How would you make static content fast for
-users around the world?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "I'd cache at two layers before traffic ever reaches my servers. First,
 > browser caching: set Cache-Control headers so each user's device keeps
@@ -259,9 +250,8 @@ Interviewers are listening for: do you know the **two distinct layers**
 (device vs edge), and do you mention **fingerprinting/versioning** as the
 answer to "how do you update a cached file?"
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Do this real experiment (takes 5 minutes):
 
@@ -279,7 +269,10 @@ Do this real experiment (takes 5 minutes):
    **photo** perfect for CDN caching but the restaurant's **"open now"
    status** dangerous to cache for long?
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -292,16 +285,15 @@ well-designed system, it's the quietest building of the three.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the library story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the three-shelf diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The bookshelf and the branch library, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Redis & database query cache — copies that live near your servers."
+    title="Next: Redis & Database Query Cache →"
+    description="Copies that live near your servers."
     href="/docs/module-4/lesson-3-redis-and-database-query-cache"
   />
 </Cards>

@@ -5,47 +5,38 @@ description: A passport photo studio, presigned URLs, and how an Instagram-style
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A good image upload system lets the phone send the photo **directly to
+  the object store** (with a one-time permission slip), then quietly makes
+  several resized copies — so every screen gets the right size, fast.
+</Callout>
 
-A good image upload system lets the phone send the photo **directly to the
-object store** (with a one-time permission slip), then quietly makes
-several resized copies — so every screen gets the right size, fast.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Think of a **passport photo studio** in your neighborhood.
+Think of a **passport photo studio** in your neighborhood. You walk in
+with one face; the studio takes **one** photograph — but you walk out
+with a whole sheet: passport size, visa size, stamp size, and one big
+framed print for your grandmother. Different places need different sizes.
+**One original, many copies, each sized for where it will be used.**
 
-You walk in with your face — one original. The studio takes **one**
-photograph. But you don't walk out with one photo. You walk out with a
-sheet: passport size, visa size, stamp size, and one big framed print for
-your grandmother.
-
-Why? Because different places need different sizes. The passport office
-won't accept the framed print. Grandma won't be happy with a stamp-size
-photo on her wall. **One original, many copies, each sized for where it
-will be used.**
-
-Now imagine the studio also has a rule about *how photos get in*. In a
-badly-run studio, you'd hand your photo to the receptionist, who walks it
-to the back room, who hands it to the printer. Every photo passes through
-the busy receptionist — on a wedding season day, the queue at the front
-desk is out the door, even though the back room is half empty.
+The studio also has a rule about *how photos get in*. In a badly-run
+studio, every photo passes through the busy receptionist on its way to
+the back room — on a wedding-season day, the queue at the front desk is
+out the door, even though the back room is half empty.
 
 A smart studio does it differently: the receptionist just hands you a
 **slip with a counter number** — "go to counter 7, they're expecting you,
-this slip is valid for the next 10 minutes." You walk straight to counter 7
-and hand over your photo yourself. The receptionist stays free to greet
+this slip is valid for the next 10 minutes." You walk straight to counter
+7 and hand over your photo yourself. The receptionist stays free to greet
 the next customer in two seconds.
 
 **Image upload systems work exactly like the smart studio: the app's
 backend hands out short-lived permission slips, the phone delivers the
 photo straight to storage, and the studio's back room makes all the sizes.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Let's name the real pieces, each explained:
 
@@ -60,23 +51,49 @@ Two more jargon words you'll hear:
 
 - **Client-side validation vs server-side validation.** The phone app
   ("client") can check "is this really a JPEG? is it under 20 MB?" before
-  uploading — but a malicious user can bypass the app. So the backend must
-  **also** verify the file after upload. Client checks are for user
+  uploading — but a malicious user can bypass the app, so the backend must
+  **also** verify the file after upload. Client checks are for
   convenience; server checks are for safety.
 - **Asynchronous processing.** "Asynchronous" means "not while the user
   waits." Resizing happens *after* the upload finishes, in the background,
   usually via a queue (Module 6). The user sees "posted!" immediately even
   though the thumbnail is still being made.
 
-Why so many sizes? A feed on a phone shows maybe a 300-pixel-wide image.
-Sending the original 4,000-pixel, 8 MB photo to render a tiny feed tile
-wastes the user's data plan and makes the feed crawl. Serving a 40 KB
-pre-made thumbnail instead is **200x less data** for the same visual
-result.
+Why so many sizes? A feed shows maybe a 300-pixel-wide image. Sending the
+original 4,000-pixel, 8 MB photo to render a tiny feed tile wastes the
+user's data plan; a 40 KB pre-made thumbnail is **200x less data** for the
+same visual result.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    P[Phone with photo] -->|1 ask permission| API[Backend API]
+    API -->|2 presigned URL\nvalid 10 min| P
+    P -->|3 upload bytes directly| OS[Object Store\noriginals bucket]
+    OS -->|4 upload finished event| Q[Queue]
+    Q --> W[Image Worker]
+    W -->|5 read original| OS
+    W -->|6 write thumb, medium, large| OS2[Object Store\nsized images bucket]
+    W -->|7 mark photo ready| DB[(Metadata DB\nkeys, sizes, status)]
+    API --> DB
+```
+
+<Callout title="Good to know">
+  The key thing to *see* in this diagram: the heavy arrow — the actual
+  image bytes — goes from the phone **straight to the object store**
+  (step 3). Your backend only handles tiny messages: "may I upload?" and
+  "it's ready."
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 The naive design — "phone sends photo to my backend, backend saves it" —
 fails in three separate ways as soon as real traffic arrives:
@@ -98,30 +115,8 @@ The presigned-URL + background-processing pattern exists to fix all three:
 uploads bypass your servers, dropped uploads only hurt that one upload, and
 heavy image work moves to dedicated workers that can scale independently.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-```mermaid
-flowchart TB
-    P[Phone with photo] -->|1 ask permission| API[Backend API]
-    API -->|2 presigned URL\nvalid 10 min| P
-    P -->|3 upload bytes directly| OS[Object Store\noriginals bucket]
-    OS -->|4 upload finished event| Q[Queue]
-    Q --> W[Image Worker]
-    W -->|5 read original| OS
-    W -->|6 write thumb, medium, large| OS2[Object Store\nsized images bucket]
-    W -->|7 mark photo ready| DB[(Metadata DB\nkeys, sizes, status)]
-    API --> DB
-```
-
-The key thing to *see* in this diagram: the heavy arrow — the actual image
-bytes — goes from the phone **straight to the object store** (step 3). Your
-backend only handles tiny messages: "may I upload?" and "it's ready."
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: an Instagram-style photo post" id="flow">
 
 An Instagram-style photo post, start to finish:
 
@@ -160,9 +155,8 @@ An Instagram-style photo post, start to finish:
   tiny placeholder, swap in the real image when status flips to `ready`.
   Users perceive it as instant.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Instagram" id="company-example">
 
 **Instagram** has publicly described (in engineering talks and blog posts
 over the years) that photos are stored in object storage — originally
@@ -182,9 +176,8 @@ bytes, database for metadata, multiple sizes per photo, CDN for
 delivery.** A billion-user app and your weekend project can share the same
 blueprint.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Routing image bytes through your API servers.** The single most common
   mistake. It works in the demo and melts in production. Use presigned
@@ -208,9 +201,8 @@ blueprint.
   networks never finish. Without a cleanup job, orphaned originals pile
   up and so does the bill.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** a dozen uploads a day. Even the naive
 "through-the-backend" design works. But wiring presigned URLs from day one
@@ -239,9 +231,8 @@ pace — is the whole reason queues exist.
   (automatically, then humans for edge cases) before they're widely
   visible — one more asynchronous step in the same worker pipeline.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Direct upload vs control.** Presigned URLs take your servers out of
   the upload path — but also out of the inspection path. You gain scale,
@@ -259,9 +250,8 @@ pace — is the whole reason queues exist.
   and cost less, but photographers notice over-compression. Most apps pick
   different quality levels per context (feed vs full-screen).
 
-## 11. Interview answer version
-
-<a id="interview" />
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 If an interviewer asks, *"Design the photo upload flow for an
 Instagram-like app"* — here's a clean, spoken answer:
@@ -285,9 +275,8 @@ Interviewers are listening for: **presigned direct upload, asynchronous
 processing via a queue, server-side validation, multiple sizes, and CDN
 serving** — plus at least one failure case handled.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design (on paper) the image upload flow for a **food delivery app** where
 restaurants upload dish photos:
@@ -305,7 +294,10 @@ restaurants upload dish photos:
 There's no single correct answer — the goal is to practice separating the
 fast path (accept the upload) from the slow path (process it).
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -318,16 +310,15 @@ If your upload design matches the smart studio, it scales.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the passport photo studio story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the upload-flow Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The passport photo studio, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Video Upload and Processing — why video is a different beast, and how YouTube tames it."
+    title="Next: Video Upload and Processing →"
+    description="Why video is a different beast, and how YouTube tames it."
     href="/docs/module-7/lesson-3-video-upload-and-processing"
   />
 </Cards>

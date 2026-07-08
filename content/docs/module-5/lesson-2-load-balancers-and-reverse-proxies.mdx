@@ -5,29 +5,24 @@ description: The queue manager at the railway station — how one smart front do
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A **load balancer** is the single front door of your system that
+  receives every request and forwards each one to whichever server is
+  best able to handle it right now.
+</Callout>
 
-A **load balancer** is the single front door of your system that receives
-every request and forwards each one to whichever server is best able to
-handle it right now.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Picture a big railway station on a festival morning. There are **10 ticket
-counters**, all open. Without any management, what happens?
+counters**, all open — and no management. Everyone crowds around counter 3
+because it's nearest the entrance, while counters 8, 9, and 10 sit empty.
+The clerk at counter 6 has gone for chai, but people keep lining up there,
+waiting for nobody.
 
-- Everyone crowds around counter 3, because it's nearest the entrance.
-- Counters 8, 9, and 10 sit empty while counter 3's queue snakes out the
-  door.
-- The clerk at counter 6 has gone for chai, but people keep lining up
-  there and waiting for nobody.
-- Nobody knows which queue is fastest, so people keep jumping between
-  queues, making everything slower.
-
-Now the station hires a **queue manager** who stands at the entrance. Every
-passenger talks to the manager first, and the manager points:
+Now the station hires a **queue manager** who stands at the entrance.
+Every passenger talks to the manager first, and the manager points:
 "You — counter 2. You — counter 7. You — counter 4."
 
 The manager follows a few simple habits:
@@ -38,18 +33,14 @@ The manager follows a few simple habits:
 - Passengers never need to know how many counters exist or which clerk is
   good. They just talk to the manager.
 
-One more thing: passengers never see the counters directly at all. From
-their side, there is just **one face of the station** — the manager. Ten
-clerks could be replaced by twenty tomorrow, and passengers wouldn't
-notice anything except shorter queues.
+From the passengers' side, there is just **one face of the station** — the
+manager. Ten clerks could be replaced by twenty tomorrow, and passengers
+wouldn't notice anything except shorter queues.
 
 **That queue manager is a load balancer.** The "one face hiding many
-workers" idea is called a **reverse proxy** — we'll unpack that word in a
-minute.
+workers" idea is called a **reverse proxy**.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 The jargon, in plain words:
 
@@ -58,18 +49,17 @@ The jargon, in plain words:
   of the servers, spreading the work evenly. Popular real ones: Nginx,
   HAProxy, and cloud offerings like AWS Elastic Load Balancer.
 - **Proxy** — any middleman that makes requests *on your behalf*. A
-  **forward proxy** stands in front of *users* (like an office network
-  that fetches websites for its employees). A **reverse proxy** stands in
-  front of *servers* — clients think they're talking to "the server," but
-  they're really talking to the middleman, which quietly forwards traffic
-  to the actual servers behind it.
+  **forward proxy** stands in front of *users*; a **reverse proxy** stands
+  in front of *servers* — clients think they're talking to "the server,"
+  but they're really talking to the middleman, which quietly forwards
+  traffic to the actual servers behind it.
 - A load balancer **is a kind of reverse proxy** — one whose main job is
-  spreading load. Reverse proxies often do extra jobs too: they can hold
-  the **TLS certificate** (the lock icon in the browser) so backend
-  servers don't have to, compress responses, cache static files, and block
+  spreading load. Reverse proxies often do extra jobs too: hold the
+  **TLS certificate** (the lock icon in the browser) so backend servers
+  don't have to, compress responses, cache static files, and block
   suspicious traffic.
 - **Routing algorithm** — the rule the load balancer uses to pick a
-  server. The common ones:
+  server:
   - **Round robin** — take turns: server 1, 2, 3, 1, 2, 3… Simple and
     surprisingly effective.
   - **Least connections** — send the request to the server currently
@@ -91,9 +81,38 @@ the 50 app servers from Lesson 1. Fans never learn that 50 servers exist.
 | Manager checking clerks every minute | Health checks — Lesson 4 |
 | Ticket counters | Backend app servers |
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    F1[Fan in Mumbai] --> LB[Load Balancer\nthe only public address]
+    F2[Fan in Delhi] --> LB
+    F3[Fan in Chennai] --> LB
+    LB -->|least connections| S1[App Server 1\nbusy: 40 requests]
+    LB --> S2[App Server 2\nbusy: 12 requests]
+    LB --> S3[App Server 3\ndown - skipped]
+    S1 --> DB[(Ticket Database)]
+    S2 --> DB
+    LB -. health check\nevery few seconds .-> S3
+```
+
+The next request goes to Server 2 — fewest connections. Server 3 gets
+nothing until its health check passes again.
+
+<Callout title="Good to know">
+  Every load balancer is a reverse proxy, but not every reverse proxy
+  balances load — some just cache or handle TLS for a *single* server.
+  Interviewers love this distinction.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Lesson 1 ended with a problem: you have 50 servers, but users type **one**
 address into their browser. Who answers? The load balancer exists to
@@ -123,29 +142,8 @@ the whole station stalls. Real systems therefore run **two or more load
 balancers** with an automatic takeover, and cloud load balancers do this
 invisibly for you.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-```mermaid
-flowchart TB
-    F1[Fan in Mumbai] --> LB[Load Balancer\nthe only public address]
-    F2[Fan in Delhi] --> LB
-    F3[Fan in Chennai] --> LB
-    LB -->|least connections| S1[App Server 1\nbusy: 40 requests]
-    LB --> S2[App Server 2\nbusy: 12 requests]
-    LB --> S3[App Server 3\ndown - skipped]
-    S1 --> DB[(Ticket Database)]
-    S2 --> DB
-    LB -. health check\nevery few seconds .-> S3
-```
-
-The next request goes to Server 2 — fewest connections. Server 3 gets
-nothing until its health check passes again.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: one fan taps Book Now" id="flow">
 
 What happens when one fan taps "Book Now" at 10:00:01 AM:
 
@@ -173,9 +171,8 @@ What happens when one fan taps "Book Now" at 10:00:01 AM:
 
 Multiply this by 50,000 every second, and that's an on-sale surviving.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Netflix and GitHub" id="company-example">
 
 **Netflix** has publicly written about **Zuul**, the gateway they built
 and open-sourced. All traffic from Netflix apps enters through Zuul,
@@ -197,9 +194,8 @@ The pattern is universal: nearly every large system you use today has some
 "queue manager at the entrance" — and the biggest companies cared enough
 to build their own.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Making the load balancer the new single point of failure.** One load
   balancer, no backup — you removed 50 single points of failure and
@@ -224,9 +220,8 @@ to build their own.
   the "least connections" picture gets distorted. Push slow work to
   background jobs instead.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** No load balancer. Your one server has a public address and
 that's fine. (Many teams still put a simple reverse proxy like Nginx in
@@ -248,9 +243,8 @@ Notice the theme: at small scale the load balancer is a convenience; at
 large scale it's the **control point** for the entire system's behavior
 under stress.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **One extra hop vs enormous flexibility.** Every request pays roughly a
   millisecond of extra latency. In exchange you get failure hiding, zero
@@ -268,9 +262,8 @@ under stress.
   maintained, slightly costlier, less tunable. Self-run Nginx/HAProxy:
   full control, but now *you* own its uptime at 3 AM.
 
-## 11. Interview answer version
-
-<a id="interview" />
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 If an interviewer asks, *"What does a load balancer do, and how does it
 relate to a reverse proxy?"*:
@@ -293,9 +286,8 @@ Interviewers are listening for: **why** it enables horizontal scaling, at
 least **two routing algorithms**, the **health check** pairing, and
 awareness that the balancer itself needs **redundancy**.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 On paper, design the front door for Friday's on-sale:
 
@@ -312,7 +304,10 @@ On paper, design the front door for Friday's on-sale:
 Goal: make the routing algorithms and the "who watches the watcher"
 problem concrete before Lesson 4 formalizes health checks.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -324,16 +319,15 @@ the manager — and then remember to hire a backup manager too.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the railway station queue manager story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the load balancer diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The railway station queue manager, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Stateless services and sticky sessions — why servers should forget you."
+    title="Next: Stateless Services →"
+    description="Why servers should forget you."
     href="/docs/module-5/lesson-3-stateless-services-and-sticky-sessions"
   />
 </Cards>

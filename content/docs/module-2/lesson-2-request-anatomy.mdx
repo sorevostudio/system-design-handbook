@@ -5,55 +5,49 @@ description: The envelope, the letter, and the reply slip — request body, head
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Every API call is a **letter sent through the post**: the envelope
+  carries delivery instructions (headers), the letter inside carries your
+  actual message (body), and the reply always comes stamped with a standard
+  result code (status code).
+</Callout>
 
-Every API call is a **letter sent through the post**: the envelope carries
-delivery instructions (headers), the letter inside carries your actual
-message (body), and the reply always comes stamped with a standard result
-code (status code).
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine sending a **parcel through the post office**.
+Imagine sending a **parcel through the post office**. There are three
+parts, each with its own job:
 
-There are three separate parts, and each has its own job:
+**The writing on the outside** — the address, "FRAGILE," the sender's
+name, the stamp. The postman reads *only* this. He never opens the parcel;
+everything he needs to deliver it is on the outside.
 
-**The writing on the outside of the parcel** — the address, "FRAGILE,"
-"this side up," the sender's name, the stamp showing postage was paid.
-The postman reads *only* this. He never opens the parcel. Everything he
-needs to deliver it correctly is written on the outside.
+**The thing inside** — the actual gift, the actual letter. Only the person
+receiving it opens and reads this.
 
-**The thing inside the parcel** — the actual gift, the actual letter. This
-is the real content. Only the person receiving it opens and reads this.
+**The reply slip** — when delivery succeeds (or fails), you get a standard
+printed slip: "DELIVERED," "ADDRESS NOT FOUND," "RECEIVER REFUSED," "POST
+OFFICE CLOSED — TRY AGAIN." Every post office uses the same standard
+phrases, so you instantly understand what happened.
 
-**The reply slip** — when the post office delivers (or fails to deliver),
-you get a standard printed slip: "DELIVERED," "ADDRESS NOT FOUND,"
-"RECEIVER REFUSED," "POST OFFICE CLOSED — TRY AGAIN." Notice these are
-*standard phrases*. Every post office in the country uses the same ones,
-so you instantly understand what happened without reading a long story.
+The key insight: **the outside and the inside are separate on purpose.**
+The postman routes thousands of parcels per hour precisely *because* he
+never opens any of them. And standard reply slips mean even a machine can
+sort the results into piles.
 
-Now the key insight: **the outside and the inside are separate on
-purpose.** The postman can route thousands of parcels per hour precisely
-*because* he never has to open any of them. And the standard reply slips
-mean even a machine could sort the results: "delivered" slips in one pile,
-"try again" slips in another.
+**An API call works exactly like this: headers on the outside for handling
+instructions, the body inside for actual content, and a standard status
+code stamped on every reply.**
 
-**An API call works exactly like this: headers on the outside for
-handling instructions, the body inside for actual content, and a standard
-status code stamped on every reply.**
-
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Every HTTP request and response has the same three-part anatomy:
 
 | Post office piece | HTTP piece | What it does |
 |---|---|---|
 | Writing on the outside of the parcel | **Headers** | Small labeled notes like `Content-Type: application/json` ("the body is JSON"), `Authorization: Bearer abc123` ("here's proof of who I am"), `Accept-Language: hi` ("reply in Hindi if you can") |
-| The thing inside the parcel | **Body** | The actual data — the new user you're creating, the message you're sending, usually written as JSON. GET requests typically have no body (you're only asking, not sending) |
+| The thing inside the parcel | **Body** | The actual data — the new user you're creating, the message you're sending, usually JSON. GET requests typically have no body |
 | The standard reply slip | **Status code** | A 3-digit number with a fixed meaning, identical across every API on Earth |
 
 Status codes come in **families** — the first digit tells you who's happy
@@ -68,17 +62,44 @@ and who's at fault:
   (I know who you are, and you're still not allowed), `404 Not Found`
   (that thing doesn't exist), `429 Too Many Requests` (slow down!).
 - **5xx — Server's fault.** `500 Internal Server Error` (I broke),
-  `503 Service Unavailable` (I'm overloaded or down for maintenance —
-  try again later).
+  `503 Service Unavailable` (I'm overloaded or down — try again later).
 
 The 4xx/5xx split is the single most useful thing here: **4xx means "fix
 your request," 5xx means "the request was fine, the server failed."** A
 client should *not* retry a 400 (it will fail identically forever), but it
-often *should* retry a 503 (the server may recover in seconds).
+often *should* retry a 503.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    subgraph REQ[The request - a parcel going out]
+        M[Method + URL\nPOST /orders]
+        H[Headers - the outside\nContent-Type: json\nAuthorization: token]
+        B[Body - the inside\norder details as JSON]
+    end
+    REQ --> S[Server]
+    S --> RESP
+    subgraph RESP[The response - the reply]
+        SC[Status code - the slip\n201 Created]
+        RH[Response headers\nContent-Type: json]
+        RB[Response body\nthe created order]
+    end
+```
+
+<Callout title="Good to know">
+  Every API call you will ever make or receive — from any language, any
+  framework, any company — has **exactly this shape**.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Why not just stuff everything into the body and let each API invent its own
 error messages?
@@ -101,32 +122,8 @@ Without these conventions, every client-server pair would need custom
 error-handling code — the post office would need a personal conversation
 about every single parcel.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-```mermaid
-flowchart TB
-    subgraph REQ[The request - a parcel going out]
-        M[Method + URL\nPOST /orders]
-        H[Headers - the outside\nContent-Type: json\nAuthorization: token]
-        B[Body - the inside\norder details as JSON]
-    end
-    REQ --> S[Server]
-    S --> RESP
-    subgraph RESP[The response - the reply]
-        SC[Status code - the slip\n201 Created]
-        RH[Response headers\nContent-Type: json]
-        RB[Response body\nthe created order]
-    end
-```
-
-Every API call you will ever make or receive — from any language, any
-framework, any company — has exactly this shape.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: placing a food order" id="flow">
 
 Here's the anatomy in action when you place a food order in an app:
 
@@ -151,9 +148,8 @@ Here's the anatomy in action when you place a food order in an app:
    silently placing the order twice (that danger is Lesson 6,
    idempotency).
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Stripe" id="company-example">
 
 **Stripe**, the payments company, is famous among developers for how
 strictly and clearly its public API uses this anatomy. Its documentation
@@ -169,9 +165,8 @@ standard slips make the whole ecosystem programmable.
 *This is a simplified, educational summary based on Stripe's own public
 API documentation — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Returning `200 OK` for errors.** `200` with a body of
   `{ "success": false }` is the classic sin. Every monitoring tool,
@@ -192,9 +187,8 @@ API documentation — not internal confidential detail.*
   every developer to guess. Pair the code with a body naming the broken
   field.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Status codes feel like pedantry. Everything is `200` or
 `500`, errors are read by a human (you) in the logs. Fine.
@@ -216,9 +210,8 @@ single wrongly-cacheable header on a personalized response means showing
 one user's private data to another — headers are now a *correctness*
 problem, not a detail.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Standard codes vs precise meaning.** Only ~60 status codes exist for
   infinite possible errors. `400` alone covers hundreds of situations —
@@ -235,12 +228,8 @@ problem, not a detail.
   is helpful — and tells an attacker that the account exists. Public-facing
   errors are often deliberately vaguer than internal ones.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Walk me through the parts of an HTTP request
-and how status codes should be used"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "Every HTTP request has three parts: the method and URL saying what
 > action on what resource; headers, which are metadata like content type,
@@ -259,9 +248,8 @@ Interviewers are listening for: do you know headers exist **for the
 machines in the middle**, and do you understand codes as **operational
 signals**, not decoration?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Open the developer tools in your browser (right-click → Inspect → Network
 tab), then load any website and click on one request:
@@ -275,7 +263,10 @@ tab), then load any website and click on one request:
    your app. Which exact status code do you return, and what goes in the
    error body? (Hint: you know who they are.)
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -288,16 +279,15 @@ code — is what lets a million machines sort billions of results into
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the post office story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The post office, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="GraphQL basics — asking for exactly the data you need."
+    title="Next: GraphQL Basics →"
+    description="Asking for exactly the data you need."
     href="/docs/module-2/lesson-3-graphql-basics"
   />
 </Cards>

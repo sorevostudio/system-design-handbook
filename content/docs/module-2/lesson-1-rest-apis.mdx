@@ -5,63 +5,51 @@ description: A restaurant menu, a waiter, and the most common way apps talk to b
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  A REST API is a **fixed, predictable menu of things you can ask a server
+  to do** — read, create, change, or delete something — using plain web
+  requests.
+</Callout>
 
-A REST API is a **fixed, predictable menu of things you can ask a server to
-do** — read something, create something, change something, or delete
-something — using plain web requests.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine a **restaurant with a printed menu and a waiter**.
+Imagine a **restaurant with a printed menu and a waiter**. You don't walk
+into the kitchen, and you don't shout "make me something tasty!" You read
+the menu, then tell the waiter exactly what you want: "One masala dosa,
+table 4." He carries it to the kitchen and brings back your food — or a
+clear "sorry, dosa is finished today."
 
-You don't walk into the kitchen and start cooking. You don't shout random
-requests like "make me something tasty!" Instead:
+Notice four things about this restaurant:
 
-- You look at the **menu** — a fixed list of everything the kitchen can make.
-- You tell the **waiter** exactly what you want, using the names on the
-  menu: "One masala dosa, table 4."
-- The waiter carries your order to the kitchen, waits, and brings back
-  either your food or a clear message like "sorry, dosa is finished today."
-
-Notice a few things about this restaurant:
-
-- **The menu is fixed and public.** Anyone who can read the menu can order.
-  You don't need to know the chef personally.
-- **Every order follows the same shape.** Dish name + table number. The
-  waiter never gets confused, because orders always look the same.
-- **There are only a few kinds of requests.** You can *ask what's
-  available*, *order* something new, *change* an order ("less spicy
-  please"), or *cancel* an order. That's it. Four kinds of actions cover
-  everything.
-- **The waiter doesn't remember you between visits.** Every time you order,
-  you give your full order again. Yesterday's order doesn't secretly change
-  today's.
+- **The menu is fixed and public.** Anyone who can read it can order — no
+  need to know the chef personally.
+- **Every order follows the same shape**, so the waiter never gets confused.
+- **There are only a few kinds of requests:** ask what's available, order
+  something, change an order, cancel an order. Four actions cover everything.
+- **The waiter doesn't remember you between visits.** Every order is
+  complete on its own.
 
 **A REST API is exactly this: a fixed public menu, a standard way to order,
 four basic kinds of actions, and a waiter who treats every order as brand
 new.**
 
-## 3. Real software meaning
+## In real software
 
-<a id="real-software" />
-
-REST (it stands for *Representational State Transfer* — a fancy name for a
-simple set of rules) is the most common style for building APIs. An **API**
-(Application Programming Interface) is just an agreed-upon way for one
-program to ask another program for something — the "menu."
+REST (*Representational State Transfer* — a fancy name for a simple set of
+rules) is the most common style for building APIs. An **API** is just an
+agreed-upon way for one program to ask another for something — the "menu."
 
 | Restaurant piece | REST piece | What it does |
 |---|---|---|
 | The menu | **Endpoints** — URLs like `/users` or `/orders/42` | The fixed list of things you can ask about. Each URL names one *thing* (a "resource") |
 | Kinds of orders: ask, order, change, cancel | **HTTP methods** — GET, POST, PUT/PATCH, DELETE | GET = read, POST = create, PUT/PATCH = update, DELETE = remove |
 | The written order slip | **Request** | What the client sends: the URL, the method, and sometimes data |
-| The plate of food or the "sorry" message | **Response** | What the server sends back — usually data in **JSON** (a simple text format for structured data) plus a status code |
-| Waiter forgetting you between orders | **Statelessness** | Every request carries everything the server needs; the server keeps no memory of previous requests |
+| The plate of food or the "sorry" message | **Response** | What the server sends back — usually data in **JSON** plus a status code |
+| Waiter forgetting you between orders | **Statelessness** | Every request carries everything the server needs; no memory of previous requests |
 
-So when your Instagram app loads your profile, it sends something like:
+When your Instagram app loads your profile, it sends something like:
 
 ```http
 GET /users/42
@@ -73,41 +61,19 @@ and the server replies with JSON:
 { "id": 42, "name": "Prince", "followers": 1200 }
 ```
 
-The four methods map to the four things you ever do with data (often called
-**CRUD** — Create, Read, Update, Delete):
+The four methods map to the four things you ever do with data (**CRUD** —
+Create, Read, Update, Delete):
 
 - `GET /orders` → "show me all orders" (Read)
 - `POST /orders` → "create a new order" (Create)
 - `PATCH /orders/7` → "change order number 7" (Update)
 - `DELETE /orders/7` → "cancel order number 7" (Delete)
 
-**Statelessness** is the quiet superpower here: because every request is
+**Statelessness** is the quiet superpower: because every request is
 complete on its own, *any* waiter (server) can serve *any* customer
 (request). Nobody has to find "your" waiter.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Before common API styles, every service invented its own private way of
-talking. Connecting two systems meant learning a brand-new "language" every
-time — like a restaurant where every table has to negotiate its own secret
-code with the kitchen.
-
-REST exists because:
-
-- **Predictability beats cleverness.** If every API uses the same verbs
-  (GET, POST, PUT, DELETE) and names things as URLs, a developer can guess
-  how a new API works before reading a single page of documentation.
-- **The web already had the tools.** REST rides on top of plain HTTP — the
-  same protocol browsers already use — so no new infrastructure was needed.
-- **Statelessness makes scaling easy.** If the server remembers nothing
-  between requests, you can add a hundred more servers and any of them can
-  answer any request. (This matters enormously — see the scaling section.)
-- **Machines and humans can both read it.** URLs like `/users/42/posts` are
-  self-explanatory in a way that binary protocols never are.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -121,13 +87,39 @@ flowchart LR
     API -->|200 OK + JSON| App
 ```
 
-One request goes in with a **method** and a **URL**; one response comes
-back with a **status code** and **data**. Every single REST call in the
-world has this same shape.
+<Callout title="Good to know">
+  One request goes in with a **method** and a **URL**; one response comes
+  back with a **status code** and **data**. Every single REST call in the
+  world has this same shape.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Before common API styles, every service invented its own private way of
+talking. Connecting two systems meant learning a brand-new "language" every
+time — like a restaurant where every table negotiates a secret code with
+the kitchen.
+
+REST exists because:
+
+- **Predictability beats cleverness.** If every API uses the same verbs
+  and names things as URLs, a developer can guess how a new API works
+  before reading any documentation.
+- **The web already had the tools.** REST rides on plain HTTP — no new
+  infrastructure needed.
+- **Statelessness makes scaling easy.** If the server remembers nothing
+  between requests, you can add a hundred more servers and any of them can
+  answer any request.
+- **Machines and humans can both read it.** URLs like `/users/42/posts`
+  are self-explanatory in a way binary protocols never are.
+
+</Accordion>
+<Accordion title="Step by step: you tap Follow" id="flow">
 
 Here's what happens when you tap "Follow" on someone's profile:
 
@@ -137,41 +129,39 @@ Here's what happens when you tap "Follow" on someone's profile:
 2. **The request travels over HTTP** to the API server — same journey as
    any web page load (Module 1).
 3. **The server reads the method and URL** and knows instantly what you
-   want, because the menu is fixed: `POST` on `/users/42/followers` can
-   only mean "add a follower to user 42."
+   want: `POST` on `/users/42/followers` can only mean "add a follower to
+   user 42."
 4. **The backend checks the rules** — are you logged in? Is user 42's
    account public? Are you blocked?
 5. **The database is updated** — one new row saying "you follow user 42."
-6. **A response comes back**: status code `201 Created` (a standard code
-   meaning "I made the new thing you asked for") plus the new data as JSON.
+6. **A response comes back**: status code `201 Created` plus the new data
+   as JSON.
 7. **Failure case:** if user 42 doesn't exist, the server returns
-   `404 Not Found` instead — and your app knows *exactly* what went wrong,
-   because status codes are standardized too (next lesson covers them).
+   `404 Not Found` — and your app knows *exactly* what went wrong, because
+   status codes are standardized too (next lesson).
 
 At no point did the server need to remember your previous requests. If
 this request had landed on a completely different server, the result would
 be identical.
 
-## 7. Real company example
+</Accordion>
+<Accordion title="Real company example: GitHub" id="company-example">
 
-<a id="company-example" />
-
-**GitHub** runs one of the most-used public REST APIs in the world. Its
-documentation is open for anyone to read: `GET /users/torvalds` returns a
-JSON description of a user, `GET /repos/facebook/react/issues` lists a
-repository's issues, `POST /repos/.../issues` creates a new issue.
+**GitHub** runs one of the most-used public REST APIs in the world:
+`GET /users/torvalds` returns a JSON description of a user,
+`GET /repos/facebook/react/issues` lists a repository's issues,
+`POST /repos/.../issues` creates a new issue.
 
 Thousands of tools you may already use — editors, CI systems, bots that
 label issues — are all just programs calling this same fixed menu of URLs.
-That's the power of a predictable REST design: GitHub published the menu
-once, and an entire ecosystem of tools learned to order from it.
+GitHub published the menu once, and an entire ecosystem learned to order
+from it.
 
 *This is a simplified, educational summary based on GitHub's own public API
 documentation — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Putting verbs in URLs.** `/getUser?id=42` or `/deleteOrder/7` fights
   the whole system. The verb belongs in the HTTP method; the URL should
@@ -187,11 +177,10 @@ documentation — not internal confidential detail.*
   the ability to spread load across many servers.
 - **Returning giant unbounded lists.** `GET /users` returning all 10
   million users in one response will eventually crash something.
-  Pagination (returning results in pages) must be designed in from day one.
+  Pagination must be designed in from day one.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** One server hosts the whole REST API. Requests are rare,
 responses are instant. Nothing to think about.
@@ -203,20 +192,18 @@ request, since no request depends on server memory. This is the payoff of
 following the rules.
 
 **1,000,000 users:** New problems appear that REST alone doesn't solve.
-Popular endpoints (like a celebrity's profile) get hammered — you add
-caching so repeated GETs don't hit the database every time (GET being
-read-only makes it *safe* to cache, another payoff). Chatty clients making
-5 requests per screen multiply your traffic — this pain is exactly what
-pushed companies toward GraphQL (Lesson 3). And clients wanting instant
-updates start "polling" — asking `GET /messages` every 2 seconds — which is
+Popular endpoints get hammered — you add caching so repeated GETs don't hit
+the database every time (GET being read-only makes it *safe* to cache).
+Chatty clients making 5 requests per screen multiply your traffic — exactly
+the pain that pushed companies toward GraphQL (Lesson 3). And clients
+wanting instant updates start polling `GET /messages` every 2 seconds —
 wasteful, and exactly what WebSockets fix (Lesson 4).
 
 **REST scales wonderfully for the request/response pattern — and its
 limits are precisely where the rest of this module picks up.**
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Predictability vs flexibility.** The fixed menu means everyone knows
   how to order — but you can only order what's on the menu. If a screen
@@ -225,18 +212,14 @@ limits are precisely where the rest of this module picks up.**
   full user object whether you needed 20 fields or just the name
   ("over-fetching"). Simple for the server, wasteful for the client.
 - **Statelessness vs convenience.** Never remembering the client makes
-  scaling easy, but it means every request must carry proof of who you are
+  scaling easy, but every request must carry proof of who you are
   (Lesson 5, tokens) — a small cost paid on every single call.
 - **Simplicity vs real-time.** Request/response is simple, but the server
   can never *start* a conversation. For live updates you need a different
   tool entirely (Lesson 4).
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"What is a REST API and why is it so widely
-used?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "REST is an API style where the server exposes resources as URLs — like
 > `/users/42` — and clients act on them using standard HTTP methods: GET to
@@ -253,9 +236,8 @@ used?"* — here's a clean, spoken answer:
 Interviewers are listening for: **resources + methods + statelessness**,
 and whether you can name REST's *limits*, not just its features.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design the REST menu for a simple food delivery app, on paper:
 
@@ -271,7 +253,10 @@ Design the REST menu for a simple food delivery app, on paper:
 Check yourself: no verbs in your URLs, and nothing that changes data uses
 GET.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -284,16 +269,15 @@ a line of client code.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the restaurant menu story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The restaurant menu, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Anatomy of an API call — request body, headers, and status codes."
+    title="Next: Anatomy of an API Call →"
+    description="Request body, headers, and status codes."
     href="/docs/module-2/lesson-2-request-anatomy"
   />
 </Cards>

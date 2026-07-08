@@ -5,22 +5,75 @@ description: A photo feed for a billion people — media storage, feed fanout, a
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
 Instagram lets you post photos and short videos, follow people, and scroll
-a feed of posts from everyone you follow — plus like and comment on them.
-The hard part isn't posting a photo; it's showing **hundreds of millions
-of people a fresh, fast, personal feed** the instant they open the app.
+a feed of posts from everyone you follow — plus like and comment. The hard
+part isn't posting a photo; it's showing **hundreds of millions of people
+a fresh, fast, personal feed** the instant they open the app.
 
 **Class-2 analogy:** Imagine a school where every child has a notice board
 outside their classroom. When you draw a picture, the school office makes
 photocopies and pins one copy on the board of **every friend who follows
-you**. So when your friends walk past their own board, your drawing is
-already there — they never have to walk around to every artist's desk
-asking "did you draw anything new?" The office does the walking in
-advance; the reader just looks at one board.
+you**. When your friends walk past their own board, your drawing is
+already there — they never have to visit every artist's desk asking "did
+you draw anything new?" The office does the walking in advance; the reader
+just looks at one board.
 
-## 2. Requirements
+## The architecture
+
+```mermaid
+flowchart TB
+    C[Phone app] --> LB[Load Balancer] --> API[API Servers]
+    C -.images.-> CDN[(CDN\ncached photos)]
+    API --> POST[Post Service] --> PDB[(Posts DB)]
+    POST --> Q[Fanout Queue]
+    Q --> FW[Fanout Workers]
+    FW --> FDB[(Feed Entries\nsharded by reader)]
+    API --> FEED[Feed Service] --> FDB
+    FEED --> CACHE[(Redis feed cache)]
+    API --> MEDIA[Media Service] --> BLOB[(Object Storage)]
+    BLOB --> CDN
+    API --> SOC[Likes and Comments] --> SDB[(Social DB)]
+```
+
+The two main flows:
+
+**Posting a photo:**
+
+1. The app uploads the image to the **Media Service**, which stores the
+   original in object storage and generates resized versions (thumbnail,
+   feed size, full size).
+2. The app calls `POST /posts`. The Post Service writes the post row and
+   drops a "new post" event onto the **fanout queue**.
+3. **Fanout workers** fetch the author's follower list and insert a
+   `feed_entry` for each follower — in the background, after the poster
+   already got a success response.
+
+**Opening the feed:**
+
+1. The Feed Service reads your precomputed `feed_entries` — often straight
+   from a Redis cache: one fast lookup, no joins.
+2. It "hydrates" the entries: post details, author info, like counts
+   (mostly from caches).
+3. Image URLs point at the **CDN**, so the heavy bytes never touch our
+   API servers.
+
+<Callout title="Good to know">
+  No single fanout strategy survives Instagram scale. Push (copy a post
+  into every follower's feed at write time) makes reads instant but turns
+  one celebrity post into 100 million writes; pull keeps writes cheap but
+  makes every feed open expensive. The answer is a hybrid: push for normal
+  users, and merge in posts pulled at read time from the few celebrities
+  each reader follows.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
 
 > **You:** "Core features: post photo/video, follow users, view a feed of
 > followed users, like and comment. Anything else — stories, reels, DMs?"
@@ -58,7 +111,8 @@ advance; the reader just looks at one board.
 - Eventual consistency is acceptable (your friend may see your post a few
   seconds late — nobody notices)
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 **Users:**
 
@@ -94,7 +148,8 @@ if every image came from our servers — which is why a **CDN** (Content
 Delivery Network: servers near users that cache files) serves nearly all
 images.
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 ```http title="API design"
 POST /posts
@@ -115,7 +170,8 @@ The feed uses **cursor-based pagination** — the `cursor` is an opaque
 bookmark meaning "I've seen everything after this point," which stays
 correct even while new posts keep arriving (page numbers would drift).
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 ```text title="Data model"
 users
@@ -146,48 +202,8 @@ media (object store + metadata)
 "how many rows are in likes" — because counting millions of rows on every
 feed render would be far too slow.
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    C[Phone app] --> LB[Load Balancer] --> API[API Servers]
-    C -.images.-> CDN[(CDN\ncached photos)]
-    API --> POST[Post Service] --> PDB[(Posts DB)]
-    POST --> Q[Fanout Queue]
-    Q --> FW[Fanout Workers]
-    FW --> FDB[(Feed Entries\nsharded by reader)]
-    API --> FEED[Feed Service] --> FDB
-    FEED --> CACHE[(Redis feed cache)]
-    API --> MEDIA[Media Service] --> BLOB[(Object Storage)]
-    BLOB --> CDN
-    API --> SOC[Likes and Comments] --> SDB[(Social DB)]
-```
-
-Walk through the two main flows:
-
-**Posting a photo:**
-
-1. The app uploads the image to the **Media Service**, which stores the
-   original in object storage and generates resized versions (thumbnail,
-   feed size, full size).
-2. The app calls `POST /posts`. The Post Service writes the post row and
-   drops a "new post" event onto the **fanout queue**.
-3. **Fanout workers** pick it up, fetch the author's follower list, and
-   insert a `feed_entry` for each follower. This happens in the
-   background — the poster already got a success response in step 2.
-
-**Opening the feed:**
-
-1. The Feed Service reads your precomputed `feed_entries` (often straight
-   from a Redis cache — one fast lookup, no joins).
-2. It "hydrates" the entries: fetch post details, author info, like counts
-   (mostly from caches).
-3. Image URLs point at the **CDN**, so the heavy bytes never touch our
-   API servers.
-
-## 7. Deep dives
-
-### Deep dive 1: Fanout-on-write vs fanout-on-read — the celebrity problem
+</Accordion>
+<Accordion title="Deep dive: fanout-on-write vs fanout-on-read — the celebrity problem" id="deep-dive-1">
 
 **Fanout-on-write** (push): copy the post into every follower's feed at
 post time. Reads are instant. **Fanout-on-read** (pull): store nothing per
@@ -231,7 +247,8 @@ reader's precomputed feed with fresh posts pulled from the few celebrities
 they follow. Each reader follows only a handful of celebrities, so the
 read-time merge stays cheap.
 
-### Deep dive 2: Likes at scale — the counter problem
+</Accordion>
+<Accordion title="Deep dive: likes at scale — the counter problem" id="deep-dive-2">
 
 A viral post can receive **tens of thousands of likes per second**. If
 every like does `UPDATE posts SET like_count = like_count + 1`, all those
@@ -253,7 +270,8 @@ Standard fix:
    for two seconds while it's really 10,479 — **approximately-right,
    instantly-available** beats exactly-right-but-slow here.
 
-### Deep dive 3: Media pipeline and the CDN
+</Accordion>
+<Accordion title="Deep dive: media pipeline and the CDN" id="deep-dive-3">
 
 Photos are ~99% of the bytes. The pipeline:
 
@@ -267,7 +285,8 @@ Photos are ~99% of the bytes. The pipeline:
    fetched from origin storage once per CDN region, then served millions
    of times from the edge. Origin traffic drops by ~95%+.
 
-### Deep dive 4: Where ranking plugs in
+</Accordion>
+<Accordion title="Deep dive: where ranking plugs in" id="deep-dive-4">
 
 Real Instagram doesn't show newest-first; it ranks. Architecturally the
 change is small: after fetching your ~500 candidate feed entries, a
@@ -277,7 +296,8 @@ storage, fanout, and hydration layers don't change — ranking is a layer
 *on top of* candidate retrieval, not a replacement for it. Saying exactly
 this sentence in an interview lands well.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 - **Fanout queue backs up** (a flood of posts, or workers die) → posts
   still succeed and profiles show them immediately; feeds go slightly
@@ -299,7 +319,8 @@ this sentence in an interview lands well.
 - **Double-tap double-like** → unique constraint on (post_id, user_id);
   the second like is a no-op. Idempotency again.
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 - **Push vs pull vs hybrid fanout.** Push: fast reads, expensive writes,
   wasted work for inactive users. Pull: cheap writes, slow reads. Hybrid:
@@ -317,7 +338,8 @@ this sentence in an interview lands well.
   automatically mean NoSQL. Feed entries, though, fit wide-column stores
   (Cassandra-style) beautifully: write-heavy, keyed by one ID, no joins.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 One sentence: **store media in object storage behind a CDN, precompute
 each reader's feed at write time via queue-driven fanout, pull celebrity
@@ -336,7 +358,8 @@ flowchart TB
     API --> OBJ[(Object storage)] --> CDN
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 - **The whole interview hinges on fanout.** Interviewers ask "what happens
   when Cristiano Ronaldo posts?" — they want push/pull/hybrid with the
@@ -352,6 +375,9 @@ flowchart TB
 - **Know the real history:** Instagram started on Django + one PostgreSQL
   box and sharded from there. Citing that shows you separate *actual
   engineering* from resume-driven architecture.
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

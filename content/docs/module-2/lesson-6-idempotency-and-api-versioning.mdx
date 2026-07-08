@@ -5,14 +5,14 @@ description: The lift button and the old menu on the wall — safe retries, and 
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **Idempotency** means pressing the lift button five times still brings
+  one lift; **API versioning** means the shop keeps the old menu on the
+  wall even after printing a new one — together they make APIs **safe to
+  retry and safe to change**.
+</Callout>
 
-**Idempotency** means pressing the lift button five times still brings
-one lift; **API versioning** means the shop keeps the old menu on the
-wall even after printing a new one — together they make APIs safe to
-*retry* and safe to *change*.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
@@ -20,36 +20,30 @@ Two small stories, one theme: **APIs must keep their promises, even when
 the world is messy.**
 
 **Story 1 — the lift button.** You press the lift button. Nothing seems
-to happen. Did it register? You press it again. And again, impatiently.
-Here's the magic: **no matter how many times you press, exactly one lift
-comes.** Pressing an already-pressed button changes nothing. The button
+to happen. Did it register? You press again. And again. Here's the magic:
+**no matter how many times you press, exactly one lift comes.** The button
 was *designed* for impatient, uncertain humans.
 
-Now imagine a badly designed world where every press summoned one more
-lift: unsure whether your first press worked, your three presses summon
-three lifts. Replace "lift" with "₹5,000 payment" and you see the
-problem: you tap **Pay**, the spinner hangs, you tap again... did you
+Now imagine a world where every press summoned one more lift — your three
+uncertain presses summon three lifts. Replace "lift" with "₹5,000
+payment": you tap **Pay**, the spinner hangs, you tap again... did you
 just pay twice? **A well-designed "Pay" button must behave like the lift
-button: repeat presses, one effect.** That property is called
-**idempotency** (say it: eye-DEM-po-tent-see) — a scary word for "doing
-it again changes nothing."
+button: repeat presses, one effect.** That property is **idempotency**
+(say it: eye-DEM-po-tent-see) — a scary word for "doing it again changes
+nothing."
 
 **Story 2 — the old menu on the wall.** A restaurant prints a new menu:
-prices changed, the "Special Thali" is renamed, two dishes dropped. But
-hundreds of regulars order by memory — "one Special Thali!" If the
-restaurant instantly threw out the old menu, every regular's order would
-break at once, and they'd leave angry.
+prices changed, dishes renamed, two dropped. But hundreds of regulars
+order by memory — "one Special Thali!" Throw out the old menu instantly
+and every regular's order breaks at once.
 
-The wise owner keeps **both menus on the wall**: "Menu v1" and
-"Menu v2." Old regulars keep ordering from v1 and get exactly what they
-always got. New customers use v2. Over months, the owner tells v1
-regulars "we're retiring the old menu on 1st June" — and only then takes
-it down. **That's API versioning: never yank the old menu out of a
-regular's hands mid-order.**
+The wise owner keeps **both menus on the wall**: "Menu v1" and "Menu v2."
+Old regulars keep ordering from v1 and get exactly what they always got;
+new customers use v2. Months later the owner announces "v1 retires on 1st
+June" — and only then takes it down. **That's API versioning: never yank
+the old menu out of a regular's hands mid-order.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 **Idempotency.** An operation is *idempotent* if doing it once or ten
 times leaves the system in the same state. Networks make this essential:
@@ -71,48 +65,24 @@ result under that key**. A retry with the same key does no new work — the
 server just replays the saved result. The button remembers it was
 pressed.
 
-**Versioning.** An API is a *contract* — clients (mobile apps, partner
-systems) are built against exact field names, URLS, and behaviors. A
-**breaking change** — renaming a field, removing one, changing a meaning —
-instantly breaks every deployed client, including mobile apps that users
-may never update. Common versioning styles:
+**Versioning.** An API is a *contract* — clients are built against exact
+field names, URLs, and behaviors. A **breaking change** — renaming a
+field, removing one, changing a meaning — instantly breaks every deployed
+client, including mobile apps users may never update. Common styles:
 
 - **URL path:** `/v1/orders` vs `/v2/orders` — visible, explicit, the
   most common.
 - **Header-based:** a version header per request; cleaner URLs, less
   obvious.
 - **Date-pinned:** each client account is pinned to the API behavior as
-  of a date (you'll see this in the company example).
+  of a date (see the company example).
 
 And the golden rule that avoids most versions entirely: **additive
 changes are safe.** *Adding* a new optional field breaks nobody — old
 clients simply ignore it. Only *removing, renaming, or changing meaning*
 demands a new version.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Both ideas exist because of the same two truths:
-
-- **Networks are unreliable (Module 1).** Requests time out, connections
-  drop, and the client is left in genuine doubt: did it happen? Retrying
-  is the only practical answer — mobile apps and payment systems retry
-  *automatically*, by design. Without idempotency, every retry risks
-  double charges, duplicate orders, double-sent messages. With it,
-  retrying is free. **Idempotency is what turns "scary retry" into "safe
-  retry."**
-- **Clients are out of your control.** Once an API is public, code you
-  will never see — and mobile app versions users will never update —
-  depends on its exact behavior. You can't "just fix" the API the way you
-  refactor internal code. Versioning is how an API evolves *without
-  punishing everyone who trusted it*.
-
-An API without idempotency punishes clients for bad networks. An API
-without versioning punishes clients for *your* progress. Good APIs
-promise: retries won't hurt you, and upgrades won't ambush you.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -145,12 +115,39 @@ flowchart TB
 </CompareCol>
 </CompareDiagrams>
 
-Same flaky network on both sides. The only difference is whether the
-button *remembers being pressed*.
+<Callout title="Good to know">
+  Same flaky network on both sides. The only difference is whether the
+  button **remembers being pressed**.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Both ideas exist because of the same two truths:
+
+- **Networks are unreliable (Module 1).** Requests time out, connections
+  drop, and the client is left in genuine doubt: did it happen? Retrying
+  is the only practical answer — mobile apps and payment systems retry
+  *automatically*, by design. Without idempotency, every retry risks
+  double charges, duplicate orders, double-sent messages. With it,
+  retrying is free. **Idempotency is what turns "scary retry" into "safe
+  retry."**
+- **Clients are out of your control.** Once an API is public, code you
+  will never see — and mobile app versions users will never update —
+  depends on its exact behavior. You can't "just fix" the API the way you
+  refactor internal code. Versioning is how an API evolves *without
+  punishing everyone who trusted it*.
+
+An API without idempotency punishes clients for bad networks. An API
+without versioning punishes clients for *your* progress. Good APIs
+promise: retries won't hurt you, and upgrades won't ambush you.
+
+</Accordion>
+<Accordion title="Step by step: a payment on a bad network" id="flow">
 
 An end-to-end payment on a bad network:
 
@@ -176,9 +173,8 @@ An end-to-end payment on a bad network:
    dedupes *retries of one attempt*, not *separate attempts*. Scoping the
    key correctly is the whole game.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Stripe" id="company-example">
 
 **Stripe** (met in Lesson 2) is the textbook public example of *both*
 ideas at once. Its API docs tell every integrator to send an
@@ -197,9 +193,8 @@ promises: retries are safe, and upgrades never ambush you.
 *This is a simplified, educational summary based on Stripe's own public
 API documentation — not internal confidential detail.*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Assuming retries are rare.** Retries are *constant* at scale: mobile
   networks, impatient users double-tapping, and automatic retry logic in
@@ -224,9 +219,8 @@ API documentation — not internal confidential detail.*
   marking something for future removal) needs loud, repeated,
   long-horizon notice — then a shutdown on the promised date, not before.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** Timeouts are rare; a duplicate charge is a personal apology
 and a manual refund. One API version. You can *feel* every client.
@@ -251,9 +245,8 @@ versions live at once, so you run telemetry per version, sunset schedules,
 and translation layers so old versions become thin wrappers over the new
 core instead of five separately maintained codebases.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Safety vs bookkeeping.** Idempotency keys demand a fast, shared,
   always-consulted store on your hottest write path — real cost, paid to
@@ -271,13 +264,8 @@ core instead of five separately maintained codebases.
   to miss but ugly and eternal in links; header or date pinning is
   cleaner but easier for an integrator to forget they depend on.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How do you make an API safe to retry, and how
-do you evolve it without breaking clients?"* — here's a clean, spoken
-answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "Networks fail after the server may have already done the work, so
 > clients must retry — and retries are only safe if operations are
@@ -299,9 +287,8 @@ Interviewers are listening for: do you know **the reply can be lost after
 the work succeeded** (the whole reason idempotency exists), and do you
 treat a public API as a **contract**, not code you can refactor?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 You run a movie-ticket booking API.
 
@@ -317,7 +304,10 @@ You run a movie-ticket booking API.
 4. Write the 3-sentence deprecation email you'd send to partners about
    retiring v1 — include a date and what breaks.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -331,16 +321,15 @@ charges, no vanished menus.*
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the lift button and old menu stories." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the retry diagrams again." href="#diagram" />
+  <Card title="Re-read the story" description="The lift button and the old menu, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Module 3: Databases — where all this data actually lives."
+    title="Next: Module 3 — Databases →"
+    description="Where all this data actually lives."
     href="/docs/module-3"
   />
 </Cards>

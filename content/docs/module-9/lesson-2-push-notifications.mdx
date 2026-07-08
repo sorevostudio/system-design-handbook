@@ -5,35 +5,31 @@ description: How a message reaches your phone even when the app is closed — th
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Push notifications let your server reach a user **even when your app is
+  closed** — by handing the message to a delivery service run by Apple or
+  Google, because only they are allowed to wake the phone up.
+</Callout>
 
-Push notifications let your server reach a user **even when your app is
-closed** — by handing the message to a delivery service run by Apple or
-Google, because only they are allowed to wake the phone up.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 In Lesson 1, you kept a phone call open with Meena to hear cricket scores
-instantly. That works great — **while you're holding the phone**.
-
-But what happens at night, when you hang up and go to sleep? If the score
-changes at 2 AM, the phone call trick is useless. The line is closed.
+instantly. That works great — **while you're holding the phone**. But at
+night, when you hang up and go to sleep, the line is closed. If the score
+changes at 2 AM, the phone call trick is useless.
 
 Now imagine your apartment building has a strict **night watchman**. After
-dark, nobody is allowed to knock on doors directly — not Meena, not the
-pizza shop, nobody. The watchman's rules exist for good reasons: without
-him, a hundred shops would bang on your door all night and you'd never
-sleep.
+dark, nobody may knock on doors directly — not Meena, not the pizza shop,
+nobody. Without him, a hundred shops would bang on your door all night.
 
 But the watchman offers a deal:
 
 - Any shop can **register** with him and get a **token** — a slip of paper
-  with a code that means "this shop is allowed to leave messages for flat
-  4B."
-- When Meena has news at 2 AM, she doesn't come to your door. She hands a
-  note to the **watchman**, along with the token for your flat.
+  meaning "this shop is allowed to leave messages for flat 4B."
+- When Meena has news at 2 AM, she hands a note to the **watchman**, along
+  with the token for your flat.
 - The watchman decides **when and how** to deliver it. Urgent note? He
   rings your doorbell. Minor note? He slips it under the door for the
   morning. Too many notes from one shop? He starts ignoring that shop.
@@ -47,9 +43,7 @@ That watchman is Apple (for iPhones) and Google (for Androids). Your app's
 server can never knock on a sleeping phone directly. It must go through
 them.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 When your app is closed, its WebSocket is gone and its code isn't even
 running. The **operating system** (iOS or Android) is the only software
@@ -77,30 +71,7 @@ app right now. Push notifications are for users *outside* the app. Real
 apps need both, and choosing which channel to use per message is a genuine
 design decision.
 
-## 4. Why this exists
-
-<a id="why" />
-
-Why can't every app just keep its own connection open in the background?
-Because early smartphones tried roughly that, and it was a disaster:
-
-- **Battery.** Every open connection needs regular heartbeats over the
-  radio. Thirty apps each keeping their own line alive would drain a phone
-  by lunchtime. One shared OS-level connection costs almost nothing.
-- **Security and spam.** If any server on the internet could wake any
-  phone, phones would be unusable. A single gatekeeper enforces tokens,
-  permissions, and rate limits.
-- **Reliability.** Phones hop between Wi-Fi, 4G, and no signal. The OS
-  vendor is in the best position to manage one robust reconnecting pipe.
-
-So Apple (2009) and Google centralized it: the OS holds one connection,
-and every app's "wake the user" traffic funnels through it.
-
-For product teams, push matters because it's the **only channel that
-reaches inactive users** — it re-opens the app. That's also why it's
-abused, and why the watchman (and the user's settings) can silence you.
-
-## 5. Simple diagram
+## The diagram
 
 <a id="diagram" />
 
@@ -123,13 +94,40 @@ sequenceDiagram
     App->>B: User tapped: open chat,\nfetch full conversation
 ```
 
-Notice: your backend never touches the phone. It touches the **push
-service**, and "accepted" only means the watchman took the note — not that
-the user saw it.
+<Callout title="Good to know">
+  Your backend never touches the phone. It touches the **push service**,
+  and "accepted" only means the watchman took the note — not that the user
+  saw it.
+</Callout>
 
-## 6. Step-by-step flow
+## Go deeper
 
-<a id="flow" />
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
+
+Why can't every app just keep its own connection open in the background?
+Because early smartphones tried roughly that, and it was a disaster:
+
+- **Battery.** Every open connection needs regular heartbeats over the
+  radio. Thirty apps each keeping their own line alive would drain a phone
+  by lunchtime. One shared OS-level connection costs almost nothing.
+- **Security and spam.** If any server on the internet could wake any
+  phone, phones would be unusable. A single gatekeeper enforces tokens,
+  permissions, and rate limits.
+- **Reliability.** Phones hop between Wi-Fi, 4G, and no signal. The OS
+  vendor is in the best position to manage one robust reconnecting pipe.
+
+So Apple (2009) and Google centralized it: the OS holds one connection,
+and every app's "wake the user" traffic funnels through it.
+
+For product teams, push matters because it's the **only channel that
+reaches inactive users** — it re-opens the app. That's also why it's
+abused, and why the watchman (and the user's settings) can silence you.
+
+</Accordion>
+<Accordion title="Step by step: from install to delivered notification" id="flow">
 
 Step by step, from install to delivered notification:
 
@@ -159,9 +157,8 @@ Step by step, from install to delivered notification:
    guaranteed** — push is best-effort, so the app must always sync the
    truth from your server when it opens.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: WhatsApp" id="company-example">
 
 **WhatsApp** is a clean public example of the two-channel split from this
 lesson. While the app is open, messages flow over WhatsApp's own persistent
@@ -182,9 +179,8 @@ detail.*
 The pattern to steal: **push wakes the app; your own server remains the
 source of truth.**
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Treating push as reliable delivery.** Pushes get dropped, expired, and
   silenced. If your app's correctness depends on a push arriving, your
@@ -206,9 +202,8 @@ source of truth.**
   one machine — it's a background-job problem with batching, rate limits,
   and retries.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** your backend calls FCM/APNs directly in the
 request path, one HTTPS call per notification. Totally fine.
@@ -237,9 +232,8 @@ outside the user's request.
   opt-out rates per notification type — because the biggest scaling risk
   isn't technical, it's **users turning notifications off**.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Reach vs control.** Push reaches users with the app closed — no other
   channel does — but you surrender delivery timing, presentation, and even
@@ -254,12 +248,8 @@ outside the user's request.
   the design simple; anything that truly must arrive needs a second
   channel and server-side state as the source of truth.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How do push notifications work, and how would
-you design the sending side?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "When an app is closed, its own connections are gone, so you can't push
 > to it directly — only the OS vendor's push service can wake the device.
@@ -279,9 +269,8 @@ Interviewers are listening for: do you know **why the OS gatekeeper
 exists**, and do you treat push as a **best-effort wake-up**, not a
 reliable message bus?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design the notification decisions for a simple food delivery app. For each
 event, write down: (a) push, in-app message, or both? (b) high or low
@@ -299,7 +288,10 @@ app still show the correct current state?** Two or three sentences.
 The goal is to feel the difference between "push as urgent wake-up" and
 "the server as the source of truth."
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -312,16 +304,15 @@ happened.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the night watchman story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the delivery-journey diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The night watchman, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Presence — how apps know who is online, offline, or 'last seen at 11:42 PM'."
+    title="Next: Presence →"
+    description="How apps know who is online, offline, or 'last seen at 11:42 PM'."
     href="/docs/module-9/lesson-3-presence-online-offline"
   />
 </Cards>

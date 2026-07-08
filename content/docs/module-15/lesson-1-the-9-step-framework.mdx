@@ -5,29 +5,25 @@ description: The complete repeatable plan for any System Design interview, with 
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Every System Design interview — no matter the question — can be answered
+  with the **same 9 steps in the same order**: understand, estimate,
+  define, draw, deepen, break, compare, summarize.
+</Callout>
 
-Every System Design interview — no matter the question — can be answered
-with the **same 9 steps in the same order**: understand, estimate, define,
-draw, deepen, break, compare, summarize.
-
-## 2. The exam-hall explanation
+## The 45-minute plan
 
 <a id="simple" />
 
 Think of the interview like cooking dinner for a guest you've never met.
+You wouldn't start throwing things in a pan — you'd **ask what they eat**
+(requirements), **check how many are coming** (scale), **decide the menu**
+(APIs), **check your ingredients** (data model), **plan the cooking
+order** (high-level design), **spend the most time on the main dish**
+(deep dive), **plan for the gas running out** (failures), **explain why
+rice over roti** (tradeoffs), and **serve everything neatly** (summary).
 
-You would never walk into the kitchen and start throwing things in a pan.
-You would first **ask what they like to eat** (requirements), **check how
-many people are coming** (scale), **decide the menu** (APIs), **check what
-ingredients you have** (data model), **plan the order of cooking**
-(high-level design), **spend the most time on the main dish** (deep dive),
-**think about what could go wrong** — the gas runs out, the milk spills
-(failures) — **explain why you chose rice over roti** (tradeoffs), and
-finally **serve everything neatly on a plate** (summary).
-
-The 9-step framework is exactly this, applied to software. Here it is with
-timings for a **45-minute interview**:
+Here's the framework with timings for a **45-minute interview**:
 
 | # | Step | Time | What you're doing |
 |---|---|---|---|
@@ -43,7 +39,7 @@ timings for a **45-minute interview**:
 
 The timings are a guide, not a law. But notice the shape: **the first four
 steps take ~17 minutes and don't involve drawing any architecture at all**.
-That is intentional — it's what separates trained candidates from
+That's intentional — it's what separates trained candidates from
 improvisers.
 
 ```mermaid
@@ -58,38 +54,38 @@ flowchart TB
     S8 --> S9[Step 9\nFinal summary\n2 min]
 ```
 
-<Callout type="info">
-  **Jargon check:** in this lesson, a "requirement" just means "a thing the
-  system must do or a quality it must have." Everything else gets explained
-  as it appears.
+<Callout title="Good to know">
+  In this lesson, a "requirement" just means "a thing the system must do
+  or a quality it must have." Everything else gets explained as it
+  appears.
 </Callout>
 
-## 3. Step 1 — Clarify requirements (~5 min)
+## The 9 steps in detail
 
-<a id="step-1" />
+Open one step at a time — each panel has the script, what interviewers
+look for, and the mistakes to avoid.
 
-The interviewer will give you a deliberately vague question: *"Design a
-photo-sharing app."* Vague on purpose — the first thing being tested is
-whether you **ask before you build**.
+<Accordions type="multiple">
+<Accordion title="Step 1: Clarify requirements (~5 min)" id="step-1">
+
+The interviewer gives you a deliberately vague question: *"Design a
+photo-sharing app."* Vague on purpose — the first test is whether you
+**ask before you build**.
 
 Requirements come in two kinds:
 
-- **Functional requirements** — what the system *does*. Features. "Users
-  can upload photos, follow other users, see a feed."
-- **Non-functional requirements** — qualities the system must *have*. "It
-  must load fast, stay up 24/7, and handle 100 million users."
+- **Functional** — what the system *does*. "Users upload photos, follow
+  others, see a feed."
+- **Non-functional** — qualities it must *have*. "Loads fast, stays up
+  24/7, handles 100 million users."
 
-**Example clarifying questions** (pick 4–6, don't interrogate for 15
-minutes):
+**Example clarifying questions** (pick 4–6, don't interrogate):
 
-- "Who are the users, and roughly how many are we designing for?"
-- "What are the 2–3 core features? Upload and view? Comments? Likes?
-  Stories? Can I focus on the core and leave the rest out of scope?"
-- "Is this read-heavy or write-heavy?" (Do people mostly *view* photos or
-  mostly *post* them? Most social apps are read-heavy — often 100 reads
-  per write.)
+- "Who are the users, and roughly how many?"
+- "What are the 2–3 core features? Can I leave the rest out of scope?"
+- "Is this read-heavy or write-heavy?" (Most social apps are read-heavy —
+  often 100 reads per write.)
 - "How fresh must the feed be? Is a few seconds of delay okay?"
-- "Do we need mobile and web, or can I treat clients as one thing?"
 - "Any hard constraints — a latency target, a region, a budget?"
 
 **What to say out loud:**
@@ -97,76 +93,57 @@ minutes):
 > the core features I think are in scope and the ones I'd leave out —
 > please correct me."
 
-**What interviewers look for:** that you narrow an open problem into a
-concrete, agreed scope, and that you separate "must have" from "nice to
-have."
+**What interviewers look for:** you narrow an open problem into a
+concrete, agreed scope, and separate "must have" from "nice to have."
 
-**Common mistakes:** skipping this step entirely and drawing boxes at
-minute one; asking questions but ignoring the answers; trying to include
-every feature (a 45-minute design should cover 2–3 features, done well).
+**Common mistakes:** drawing boxes at minute one; asking questions but
+ignoring the answers; trying to include every feature (a 45-minute design
+should cover 2–3 features, done well).
 
-## 4. Step 2 — Estimate scale (~5 min)
+</Accordion>
+<Accordion title="Step 2: Estimate scale (~5 min)" id="step-2">
 
-<a id="step-2" />
+Put **numbers** on the problem — a "back-of-the-envelope" estimate. The
+goal isn't accuracy; it's knowing **which category of problem** you're in.
+A system for 1,000 users and one for 100 million are different machines.
 
-Now put **numbers** on the problem. This is often called a "back-of-the-
-envelope" estimate — rough math you could do on the back of an envelope.
-The goal is not accuracy; it's to know **which category of problem** you're
-in. A system for 1,000 users and a system for 100 million users are
-different machines.
+Estimate four things: **users** (total + daily active), **requests per
+second**, **storage** per day/year, and **bandwidth**.
 
-Estimate four things:
+**The mental math tricks:**
 
-1. **Users** — total users, and daily active users (DAU: people who
-   actually open the app each day). A common rough ratio: DAU ≈ 10–20% of
-   total users, but just ask the interviewer.
-2. **Requests per second** (RPS or QPS) — how many requests hit your
-   servers every second.
-3. **Storage** — how much data piles up per day and per year.
-4. **Bandwidth** — how much data flows in and out per second.
-
-**The mental math tricks that make this painless:**
-
-- **A day is ~100,000 seconds** (really 86,400 — round up to 10⁵). So:
-  *daily actions ÷ 100,000 = actions per second.* Example: 10 million
-  uploads per day ÷ 100,000 ≈ **100 uploads/second**.
-- **Work in powers of ten.** 1 thousand = 10³, 1 million = 10⁶, 1 billion
-  = 10⁹. Multiply by adding the exponents: 10⁶ users × 10 actions =
-  10⁷ actions.
-- **Peak ≈ 2–3× average.** Traffic is never flat; multiply your average by
-  2 or 3 for the busy hour.
-- **Know a few sizes by heart:** a text post ≈ 1 KB, a compressed photo ≈
+- **A day is ~100,000 seconds.** So: *daily actions ÷ 100,000 = actions
+  per second.* 10 million uploads/day ≈ **100 uploads/second**.
+- **Work in powers of ten.** Multiply by adding exponents: 10⁶ users × 10
+  actions = 10⁷ actions.
+- **Peak ≈ 2–3× average.** Traffic is never flat.
+- **Know a few sizes by heart:** text post ≈ 1 KB, compressed photo ≈
   500 KB–2 MB, a minute of video ≈ 50 MB, a database row ≈ 100 bytes–1 KB.
-- **Storage per year:** daily storage × 365, then round: 1 TB/day ≈
-  365 TB/year ≈ "a few hundred TB — we'll need to distribute this."
+- **Storage per year:** daily × 365, then round: 1 TB/day ≈ "a few hundred
+  TB a year — we'll need to distribute this."
 
 **What to say out loud:**
-> "Let me do quick math to see what scale we're at. 100 million DAU, each
-> viewing 20 photos a day — that's 2 billion views a day, divided by
-> 100,000 seconds is about 20,000 reads per second, maybe 50,000 at peak.
-> Uploads are 100× fewer. So this is a read-heavy system, and that will
-> shape every choice I make."
+> "100 million DAU, each viewing 20 photos a day — that's 2 billion views
+> a day, divided by 100,000 seconds is about 20,000 reads per second,
+> maybe 50,000 at peak. Uploads are 100× fewer. So this is a read-heavy
+> system, and that will shape every choice I make."
 
 That last sentence is the whole point: **end the math with a conclusion**
-that drives the design ("read-heavy, so caching matters", "storage-heavy,
-so object storage matters").
+that drives the design ("read-heavy, so caching matters").
 
 **What interviewers look for:** comfort with rough numbers, and — much
-more importantly — **using** the numbers to justify later decisions.
+more importantly — **using** them to justify later decisions.
 
-**Common mistakes:** chasing exact numbers (nobody cares if it's 23,148 or
-20,000); doing the math and then never mentioning it again; freezing
-because you don't know a constant (just state an assumption and move on).
+**Common mistakes:** chasing exact numbers; doing the math and never
+mentioning it again; freezing because you don't know a constant (state an
+assumption and move on).
 
-## 5. Step 3 — Define APIs (~3 min)
+</Accordion>
+<Accordion title="Step 3: Define APIs (~3 min)" id="step-3">
 
-<a id="step-3" />
-
-An **API** (as you learned back in Module 0) is the fixed, agreed way one
-part of a system asks another part for something. Writing the main APIs
-forces you to be precise about what the system actually does.
-
-Keep it simple — 2 to 4 calls, one line each:
+An **API** is the fixed, agreed way one part of a system asks another for
+something. Writing the main APIs forces precision about what the system
+actually does. Keep it simple — 2 to 4 calls, one line each:
 
 ```http title="API design"
 POST /photos          uploadPhoto(userId, imageFile, caption)
@@ -178,11 +155,9 @@ GET  /photos/{id}     getPhoto(photoId)
 Two details worth saying out loud because they show maturity:
 
 - **Pagination:** `getFeed` takes a `cursor` and a `limit` — you never
-  return "all photos," you return one page at a time. (A *cursor* is a
-  bookmark saying "continue from here.")
-- **What comes back:** "getFeed returns a list of photo metadata and URLs,
-  not the image bytes themselves — clients fetch images separately from a
-  CDN." (More on that at Step 5.)
+  return "all photos," you return one page at a time.
+- **What comes back:** "getFeed returns photo metadata and URLs, not the
+  image bytes — clients fetch images separately from a CDN."
 
 **What to say out loud:**
 > "The core operations are upload, get feed, and follow. Let me write
@@ -192,19 +167,15 @@ Two details worth saying out loud because they show maturity:
 **What interviewers look for:** clean, minimal APIs that match the agreed
 requirements — nothing more.
 
-**Common mistakes:** designing 15 endpoints for features nobody asked for;
-returning unbounded lists with no pagination; spending 10 minutes debating
-REST vs GraphQL (just pick one and say why in one sentence).
+**Common mistakes:** 15 endpoints nobody asked for; unbounded lists with
+no pagination; debating REST vs GraphQL for 10 minutes (pick one, one
+sentence why).
 
-## 6. Step 4 — Define the data model (~4 min)
+</Accordion>
+<Accordion title="Step 4: Define the data model (~4 min)" id="step-4">
 
-<a id="step-4" />
-
-Now decide **what gets stored and how**. List the main entities (the
-"things" in your system), their key fields, and the relationships between
-them.
-
-For a photo app:
+Decide **what gets stored and how**: the main entities, their key fields,
+and the relationships between them. For a photo app:
 
 ```text title="Data model"
 users:    user_id, username, created_at
@@ -212,151 +183,134 @@ photos:   photo_id, owner_id, image_url, caption, created_at
 follows:  follower_id, followee_id, created_at
 ```
 
-Then say two more things that most candidates forget:
+Then say two things most candidates forget:
 
-- **Indexes.** An index is a lookup structure that makes a query fast —
-  like the index at the back of a textbook. Name the queries you'll run
-  most, and index for them: "The feed queries photos by owner and time, so
-  I'll index photos on `owner_id + created_at`. Follows get looked up by
-  `follower_id`, so index that."
-- **SQL or NoSQL — and why.** Don't just name a database; tie it to the
-  data. "User and follow data is relational and modest in size — SQL is
-  fine. The photos *themselves* are files, so they go in object storage,
-  not the database — the database only stores the URL."
+- **Indexes.** Name your heaviest queries and index for them: "The feed
+  queries photos by owner and time, so index `photos` on
+  `owner_id + created_at`. Follows get looked up by `follower_id`, so
+  index that."
+- **SQL or NoSQL — and why.** Tie it to the data: "Users and follows are
+  relational and modest in size — SQL is fine. The photos themselves are
+  files, so they go in object storage; the database only stores the URL."
 
 **What to say out loud:**
 > "Three main entities: users, photos, follows. The heaviest query is
 > 'recent photos by people I follow', so my indexes are built around
-> owner-plus-time. Actual image files live in object storage; the database
-> only holds metadata."
+> owner-plus-time. Image files live in object storage; the database only
+> holds metadata."
 
 **What interviewers look for:** entities that match the APIs, indexes that
 match the real queries, and big binary files kept **out** of the database.
 
-**Common mistakes:** storing images inside the database; listing tables
-but never mentioning a single index; choosing a database by fashion
-("MongoDB because it's webscale") instead of by access pattern.
+**Common mistakes:** storing images in the database; never mentioning an
+index; choosing a database by fashion instead of access pattern.
 
-## 7. Step 5 — High-level design (~8 min)
-
-<a id="step-5" />
+</Accordion>
+<Accordion title="Step 5: High-level design (~8 min)" id="step-5">
 
 Finally — the boxes and arrows. Draw the **main path of a request** from
-user to data and back. At minimum, most web-scale systems have:
+user to data and back. Most web-scale systems have:
 
 - **Clients** (mobile/web)
-- **Load balancer** — spreads incoming requests across servers
-- **Application servers** — run your backend logic (stateless, so you can
-  add more)
+- **Load balancer** — spreads requests across servers
+- **Application servers** — stateless backend logic, so you can add more
 - **Database** — the metadata
-- **Cache** — fast memory storing the most-requested data (Module 4)
-- **Object storage + CDN** — for big files; the CDN is a network of
-  servers around the world that keeps copies close to users (Module 5)
-- **Queue + workers** — for slow background work like resizing images
+- **Cache** — fast memory for the most-requested data (Module 4)
+- **Object storage + CDN** — big files, served close to users (Module 5)
+- **Queue + workers** — slow background work like resizing images
   (Module 7), so the user never waits for it
 
-Draw it, then **walk through one read and one write out loud**, tracing
-the arrows with your finger (or cursor): "A user opens the feed → load
-balancer → app server → cache first, database on a miss → image URLs point
-at the CDN."
+Draw it, then **walk through one read and one write out loud**: "User
+opens the feed → load balancer → app server → cache first, database on a
+miss → image URLs point at the CDN."
 
 **What to say out loud:**
 > "Here's the high-level picture. Let me trace an upload and a feed read
 > through it end to end, so we can check nothing is missing."
 
 **What interviewers look for:** a complete request path with no magic
-gaps, stateless app servers, and the read path clearly separated from the
-write path in your explanation.
+gaps, stateless app servers, and read path clearly separated from write
+path.
 
-**Common mistakes:** drawing 20 boxes including three technologies you
-can't explain; drawing boxes but never tracing a request through them;
-adding components with no job ("there's a queue here" — for what?).
+**Common mistakes:** 20 boxes including technologies you can't explain;
+never tracing a request; components with no job ("there's a queue here" —
+for what?).
 
-## 8. Step 6 — Deep dive (~12 min)
+</Accordion>
+<Accordion title="Step 6: Deep dive (~12 min)" id="step-6">
 
-<a id="step-6" />
-
-This is the **longest and most important step**. The high-level diagram
-proves you know the standard shape; the deep dive proves you actually
-understand it. Pick the **1–2 hardest parts of this particular system**
-and zoom in. Good deep-dive topics:
+The **longest and most important step**. The diagram proves you know the
+standard shape; the deep dive proves you understand it. Pick the **1–2
+hardest parts of this particular system** and zoom in. Good topics:
 
 - **Database:** does one database survive our write load? If not — how do
-  we shard (split data across machines, Module 3)? What's the shard key?
-- **Cache:** what exactly do we cache, with what TTL (time-to-live — how
-  long before cached data expires)? What happens on a cache miss? How do
-  we invalidate when data changes?
-- **Queue:** which work moves off the request path into background
-  workers? What happens if a worker dies mid-job?
-- **Consistency:** when a user posts, must followers see it *instantly*
-  (strong consistency) or is a few seconds of delay fine (eventual
-  consistency, Module 6)? Almost always: eventual is fine, and saying so
-  unlocks huge simplifications.
-- **Scaling the hot spot:** every system has one — the celebrity with 100M
+  we shard (Module 3)? What's the shard key?
+- **Cache:** what exactly do we cache, with what TTL? What happens on a
+  miss? How do we invalidate on change?
+- **Queue:** which work moves off the request path? What if a worker dies
+  mid-job?
+- **Consistency:** must followers see a post *instantly* (strong) or is a
+  few seconds fine (eventual, Module 6)? Almost always eventual is fine —
+  and saying so unlocks huge simplifications.
+- **The hot spot:** every system has one — the celebrity with 100M
   followers, the viral link, the flash sale. Name yours and handle it.
 
 **Let the interviewer steer.** A great move: *"I could go deep on feed
-generation or on storage — which is more interesting to you?"* This shows
-confidence and makes the interview collaborative.
+generation or on storage — which is more interesting to you?"* Confident,
+and it makes the interview collaborative.
 
 **What to say out loud:**
 > "The hardest problem here is X. Let me zoom into just that part, show
 > two ways to do it, and pick one."
 
 **What interviewers look for:** genuine depth on at least one component —
-numbers, failure cases, alternatives — rather than shallow name-dropping
-across ten components.
+numbers, failure cases, alternatives — not shallow name-dropping across
+ten.
 
 **Common mistakes:** staying shallow everywhere; deep-diving a part that
-doesn't matter (auth flow for a photo app); ignoring the interviewer's
-hints about where they want you to go (hints are gifts — take them).
+doesn't matter; ignoring the interviewer's hints (hints are gifts — take
+them).
 
-## 9. Step 7 — Handle failures (~3 min)
+</Accordion>
+<Accordion title="Step 7: Handle failures (~3 min)" id="step-7">
 
-<a id="step-7" />
+Real systems break. Walk your own diagram, box by box: **"What if this
+dies?"**
 
-Real systems break. Walk your own diagram and ask, box by box: **"What if
-this dies?"**
-
-- **App server dies** → load balancer health checks notice and route
-  around it. Fine, because servers are stateless.
-- **Database dies** → we have replicas (live copies, Module 3); one gets
-  promoted to primary. We might lose a few seconds of the newest writes —
-  say whether that's acceptable.
-- **Cache dies** → traffic falls through to the database. Will the
-  database survive the sudden load? If not, mention protecting it
-  (request limits, warming a new cache slowly).
-- **Queue/worker dies** → jobs stay in the queue and get retried. Mention
-  that retried jobs must be safe to run twice (the fancy word is
-  **idempotent** — running it twice has the same effect as once).
-- **A whole data center dies** → multi-region deployment, if the scale
-  justifies it (Module 11).
+- **App server dies** → health checks route around it. Fine — servers are
+  stateless.
+- **Database dies** → a replica (Module 3) gets promoted. You might lose a
+  few seconds of writes — say whether that's acceptable.
+- **Cache dies** → traffic falls through to the database. Will it survive
+  the sudden load? Mention protection (request limits, warming slowly).
+- **Queue/worker dies** → jobs stay queued and get retried. Retried jobs
+  must be safe to run twice (**idempotent**).
+- **A whole data center dies** → multi-region, if the scale justifies it
+  (Module 11).
 
 **What to say out loud:**
 > "Let me stress-test this design. I'll go component by component and ask
 > what happens when each one fails."
 
-**What interviewers look for:** that you attack your own design before
-they do, and that "no single point of failure" is a habit, not a slogan.
+**What interviewers look for:** you attack your own design before they do;
+"no single point of failure" is a habit, not a slogan.
 
-**Common mistakes:** never mentioning failure at all (a serious red flag
-for senior roles); hand-waving "we'll add redundancy" without saying how
-recovery actually happens.
+**Common mistakes:** never mentioning failure (a serious red flag for
+senior roles); hand-waving "we'll add redundancy" without saying how
+recovery happens.
 
-## 10. Step 8 — Tradeoffs (~3 min)
-
-<a id="step-8" />
+</Accordion>
+<Accordion title="Step 8: Tradeoffs (~3 min)" id="step-8">
 
 A **tradeoff** is what you gave up to get what you chose. There are no
-free choices in System Design — only exchanges. This step is where you
-show you made your choices *on purpose*:
+free choices — only exchanges. Show you chose *on purpose*:
 
-- "I chose **SQL for metadata** — I gave up easy horizontal scaling but
-  gained strong consistency for the follow graph. At our size that's the
-  right exchange; past ~X writes/second I'd revisit."
+- "I chose **SQL for metadata** — gave up easy horizontal scaling, gained
+  strong consistency for the follow graph. Past ~X writes/second I'd
+  revisit."
 - "I chose **eventual consistency for the feed** — followers may see a
-  post 2–5 seconds late, but the system stays fast and available. For a
-  social feed, nobody notices 5 seconds."
+  post 2–5 seconds late, but the system stays fast and available. Nobody
+  notices 5 seconds on a social feed."
 - "I chose **pre-computing feeds** for normal users but **computing on
   read** for celebrities — more complexity, but it avoids the
   10-million-writes-per-post problem."
@@ -376,21 +330,20 @@ confidence in you.
 answering "why X?" with "because it's popular"; only naming tradeoffs when
 forced.
 
-## 11. Step 9 — Final summary (~2 min)
+</Accordion>
+<Accordion title="Step 9: Final summary (~2 min)" id="step-9">
 
-<a id="step-9" />
-
-End strong. In the last two minutes, restate the whole design in 4–6 clean
-sentences while pointing at the diagram:
+End strong. Restate the whole design in 4–6 clean sentences while pointing
+at the diagram:
 
 > "To summarize: we're building a read-heavy photo app for 100M DAU, about
 > 50K reads per second at peak. Clients hit a load balancer in front of
-> stateless app servers. Metadata lives in a SQL database with read
-> replicas; images live in object storage served through a CDN. Feeds are
-> pre-computed through a queue and cached, with a special path for
-> celebrity accounts. The main tradeoff is eventual consistency on the
-> feed, which is acceptable for this product. Given more time, I'd look at
-> multi-region deployment and better feed ranking."
+> stateless app servers. Metadata lives in SQL with read replicas; images
+> live in object storage served through a CDN. Feeds are pre-computed
+> through a queue and cached, with a special path for celebrities. The
+> main tradeoff is eventual consistency on the feed, acceptable for this
+> product. Given more time, I'd look at multi-region deployment and feed
+> ranking."
 
 That last sentence — *"given more time, I'd look at…"* — shows you know
 where the design's edges are.
@@ -398,29 +351,29 @@ where the design's edges are.
 **What interviewers look for:** a coherent whole. Many candidates produce
 good pieces; the summary proves the pieces form one system in your head.
 
-**Common mistakes:** letting the interview just… trail off; introducing
-brand-new components in the summary (too late!); running past time so the
-summary never happens — protect these two minutes.
+**Common mistakes:** letting the interview trail off; introducing
+brand-new components in the summary (too late!); running out of time —
+protect these two minutes.
 
-## 12. Common mistakes across the whole framework
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes across the whole framework" id="mistakes">
 
 - **Treating the order as decoration.** The order *is* the framework:
   requirements before numbers, numbers before design, design before
-  deep-dive. Each step feeds the next.
+  deep dive.
 - **Spending 25 minutes on steps 1–4.** They matter, but the deep dive is
   where hires are decided. Keep the early steps crisp.
-- **Going silent while thinking.** Narrate everything. A silent minute
-  feels like five to the interviewer, and they can't give partial credit
-  for thoughts they never heard.
-- **Ignoring the clock.** Glance at the time at each step boundary. If
-  you're at minute 25 and still haven't drawn the high-level design,
-  compress.
+- **Going silent while thinking.** Narrate everything — interviewers can't
+  give partial credit for thoughts they never heard.
+- **Ignoring the clock.** Glance at the time at each step boundary. At
+  minute 25 with no high-level design yet? Compress.
 - **Fighting the interviewer.** If they redirect you, follow. They're
   telling you what they need to see to say yes.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -437,16 +390,16 @@ Nine C's. Say them before you walk into any interview.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① The timing table again" description="Re-check the 45-minute breakdown." href="#simple" />
-  <Card title="② The scale-math tricks" description="Jump back to the mental math for Step 2." href="#step-2" />
-  <Card title="③ The deep-dive step" description="Re-read the most important 12 minutes." href="#step-6" />
-  <Card title="④ Common mistakes" description="What breaks candidates across all 9 steps." href="#mistakes" />
+  <Card title="The timing table again" description="Re-check the 45-minute breakdown." href="#simple" />
+  <Card title="The scale-math tricks" description="The mental math for Step 2." href="#step-2" />
+  <Card title="The deep-dive step" description="The most important 12 minutes." href="#step-6" />
+  <Card title="Common mistakes" description="What breaks candidates across all 9 steps." href="#mistakes" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Watch the full framework applied to a real question: design a photo-sharing app."
+    title="Next: Worked Example →"
+    description="The full framework applied to a real question: design a photo-sharing app."
     href="/docs/module-15/lesson-2-worked-example"
   />
 </Cards>

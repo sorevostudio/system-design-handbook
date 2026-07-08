@@ -5,55 +5,48 @@ description: What a great team does while production is on fire — and how it l
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **Incident response** is the practiced, role-based routine a team follows
+  while production is broken, and a **postmortem** is the blameless written
+  review afterwards — so the same fire never burns twice.
+</Callout>
 
-**Incident response** is the practiced, role-based routine a team follows
-while production is broken, and a **postmortem** is the blameless written
-review afterwards — so the same fire never burns twice.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Think about a **school fire drill**.
 
 One Tuesday, the fire alarm rings. Watch what does *not* happen: nobody
-stands around debating whether it's a real fire. Nobody starts
-investigating what caused it while smoke fills the corridor. And 800 kids
-don't each invent their own escape plan.
+debates whether it's a real fire, nobody investigates the cause while
+smoke fills the corridor, and 800 kids don't each invent their own escape
+plan. Instead, a **rehearsed routine** kicks in:
 
-Instead, a **rehearsed routine** kicks in:
-
-- **Everyone knows their role.** The class teacher leads her line of
-  students out — she doesn't fight the fire. The fire monitor checks the
-  bathrooms. The principal stands at the gate coordinating and talking to
-  the fire brigade. **One person coordinates; others do their one job.**
-- **Get people safe first, ask questions later.** The goal during the
-  drill is *stop the harm* — get everyone out. Finding out whether it was
-  the science lab or the canteen toaster comes **after** everyone is
-  standing safely on the playground.
+- **Everyone knows their role.** The class teacher leads her line out —
+  she doesn't fight the fire. The fire monitor checks the bathrooms. The
+  principal stands at the gate coordinating. **One person coordinates;
+  others do their one job.**
+- **Get people safe first, ask questions later.** The goal is *stop the
+  harm* — get everyone out. Finding out whether it was the science lab or
+  the canteen toaster comes **after** everyone is safe on the playground.
 - **Someone keeps everyone informed.** The principal announces on the
   loudspeaker: "All students are out, we're taking headcount." Parents at
   the gate aren't left guessing.
 
 Then comes the part most schools skip — and great schools don't. Next
 week, the staff sits down and reviews: *the alarm on the second floor was
-too quiet; the back gate was locked; Class 5B took 4 minutes longer
-because their corridor was blocked.*
+too quiet; the back gate was locked; Class 5B took 4 minutes longer.*
 
-And here's the golden rule of that meeting: **nobody gets blamed.** If it
-turns out a student left a toaster on, the question is not "who do we
-punish?" — it's *"why was an unattended toaster even possible? Let's add
-an auto-shutoff."* Punish the student, and next time kids will **hide**
-the smoking toaster until it's a real fire. Fix the system, and every
-future Tuesday is safer.
+And here's the golden rule of that meeting: **nobody gets blamed.** If a
+student left a toaster on, the question is not "who do we punish?" — it's
+*"why was an unattended toaster even possible? Let's add an auto-shutoff."*
+Punish the student, and next time kids will **hide** the smoking toaster
+until it's a real fire. Fix the system, and every future Tuesday is safer.
 
 That review meeting — honest, written down, blame-free, ending in a list
 of fixes — is a **postmortem**.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 First the word itself: an **incident** is any unplanned event that is
 hurting (or seriously threatening) the service users depend on — an
@@ -75,9 +68,39 @@ SEV3 = minor, one team, business hours) decide how big the response is.
 *culprits* — the assumption is that a reasonable person made a reasonable
 decision with the information they had.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+The full life of an incident — notice that "find the root cause" comes
+**after** service is restored:
+
+```mermaid
+flowchart TB
+    A[Alert fires] --> B[Declare incident\nset severity]
+    B --> C[Assign roles:\ncommander, responders,\ncomms lead]
+    C --> D[Mitigate first:\nroll back, redirect,\nswitch feature off]
+    C --> E[Comms lead updates\nstatus page regularly]
+    D --> F{Service healthy\nagain?}
+    F -- no, try next idea --> D
+    F -- yes --> G[Incident closed\nusers notified]
+    G --> H[Blameless postmortem:\ntimeline, impact,\nroot cause]
+    H --> I[Action items\nwith owners and dates]
+    I --> J[System and runbooks\nimproved]
+    J -. next incident is\nsmaller or never happens .-> A
+```
+
+<Callout title="Good to know">
+  The dotted loop at the bottom is the whole point: each incident, handled
+  well, makes the *next* one rarer or gentler.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Because **failure is guaranteed, and panic is a terrible plan.** Modules 1
 through 11 taught you that at scale, something is *always* failing. The
@@ -105,34 +128,8 @@ you *before users complain*; the error budget (Lesson 3) tells you how
 much this incident cost; incident response limits the damage; and the
 postmortem makes tomorrow's system stronger than yesterday's.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-The full life of an incident — notice that "find the root cause" comes
-**after** service is restored:
-
-```mermaid
-flowchart TB
-    A[Alert fires] --> B[Declare incident\nset severity]
-    B --> C[Assign roles:\ncommander, responders,\ncomms lead]
-    C --> D[Mitigate first:\nroll back, redirect,\nswitch feature off]
-    C --> E[Comms lead updates\nstatus page regularly]
-    D --> F{Service healthy\nagain?}
-    F -- no, try next idea --> D
-    F -- yes --> G[Incident closed\nusers notified]
-    G --> H[Blameless postmortem:\ntimeline, impact,\nroot cause]
-    H --> I[Action items\nwith owners and dates]
-    I --> J[System and runbooks\nimproved]
-    J -. next incident is\nsmaller or never happens .-> A
-```
-
-The dotted loop at the bottom is the whole point: each incident, handled
-well, makes the *next* one rarer or gentler.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: a SEV1, minute by minute" id="flow">
 
 A realistic SEV1 at a shopping app, minute by minute:
 
@@ -174,9 +171,8 @@ deploy not suspected for an hour, users discovering the outage before the
 team — routinely turns 18 minutes into 4 hours. The difference isn't
 smarter people; it's the drill.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: AWS" id="company-example">
 
 **Amazon Web Services (AWS)**, in February 2017, had a famous outage of
 **S3** (its file-storage service) in its main US region. Because a huge
@@ -204,9 +200,8 @@ The lesson in one line: the postmortem's question was never *"who typed
 the wrong command?"* but *"why could one typo do this — and how do we make
 it impossible?"*
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Root-causing while the fire burns.** Spending 40 minutes finding the
   exact buggy line while users can't check out. Mitigate first (roll back,
@@ -230,9 +225,8 @@ it impossible?"*
   person who knows everything, you have a single point of failure wearing
   a hoodie. Runbooks and rotations exist to spread that knowledge.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** "Incident response" is you noticing (via your uptime check)
 and fixing it. Even now, two habits pay off: keep a tiny log of what broke
@@ -264,9 +258,8 @@ Lesson 2 is now the front line.
   reads across them: "a third of our incidents trace back to config
   changes" — steering entire quarters of engineering investment.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Speed of mitigation vs understanding.** Rolling back instantly
   restores users fast but can destroy the evidence of what went wrong;
@@ -289,12 +282,8 @@ Lesson 2 is now the front line.
   trust but reveal weaknesses and invite scrutiny. Many companies publish
   for big user-facing incidents and keep small internal ones private.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"Walk me through how you'd handle a major
-production incident,"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "First, detection should come from monitoring, not from users — an
 > alert on a user-facing symptom. I'd declare an incident explicitly and
@@ -319,9 +308,8 @@ Interviewers are listening for: **mitigate-first**, **clear roles**
 (especially a non-debugging commander), **communication as a first-class
 job**, and a genuine grasp of *why* blameless postmortems work.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Write a one-page postmortem for a fictional incident — you have all the
 facts you need from this lesson's step-by-step flow (the 20:02 checkout
@@ -341,7 +329,10 @@ Then the honesty test: reread your root cause section and delete any
 sentence that points at a *person* rather than a *system*. If nothing
 needed deleting, you've got the idea.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -355,15 +346,14 @@ forever.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the fire drill story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The fire drill, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Module →"
+    title="Next Module →"
     description="Module 13 — keep building on everything you've learned."
     href="/docs/module-13"
   />

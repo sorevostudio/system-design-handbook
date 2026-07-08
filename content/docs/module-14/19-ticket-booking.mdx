@@ -3,16 +3,20 @@ title: "Design a Ticket Booking System"
 description: "Seat holds, oversell prevention, and surviving the moment 1 million fans hit Buy at once."
 ---
 
+<Callout title="In one line">
+  A ticket booking system holds a seat while you pay — and guarantees **a seat
+  is never sold twice**, even when a million fans hit Buy at once.
+</Callout>
+
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
 A ticket booking system sells seats for things that happen at a fixed time
-and place — movies, concerts, trains, flights. A user browses events, opens
-a seat map, picks a seat, pays, and gets a ticket. The one unbreakable rule:
-**a seat must never be sold twice.** Two people holding tickets for the same
-chair at the same show is the worst possible failure — worse than being slow,
-worse than being down.
+and place — movies, concerts, trains, flights. A user browses events, picks a
+seat on a map, pays, and gets a ticket. The one unbreakable rule: **a seat
+must never be sold twice.** Two people holding tickets for the same chair is
+the worst possible failure — worse than being slow, worse than being down.
 
 **Class-2 analogy:** Imagine a school play with numbered chairs. The teacher
 has a simple rule: if you want chair number 7, you put your **name tag** on
@@ -21,17 +25,64 @@ is on the chair, nobody else can put theirs on it. If you don't come back in
 5 minutes, the teacher removes your tag and the chair is free again. And the
 teacher's golden rule, never broken: **two name tags never go on one chair.**
 
-That's the whole system. The name tag is a *hold*. The 5-minute timer is a
-*hold expiry*. The teacher checking "is there already a tag here?" before
-letting you place yours is *locking*. Everything else in this lesson is just
-making the teacher work when a million kids rush the chairs at once.
+The name tag is a *hold*. The 5-minute timer is a *hold expiry*. The teacher
+checking "is there already a tag here?" is *locking*. Everything else in this
+lesson is making the teacher work when a million kids rush the chairs at once.
 
-## 2. Requirements
+## The architecture
 
-A good interview starts by pinning down the rules of the game:
+```mermaid
+flowchart TB
+    C[Clients\nweb + mobile] --> CDN[CDN + Cache\nseat maps, show lists]
+    C --> WR[Waiting Room\nonly during on-sales]
+    WR --> BK[Booking Service]
+    CDN --> BK
+    BK --> R[(Redis\nholds with TTL)]
+    BK --> DB[(Seat Inventory DB\nsource of truth)]
+    BK --> PAY[Payment Service\nStripe, Razorpay, etc]
+    BK --> Q[Queue\nconfirmations, emails]
+    Q --> N[Notification Workers\ntickets, emails, SMS]
+    SW[Sweeper Job\nreleases dead holds] --> DB
+```
+
+**Happy-path booking, step by step:**
+
+1. User browses shows and opens a seat map — served from **CDN/cache**, a
+   few seconds stale, database untouched.
+2. User taps seat A7 → `POST /holds`. The booking service checks the
+   **source of truth** (DB row or Redis hold — the concurrency panel below
+   compares) and flips A7 to HELD with a 7-minute expiry.
+3. Client shows a countdown. User enters card details.
+4. `POST /bookings` with an idempotency key → the service verifies the hold
+   is still alive, creates a booking row, calls the **payment service**.
+5. Payment succeeds → seat flips HELD → BOOKED, booking → CONFIRMED, and a
+   message goes on the **queue** so workers send the ticket email — async is
+   fine because the seat is already safe.
+6. If the user walks away, the hold expires and A7 quietly returns to
+   AVAILABLE. Nobody sold it twice; nobody lost it forever.
+
+The cache serves the crowd. The database serves the truth. Keep those two
+jobs separate and the design mostly writes itself.
+
+<Callout title="Good to know">
+  The heart of this system is the **atomic seat hold with a TTL**: exactly one
+  request can flip a seat AVAILABLE → HELD, and the hold self-destructs after
+  5–10 minutes if payment never completes — so the seat returns to sale
+  automatically and can never be double-sold. Everything else (cache, waiting
+  room, queues) exists to protect that one guarantee at scale.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
+
+Pin down the rules of the game first:
 
 > **You:** "Are seats assigned — like a numbered chair — or general
-> admission, where we just sell N tickets and everyone stands anywhere?"
+> admission, where we just sell N tickets?"
 >
 > **Interviewer:** "Support both. Assigned seats for cinema and trains,
 > general admission for a standing concert."
@@ -54,9 +105,9 @@ A good interview starts by pinning down the rules of the game:
 > in minutes for 50,000 seats. Think Ticketmaster on-sales or IRCTC's
 > tatkal opening."
 >
-> **You:** "So for the booking path itself, I'll choose **consistency over
-> availability** — I'd rather show a user an error than double-sell a seat.
-> But browsing seat maps can be slightly stale. OK?"
+> **You:** "So for the booking path I'll choose **consistency over
+> availability** — I'd rather show an error than double-sell a seat. But
+> browsing seat maps can be slightly stale. OK?"
 >
 > **Interviewer:** "Exactly right."
 
@@ -78,7 +129,8 @@ A good interview starts by pinning down the rules of the game:
 - Payment must be **exactly-once** in effect: never charge twice, never
   charge without a ticket (or refund fast if it happens)
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 Do this arithmetic out loud — it drives every design choice.
 
@@ -106,13 +158,13 @@ Do this arithmetic out loud — it drives every design choice.
 
 **Read : write ratio on seat maps:**
 
-- Every user views the seat map many times (refresh, refresh, refresh) but
-  books at most once. Easily **100:1 reads to writes**, and during a spike
-  more like 1000:1. Conclusion: seat-map reads must come from cache, and
-  the database is reserved for the moment of truth — the hold and the
-  confirm.
+- Every user views the seat map many times but books at most once. Easily
+  **100:1 reads to writes**, and during a spike more like 1000:1.
+  Conclusion: seat-map reads must come from cache, and the database is
+  reserved for the moment of truth — the hold and the confirm.
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 Five core endpoints:
 
@@ -152,12 +204,12 @@ The **idempotency key** is a unique receipt number the client generates
 once per attempt — so if the network drops and the app retries, doing it
 twice counts only once. Without it, a retry could charge the card twice.
 
-**What happens when a hold expires:** nothing the user does — the system
-flips the seats back to AVAILABLE (Section 7a explains exactly how), and
-any later confirm with that holdId gets `410 HOLD_EXPIRED`. The user starts
-over. Annoying, but safe.
+**When a hold expires:** the system flips the seats back to AVAILABLE (the
+state-machine panel explains how), and any later confirm with that holdId
+gets `410 HOLD_EXPIRED`. The user starts over. Annoying, but safe.
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 ```text title="Data model"
 events        (event_id, name, category)
@@ -178,13 +230,13 @@ ga_inventory  (show_id, total, remaining)                      -- general admiss
 
 Three things to say out loud in an interview:
 
-1. **`UNIQUE (show_id, seat_id)` on seat_status** — there is exactly ONE
-   row per seat per show, and all state transitions happen on that one row.
-   Even if every lock, cache, and service has a bug, two BOOKED records for
-   the same seat **cannot physically exist**. This constraint is the last
-   line of defense; everything else is performance optimization on top.
+1. **`UNIQUE (show_id, seat_id)` on seat_status** — exactly ONE row per
+   seat per show, and all state transitions happen on that one row. Even if
+   every lock, cache, and service has a bug, two BOOKED records for the
+   same seat **cannot physically exist**. Everything else is performance
+   optimization on top of this constraint.
 2. **`version` column** — a counter that goes up on every change, used for
-   optimistic locking (Section 7b).
+   optimistic locking (see the concurrency panel).
 3. **`idempotency_key UNIQUE` on bookings** — the database itself rejects a
    duplicate confirm, even if two retries race.
 
@@ -195,45 +247,8 @@ by application code. Databases are very good at "only one of these may
 exist." Lean on that.
 </Callout>
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    C[Clients\nweb + mobile] --> CDN[CDN + Cache\nseat maps, show lists]
-    C --> WR[Waiting Room\nonly during on-sales]
-    WR --> BK[Booking Service]
-    CDN --> BK
-    BK --> R[(Redis\nholds with TTL)]
-    BK --> DB[(Seat Inventory DB\nsource of truth)]
-    BK --> PAY[Payment Service\nStripe, Razorpay, etc]
-    BK --> Q[Queue\nconfirmations, emails]
-    Q --> N[Notification Workers\ntickets, emails, SMS]
-    SW[Sweeper Job\nreleases dead holds] --> DB
-```
-
-**Happy-path booking, step by step:**
-
-1. User browses shows and opens a seat map — served from **CDN/cache**, a
-   few seconds stale, database untouched.
-2. User taps seat A7 → `POST /holds`. The booking service does the real
-   check against the **source of truth** (DB row or Redis hold — Section
-   7b compares) and flips A7 to HELD with a 7-minute expiry.
-3. Client shows a countdown. User enters card details.
-4. `POST /bookings` with an idempotency key → booking service verifies the
-   hold is still alive, creates a booking row, calls the **payment
-   service**.
-5. Payment succeeds → seat flips HELD → BOOKED, booking → CONFIRMED, and a
-   message goes on the **queue** so workers send the ticket email — that
-   part can be async because the seat is already safe.
-6. If the user walks away, the hold's expiry fires and A7 quietly returns
-   to AVAILABLE. Nobody sold it twice; nobody lost it forever.
-
-The cache serves the crowd. The database serves the truth. Keep those two
-jobs separate and the design mostly writes itself.
-
-## 7. Deep dives
-
-### 7a. The seat hold state machine
+</Accordion>
+<Accordion title="The seat hold state machine" id="deep-dive-1">
 
 Every seat, for every show, is in exactly one of three states:
 
@@ -253,17 +268,18 @@ mechanisms, and production systems use **both**:
 - **TTL** (time-to-live — an automatic self-destruct timer on a piece of
   data). A Redis key `hold:sh_991:A7` with `EX 420` simply vanishes after
   7 minutes. Fast and automatic.
-- **Sweeper job** — a small background task that runs every ~30 seconds:
+- **Sweeper job** — a background task every ~30 seconds:
   `UPDATE seat_status SET status='AVAILABLE' WHERE status='HELD' AND
-  hold expired`. This is the safety net for holds that only live in the
-  database, or when Redis and DB disagree.
+  hold expired`. The safety net for holds that only live in the database,
+  or when Redis and DB disagree.
 
 And one rule that costs nothing but saves everything: the confirm step
 **re-checks the expiry timestamp** before flipping to BOOKED. Never trust
 that "the expiry cleanup must have run." Check `expires_at > now()` in the
 same statement that does the transition.
 
-### 7b. Two users click the same seat at the same millisecond
+</Accordion>
+<Accordion title="Two users click the same seat at the same millisecond" id="deep-dive-2">
 
 This is *the* question of this design. Ravi and Meena both tap A7 within
 the same millisecond. Exactly one may win. Three honest options:
@@ -295,10 +311,10 @@ flowchart TB
 </CompareDiagrams>
 
 **Option 1 — Pessimistic locking.** `SELECT ... FOR UPDATE` means "give me
-this row and make everyone else wait until I'm done." It's like the teacher
-physically holding the chair while one child decides. Simple to reason
-about, impossible to get wrong — but under a spike, thousands of requests
-queue up behind the lock, connections pile up, and the database chokes.
+this row and make everyone else wait until I'm done" — the teacher
+physically holding the chair while one child decides. Simple, impossible to
+get wrong — but under a spike, thousands of requests queue up behind the
+lock, connections pile up, and the database chokes.
 
 **Option 2 — Optimistic locking.** Don't lock at all. Just run a
 *conditional update*:
@@ -310,12 +326,12 @@ WHERE show_id = 'sh_991' AND seat_id = 'A7'
   AND status = 'AVAILABLE';        -- the condition IS the lock
 ```
 
-The database executes updates on one row one at a time, so exactly one
+The database applies updates to one row one at a time, so exactly one
 request matches `status = 'AVAILABLE'` and updates 1 row (the winner);
 everyone else updates 0 rows and gets SEAT_TAKEN instantly — no waiting.
 The `version` column serves the same purpose for read-then-write flows:
 "update only if version is still what I read." Losers fail fast instead of
-queueing. This is usually the right default for seat maps.
+queueing. Usually the right default for seat maps.
 
 **Option 3 — Redis holds with TTL.** Do the fight in Redis instead:
 `SET hold:sh_991:A7 u_123 NX EX 420`. `NX` means "only if the key does
@@ -364,7 +380,8 @@ WHERE show_id = 'sh_991' AND remaining >= 2;   -- never go negative
 result and increment back. Either way the invariant is the same as chairs:
 **inventory never goes below zero.**
 
-### 7c. Payment vs inventory — money and seats must agree
+</Accordion>
+<Accordion title="Payment vs inventory — money and seats must agree" id="deep-dive-3">
 
 Order of operations is everything: **hold the seat first, THEN charge the
 card.** Never the reverse — taking money for a seat you might not have is
@@ -373,9 +390,9 @@ far worse than holding a seat you might not sell.
 But payments are slow (seconds) and involve an outside company, so ugly
 timing gaps appear:
 
-**Gap 1 — payment succeeded, our confirm crashed.** The payment provider
-charged the card, then our server died before flipping the seat to BOOKED.
-Fixes, layered:
+**Gap 1 — payment succeeded, our confirm crashed.** The provider charged
+the card, then our server died before flipping the seat to BOOKED. Fixes,
+layered:
 
 - Payment providers send **webhooks** (an automatic callback message —
   "payment X succeeded") and retry them until acknowledged. Our webhook
@@ -385,15 +402,15 @@ Fixes, layered:
   with our bookings table, repair any "paid but not confirmed" orphans —
   confirm the booking if the hold is still valid, refund otherwise.
 
-**Gap 2 — the payment webhook arrives AFTER the hold expired.** User's
-card was slow to authorize; by the time "success" reaches us, A7 already
-went back to AVAILABLE — and maybe someone else booked it. We cannot
-un-sell the new owner. The only honest answer: **automatic refund**, an
-apology, and ideally a short "priority window" to pick another seat. This
-path must be built, tested, and monitored — it *will* happen at scale.
+**Gap 2 — the payment webhook arrives AFTER the hold expired.** The card
+was slow to authorize; by the time "success" reaches us, A7 already went
+back to AVAILABLE — and maybe someone else booked it. We cannot un-sell
+the new owner. The only honest answer: **automatic refund**, an apology,
+and ideally a short "priority window" to pick another seat. This path must
+be built, tested, and monitored — it *will* happen at scale.
 
 **Gap 3 — the double webhook.** Providers deliver webhooks *at least
-once*, meaning duplicates are normal, not a bug. Our confirm must be
+once*, so duplicates are normal, not a bug. Our confirm must be
 **idempotent**: the `idempotency_key UNIQUE` constraint on bookings means
 the second delivery hits a duplicate-key error, we return the existing
 booking, and nothing double-fires.
@@ -408,7 +425,8 @@ flowchart TB
     REC -.-> RF
 ```
 
-### 7d. The on-sale spike — 1 million fans, 50,000 seats
+</Accordion>
+<Accordion title="The on-sale spike — 1 million fans, 50,000 seats" id="deep-dive-4">
 
 Brute force dies here. The pattern the industry converged on (Ticketmaster
 has described theirs publicly; vendors like Queue-it sell it as a product)
@@ -426,7 +444,7 @@ How it works:
 
 1. Before the on-sale, arriving users land in a lightweight **queue page**
    — just a token and a position number, served almost statically. Holding
-   a million people on this page is cheap.
+   a million people here is cheap.
 2. Positions are randomized among everyone who arrived before the start
    (so bots gain nothing by hammering refresh at 09:59:59), then it's
    first-come-first-served.
@@ -449,7 +467,8 @@ the unique constraint still decide every individual seat. Layers, not
 substitutes.
 </Callout>
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 - **The hold-expiry job dies.** Holds stop being released; seats pile up
   stuck in HELD and the show looks sold out while chairs sit empty. Fix:
@@ -479,7 +498,8 @@ substitutes.
   the same user may re-hold a seat they just let expire, and bot defenses
   (CAPTCHA, device signals) at the waiting-room door.
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 - **Strong consistency for seat writes vs eventual for seat-map reads.**
   We deliberately split the system: writes are strictly consistent (zero
@@ -501,11 +521,12 @@ substitutes.
 - **One service vs microservice split.** Splitting search/browse, booking,
   and payments lets you scale the read-heavy browse tier independently and
   isolate the payment blast radius — at the price of distributed failure
-  modes (Section 7c exists *because* payment is a separate system). A
-  modular monolith with a separate payment integration is a perfectly good
-  interview answer at moderate scale.
+  modes (the payment panel exists *because* payment is a separate system).
+  A modular monolith with a separate payment integration is a perfectly
+  good interview answer at moderate scale.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 - **Reads from cache, truth from the database.** Seat maps and show lists
   come from CDN/cache, a few seconds stale; every hold and confirm hits
@@ -540,7 +561,8 @@ flowchart TB
     SWP -.-> PAY
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 Interviewers use this design to test whether you can protect an invariant
 under concurrency. Where they probe:
@@ -570,8 +592,10 @@ the lock lets one person hold; the unique constraint makes sure the
 database itself refuses a double sale — three layers, each allowed to fail
 without breaking the promise."*
 
+</Accordion>
+</Accordions>
+
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
   <Card title="Next case study →" description="Design a Wallet System — balances, double-entry ledger, exactly-once money movement." href="/docs/module-14/20-wallet-system" />
 </Cards>
-

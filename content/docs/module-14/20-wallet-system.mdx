@@ -3,31 +3,80 @@ title: "Design a Wallet System"
 description: "Double-entry ledgers, idempotency, and moving money exactly once — even when everything retries."
 ---
 
+<Callout title="In one line">
+  A wallet system is the stored-money core inside apps like Paytm, PhonePe, or
+  Venmo — it must always know your exact balance, never lose a rupee, and never
+  invent one, even when networks fail, servers crash, and users tap "Pay" twice.
+</Callout>
+
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
-A wallet system is the stored-money core inside apps like Paytm, PhonePe, or Venmo. You add money into the wallet (top-up), send money to a friend (transfer), pay a shop (merchant payment), and move money back to your bank (withdraw). The app must always know your exact balance, must never lose a rupee, and must never invent a rupee — even when networks fail, servers crash, and users tap "Pay" twice.
+You add money into the wallet (top-up), send money to a friend (transfer), pay a shop (merchant payment), and move money back to your bank (withdraw). Every one of those must happen exactly once, with a balance that is always right.
 
 **Class-2 analogy:** Imagine a class piggy-bank notebook kept by the teacher. Nobody is allowed to erase anything in it — ever. Every candy trade gets written **twice**: "Ravi minus 2 candies, Meena plus 2 candies." If Ravi says "hey, where did my candies go?", the teacher just reads his lines in the notebook and adds them up. And here's the magic check: if the teacher adds up *every line in the whole notebook*, the total is always **zero** — because every "minus 2" has a matching "plus 2" somewhere. Candies never vanish and never appear from nowhere. If someone made a mistake yesterday, the teacher doesn't erase it — she writes a new correcting line today. That notebook is exactly what banks have used for 500 years, and it's exactly what we're going to build.
 
-Note: this case study is about the **wallet and ledger core** — where the money lives and how it moves. How card networks, PSPs, and payment gateways work is a separate case study: [Design Payments (Stripe/Razorpay)](/docs/module-14/12-payments-stripe-razorpay).
+Note: this case study is about the **wallet and ledger core** — where the money lives and how it moves. Card networks, PSPs, and payment gateways are a separate case study: [Design Payments (Stripe/Razorpay)](/docs/module-14/12-payments-stripe-razorpay).
 
-## 2. Requirements
+## The architecture
 
-Let's clarify like a real interview conversation:
+```mermaid
+flowchart LR
+    C[Client app] --> API[API Gateway\nauth + rate limit]
+    API --> WS[Wallet Service]
+    WS --> IDEM[(Idempotency store\nkey to response)]
+    WS --> LDB[(Ledger DB primary\nentries + balances)]
+    LDB --> R1[(Read replica\nhistory + balance reads)]
+    WS --> OB[(Outbox table)]
+    OB --> EV[Event publisher]
+    EV --> N[Notifications]
+    EV --> AN[Analytics + fraud]
+    REC[Reconciliation job\nnightly] --> LDB
+```
+
+Walk one P2P transfer — Ravi sends Meena ₹200:
+
+1. **Client** generates an idempotency key and calls `POST /wallet/transfers` with `amount_minor: 20000`.
+2. **Wallet service** checks the idempotency store: seen this key? If yes, return the saved response and stop.
+3. Open **one database transaction** (an all-or-nothing group of writes) and inside it:
+   - Insert the `transactions` row — the UNIQUE constraint on `idempotency_key` is the real guard against racing duplicates.
+   - Insert two ledger entries: Ravi −20000, Meena +20000. Sum = 0. Invariant holds.
+   - Update both materialized balances — Ravi's only if `balance_minor >= 20000`; otherwise the whole transaction rolls back with "insufficient balance."
+   - Insert an event row into the **outbox** table, so "money moved" and "event recorded" succeed or fail together.
+4. Commit. Money moved atomically — there is no moment where Ravi was debited but Meena wasn't credited.
+5. A background publisher reads the outbox and emits events → Meena gets a notification; analytics and fraud get a copy.
+6. Balance reads and history queries go to **read replicas**, keeping the primary free for money movement.
+
+<Callout title="Good to know">
+  The single most important idea here: **balances are never stored as a mutable
+  number alone**. Money lives in an append-only double-entry ledger — every
+  movement is at least two entries (a debit and a credit) that sum to exactly
+  zero, and the balance is *derived* from those entries. The `balances` table is
+  just a cache of the truth; if it ever disagrees with the ledger, the ledger
+  wins.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
+
+Clarify like a real interview conversation:
 
 > **You:** What operations does the wallet support?
-> **Interviewer:** Top-up from a bank or card, peer-to-peer transfer between users, paying a merchant, withdrawing back to a bank account, and checking your balance and history.
+> **Interviewer:** Top-up from a bank or card, peer-to-peer transfer, paying a merchant, withdrawing to a bank account, and checking balance and history.
 >
-> **You:** What matters more — the system always being up, or the numbers always being right?
-> **Interviewer:** Correctness. A payment app that shows a wrong balance is dead. Being slow or briefly unavailable is survivable; losing or creating money is not.
+> **You:** What matters more — always being up, or the numbers always being right?
+> **Interviewer:** Correctness. A payment app that shows a wrong balance is dead. Slow or briefly unavailable is survivable; losing or creating money is not.
 >
 > **You:** Can a balance ever go negative?
-> **Interviewer:** No. A user can never spend more than they have — even if they fire two payments at the same instant.
+> **Interviewer:** No. A user can never spend more than they have — even firing two payments at the same instant.
 >
-> **You:** Do we need a full audit trail — can we explain every paisa's history?
-> **Interviewer:** Yes. Regulators will ask "prove where this money came from and where it went." We must be able to answer for any account, for any point in time.
+> **You:** Do we need a full audit trail?
+> **Interviewer:** Yes. Regulators will ask "prove where this money came from and where it went" — for any account, at any point in time.
 >
 > **You:** Multiple currencies?
 > **Interviewer:** Design for it in the data model, but assume one currency (INR) for the walkthrough.
@@ -42,7 +91,7 @@ Let's clarify like a real interview conversation:
 
 **Non-functional requirements:**
 
-- **Correctness over availability.** In CAP terms (the rule that says a distributed system must choose between consistency and availability during a network problem), we choose consistency. Better to reject a payment than to double it.
+- **Correctness over availability.** In CAP terms, we choose consistency. Better to reject a payment than to double it.
 - **Zero money lost, zero money created.** The system-wide sum must always balance.
 - **Full audit trail** — every movement explainable, forever. Regulator-friendly.
 - **Exactly-once money movement** — a retried request must never move money twice.
@@ -52,7 +101,8 @@ Let's clarify like a real interview conversation:
 This flips the usual system design instinct. For a news feed, we happily show slightly stale data to stay fast. For money, "eventually correct" is not correct. Everything in this design follows from that one choice.
 </Callout>
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 Slow arithmetic, step by step.
 
@@ -67,20 +117,21 @@ Slow arithmetic, step by step.
 
 **Ledger rows:**
 
-- Every transaction writes **at least 2 ledger entries** (one debit, one credit — that's the double-entry rule). Real ones often write 3–4 (a fee entry, a tax entry).
+- Every transaction writes **at least 2 ledger entries** (one debit, one credit — the double-entry rule). Real ones often write 3–4 (a fee entry, a tax entry).
 - Ledger rows per day = 60 million × ~2.5 ≈ **150 million rows/day**
 
 **Storage growth — and here's the catch:**
 
-- The ledger is **append-only** (we only add rows, never delete or change them), so it only ever grows.
+- The ledger is **append-only** (rows are only added, never deleted or changed), so it only ever grows.
 - Say each row is ~200 bytes (ids, amount, currency, timestamps).
 - Per day: 150 million × 200 bytes = 30 GB/day
-- Per year: 30 GB × 365 ≈ **~11 TB/year**, forever, and regulators typically require 7–10 years of retention.
-- 11 TB/year of hot, indexed, transactional data will not fit one database machine comfortably for long → we will need **sharding** (splitting data across many database servers) and tiered storage (old entries move to cheaper cold storage, still queryable for audits).
+- Per year: 30 GB × 365 ≈ **~11 TB/year**, forever — and regulators typically require 7–10 years of retention.
+- That won't fit one database machine comfortably for long → we'll need **sharding** plus tiered storage (old entries move to cheaper cold storage, still queryable for audits).
 
-**Reads:** balance checks vastly outnumber payments — people open the app just to look. Expect 10–20× more balance reads than writes. This is why we'll keep a **materialized balance** (a pre-computed, stored copy of the balance) instead of re-adding millions of rows on every check.
+**Reads:** balance checks vastly outnumber payments — expect 10–20× more reads than writes. This is why we keep a **materialized balance** (a pre-computed, stored copy) instead of re-adding millions of rows on every check.
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 Core endpoints:
 
@@ -107,7 +158,7 @@ GET  /wallet/transactions?cursor=xyz&limit=20
      → { items: [...], next_cursor: "abc" }       // cursor pagination, never offset
 ```
 
-**The retry-safe rule** — the most important line in this API: every money-moving request carries an **Idempotency-Key** header (a unique random ID the *client* generates for this one logical action). If the client times out and retries with the **same key**, the server does **not** move money again — it returns the **same response** as the first attempt. Same key → same result, no matter how many retries.
+**The retry-safe rule** — the most important line in this API: every money-moving request carries an **Idempotency-Key** header (a unique random ID the *client* generates for this one logical action). If the client times out and retries with the **same key**, the server does **not** move money again — it returns the **same response** as the first attempt.
 
 <Callout type="info">
 **Jargon check — idempotent.** An operation is idempotent if doing it 5 times has the same effect as doing it once. "Set volume to 7" is idempotent; "turn volume up by 1" is not. Payments must be made idempotent artificially — that's what the key does. Stripe has written publicly about this exact pattern; it's the industry standard.
@@ -115,11 +166,12 @@ GET  /wallet/transactions?cursor=xyz&limit=20
 
 Notice amounts are `amount_minor` — integers in the smallest unit (paise, cents). More on why in the data model.
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 Four tables carry the whole design.
 
-**`accounts`** — one row per money bucket. Not just user wallets! Internal system accounts are accounts too:
+**`accounts`** — one row per money bucket. Not just user wallets — internal system accounts are accounts too:
 
 | Field | Notes |
 |---|---|
@@ -129,7 +181,7 @@ Four tables carry the whole design.
 | currency | `INR` |
 | status | active / frozen |
 
-Internal accounts include things like `bank_settlement` (represents money sitting at our partner bank) and `fees_revenue` (fees we've earned). Why? Because in double-entry, money can never appear from "nowhere" — a top-up isn't "user +500 from thin air," it's "bank_settlement −500, user +500." Every rupee inside the system entered through an account that represents the outside world.
+Internal accounts include `bank_settlement` (money sitting at our partner bank) and `fees_revenue` (fees we've earned). In double-entry, money can never appear from "nowhere" — a top-up isn't "user +500 from thin air," it's "bank_settlement −500, user +500." Every rupee entered through an account that represents the outside world.
 
 **`ledger_entries`** — the heart. **Append-only and immutable** (rows are only ever inserted; no UPDATE, no DELETE, ever):
 
@@ -144,7 +196,7 @@ Internal accounts include things like `bank_settlement` (represents money sittin
 
 **The invariant** (a rule that must always be true): for any one `transaction_id`, the sum of its entries' `amount_minor` is **exactly zero**. Debit −20000 + credit +20000 = 0. Money moves; it is never created or destroyed. This is Luca Pacioli's double-entry bookkeeping — published in 1494, still the backbone of Square's ledger, Uber's LedgerStore, and every bank on earth.
 
-Made a mistake? You never edit the row. You insert a new **reversing transaction** (equal and opposite entries). The notebook keeps both the mistake and the correction — that *is* the audit trail.
+Made a mistake? Never edit the row. Insert a new **reversing transaction** (equal and opposite entries). The notebook keeps both the mistake and the correction — that *is* the audit trail.
 
 **`transactions`** — one row per logical money movement:
 
@@ -172,40 +224,10 @@ The ledger is the **truth**; `balances` is a **cache of the truth**. If they eve
 **Why integers in minor units, never floats?** Floating-point numbers (how computers store decimals) cannot represent most decimal fractions exactly. In most languages, `0.1 + 0.2` equals `0.30000000000000004`. Rounding errors on billions of transactions equal real missing money. So: store ₹200.00 as the integer `20000` paise. Every serious money system does this.
 </Callout>
 
-## 6. High-level design
+</Accordion>
+<Accordion title="Why double-entry beats a single balance column" id="deep-dive-1">
 
-```mermaid
-flowchart LR
-    C[Client app] --> API[API Gateway\nauth + rate limit]
-    API --> WS[Wallet Service]
-    WS --> IDEM[(Idempotency store\nkey to response)]
-    WS --> LDB[(Ledger DB primary\nentries + balances)]
-    LDB --> R1[(Read replica\nhistory + balance reads)]
-    WS --> OB[(Outbox table)]
-    OB --> EV[Event publisher]
-    EV --> N[Notifications]
-    EV --> AN[Analytics + fraud]
-    REC[Reconciliation job\nnightly] --> LDB
-```
-
-Walk one P2P transfer — Ravi sends Meena ₹200:
-
-1. **Client** generates an idempotency key and calls `POST /wallet/transfers` with `amount_minor: 20000`.
-2. **Wallet service** checks the idempotency store: seen this key before? If yes, return the saved response and stop. If no, continue.
-3. Open **one database transaction** (an all-or-nothing group of writes) and inside it:
-   - Insert the `transactions` row (the UNIQUE constraint on `idempotency_key` is the real guard — if a racing duplicate got here first, this insert fails and we return the original result).
-   - Insert two ledger entries: Ravi −20000, Meena +20000. Sum = 0. Invariant holds.
-   - Update both materialized balances — Ravi's with a condition: only if `balance_minor >= 20000`. If not, the whole transaction rolls back with "insufficient balance."
-   - Insert an event row into the **outbox** table (an events-to-publish list stored in the same DB transaction, so "money moved" and "event recorded" succeed or fail together).
-4. Commit. Money has moved atomically — there is no moment where Ravi was debited but Meena wasn't credited.
-5. A background publisher reads the outbox and emits events → Meena gets a notification, analytics and fraud systems get a copy.
-6. Balance reads and history queries go to **read replicas**, keeping the primary free for money movement.
-
-## 7. Deep dives
-
-### 7a. Why double-entry beats a single balance column
-
-The naive design: one `balance` column per user, and payments just overwrite it. Here's why that fails, twice over.
+The naive design: one `balance` column per user, and payments just overwrite it. It fails twice over.
 
 <CompareDiagrams>
 <CompareCol label="Overwrite a balance column — the lost-update bug">
@@ -235,13 +257,14 @@ flowchart TB
 
 Two requests read the same starting balance, each computes a new one, and the second **write silently erases the first** — the classic lost update. Ravi spent ₹600 from ₹500 and the database shows ₹100 with no record of what happened.
 
-And even when it doesn't race, a single column has a second, quieter failure: **no history**. The balance says 100. Why? Who got the money? When? A regulator asks and you have nothing. With a ledger, the balance is *derived* — `balance = SUM(amount_minor) for this account` — and every number is explainable down to the entry. Square's engineering blog describes their ledger the same way: an immutable book of entries, where correcting means appending, never editing. When your data is append-only, entire classes of bugs (lost updates, bad in-place edits, "who changed this?") simply cannot happen.
+Even without the race, a single column has a quieter failure: **no history**. The balance says 100. Why? Who got the money? When? A regulator asks and you have nothing. With a ledger, the balance is *derived* — `balance = SUM(amount_minor) for this account` — and every number is explainable down to the entry. Square's engineering blog describes their ledger the same way: an immutable book of entries, where correcting means appending, never editing. When data is append-only, entire classes of bugs (lost updates, bad in-place edits, "who changed this?") simply cannot happen.
 
 The tradeoff: summing millions of rows on every balance check is slow. Hence the materialized `balances` row — updated in the same DB transaction as the entries, verified against the ledger by a nightly job. Truth in the ledger, speed in the cache.
 
-### 7b. Exactly-once from at-least-once retries
+</Accordion>
+<Accordion title="Exactly-once from at-least-once retries" id="deep-dive-2">
 
-Here's an uncomfortable truth of distributed systems: **exactly-once delivery does not exist over a network.** If the client sends "pay ₹200" and the connection dies before the reply arrives, the client cannot know: did the server do it, or not? It has two options — never retry (risk: payment lost) or retry (risk: payment doubled). Neither is acceptable for money.
+An uncomfortable truth of distributed systems: **exactly-once delivery does not exist over a network.** If the client sends "pay ₹200" and the connection dies before the reply arrives, the client cannot know whether the server did it. Its options — never retry (payment lost) or retry (payment doubled) — are both unacceptable for money.
 
 The industry answer: **exactly-once = at-least-once + deduplication.** Retry freely; make the server recognize repeats.
 
@@ -270,9 +293,10 @@ Details that matter in practice:
 - **Store the response** with the key, so a retry returns the *original* result (including the same `transaction_id`), not a fresh error.
 - **In-flight retries:** if attempt 2 arrives while attempt 1 is still processing, return `409 Conflict` or wait briefly — don't start a second execution.
 - **Key scope and lifetime:** keys are per-client-action; keep them for at least 24–48 hours (Stripe's public docs describe a similar window).
-- **Same trick everywhere:** duplicate top-up webhooks from the bank, replayed queue messages, double-tapped buttons — all defeated by the same dedupe.
+- **Same trick everywhere:** duplicate top-up webhooks, replayed queue messages, double-tapped buttons — all defeated by the same dedupe.
 
-### 7c. Concurrency — no negative balances, no deadlocks
+</Accordion>
+<Accordion title="Concurrency — no negative balances, no deadlocks" id="deep-dive-3">
 
 Two payments from the same account at the same instant must not overdraw it. Two safe patterns:
 
@@ -286,11 +310,11 @@ WHERE account_id = 'ravi'
   AND balance_minor >= 20000;
 ```
 
-If zero rows were updated, the balance was insufficient (or a concurrent write got there first) — roll back the whole DB transaction, no entries written. The check and the deduction cannot be separated, so the race in diagram 7a is impossible.
+If zero rows were updated, the balance was insufficient (or a concurrent write got there first) — roll back the whole DB transaction, no entries written. The check and the deduction cannot be separated, so the lost-update race is impossible.
 
 **Pattern 2 — row lock (pessimistic).** `SELECT ... FOR UPDATE` on the balance row locks it; concurrent transactions on the same account queue up and run one at a time. Simpler to reason about, but a hot account becomes a waiting line.
 
-**The transfer deadlock trap.** A transfer touches *two* rows. Suppose transaction 1 is "Ravi → Meena" and locks Ravi first; transaction 2 is "Meena → Ravi" and locks Meena first. Now each waits for the other's lock forever — a **deadlock** (two transactions each holding what the other needs). The fix is boring and beautiful: **always lock rows in a fixed global order**, e.g. lowest `account_id` first, regardless of who is sender or receiver. Both transactions then try to grab the same first lock, one wins, one waits, nobody deadlocks.
+**The transfer deadlock trap.** A transfer touches *two* rows. Suppose transaction 1 is "Ravi → Meena" and locks Ravi first; transaction 2 is "Meena → Ravi" and locks Meena first. Each waits for the other's lock forever — a **deadlock**. The fix is boring and beautiful: **always lock rows in a fixed global order**, e.g. lowest `account_id` first, regardless of who is sender or receiver. Both transactions then try to grab the same first lock, one wins, one waits, nobody deadlocks.
 
 ```mermaid
 sequenceDiagram
@@ -306,30 +330,33 @@ sequenceDiagram
     Note over T1,T2: serialized, never deadlocked
 ```
 
-### 7d. Hot accounts and scale
+</Accordion>
+<Accordion title="Hot accounts and scale" id="deep-dive-4">
 
-One database eventually can't take 5,000 TPS plus 11 TB/year. We **shard by account_id** — each account's entries and balance live on one shard, so a normal payment where both accounts share a shard stays a simple local ACID transaction. Route transfers so that... wait, we can't: sender and receiver often land on *different* shards. Cross-shard transfers need a **saga** — the transaction becomes two steps with a `pending` state: debit-and-hold on the sender's shard, credit on the receiver's shard, then mark completed; if the credit fails, append a reversing entry to release the hold. (Uber's public LedgerStore posts describe managing exactly this kind of partitioned, immutable ledger at scale.)
+One database eventually can't take 5,000 TPS plus 11 TB/year. We **shard by account_id** — each account's entries and balance live on one shard, so a payment where both accounts share a shard stays a simple local ACID transaction. But sender and receiver often land on *different* shards. Cross-shard transfers need a **saga** — two steps with a `pending` state: debit-and-hold on the sender's shard, credit on the receiver's shard, then mark completed; if the credit fails, append a reversing entry to release the hold. (Uber's public LedgerStore posts describe managing exactly this kind of partitioned, immutable ledger at scale.)
 
-Then there's the **hot account problem**. Sharding spreads *accounts*, but one giant merchant — say a food-delivery company receiving 1,000 credits/sec during dinner — is a single row on a single shard. Every credit wants to lock or conditionally update that same balance row. The row becomes a queue; the merchant's shard melts. Two standard fixes:
+Then there's the **hot account problem**. Sharding spreads *accounts*, but one giant merchant — say a food-delivery company receiving 1,000 credits/sec during dinner — is a single row on a single shard. Every credit wants to lock or conditionally update that same balance row; the row becomes a queue and the shard melts. Two standard fixes:
 
-- **Sub-accounts:** split the merchant into N internal sub-accounts (`zomato_01` … `zomato_50`); each credit picks one at random, so lock contention divides by N. The merchant's displayed balance = sum of sub-accounts. Works because credits (unlike debits) don't need a balance check — you can always add money.
-- **Buffered aggregation:** don't touch the balance row per credit at all. Append ledger entries immediately (appends don't contend — no shared row), and let a background job fold them into the materialized balance every few seconds. The merchant sees a balance that's seconds stale. For a business account receiving thousands of payments a minute, that's a fine trade; for a user about to spend, it isn't — so we only buffer credits on designated hot accounts.
+- **Sub-accounts:** split the merchant into N internal sub-accounts (`zomato_01` … `zomato_50`); each credit picks one at random, so lock contention divides by N. The displayed balance = sum of sub-accounts. Works because credits (unlike debits) don't need a balance check — you can always add money.
+- **Buffered aggregation:** don't touch the balance row per credit at all. Append ledger entries immediately (appends don't contend — no shared row), and let a background job fold them into the materialized balance every few seconds. The merchant sees a balance that's seconds stale — fine for a business receiving thousands of payments a minute, not fine for a user about to spend. So we only buffer credits on designated hot accounts.
 
 Note the asymmetry: **debits must be strict** (never overdraw → synchronous check), **credits can be lazy** (adding money can't violate the invariant). Exploiting that asymmetry is most of hot-account engineering.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
-- **Crash between debit and credit.** Impossible within one shard — both entries, both balance updates, and the outbox row live in **one atomic DB transaction**; the database commits all or none. Across shards, the saga's `pending` state is the safety net: a recovery job scans old pending transactions and either completes the credit or appends a reversing entry. Money is never half-moved silently; it's either fully moved, fully reversed, or visibly parked in `pending`.
+- **Crash between debit and credit.** Impossible within one shard — both entries, both balance updates, and the outbox row live in **one atomic DB transaction**. Across shards, the saga's `pending` state is the safety net: a recovery job scans old pending transactions and either completes the credit or appends a reversing entry. Money is never half-moved silently; it's fully moved, fully reversed, or visibly parked in `pending`.
 - **Duplicate top-up webhook.** The bank's callback arrives twice (their retries are at-least-once too). The bank's transaction reference is our idempotency key for top-ups; the UNIQUE constraint absorbs the duplicate. Credited once.
-- **Materialized balance drifts from the ledger.** A bug, a bad deploy, a partial failure — the cached balance disagrees with `SUM(entries)`. The ledger is truth: rebuild the balance from entries. A **nightly trial-balance job** (an old accounting ritual: re-add the whole notebook) checks two things: every transaction sums to zero, and every cached balance equals its entry sum. Any mismatch pages a human before customers notice.
+- **Materialized balance drifts from the ledger.** A bug, a bad deploy, a partial failure. The ledger is truth: rebuild the balance from entries. A **nightly trial-balance job** (an old accounting ritual: re-add the whole notebook) checks that every transaction sums to zero and every cached balance equals its entry sum. Any mismatch pages a human before customers notice.
 - **Clock and ordering issues.** Server clocks skew; two entries can carry timestamps in the "wrong" order. Never order money by wall-clock time — use monotonically increasing entry ids / sequence numbers per account. Timestamps are for humans; sequence is for correctness.
-- **Reconciliation mismatch with the bank.** Every night we compare our `bank_settlement` account against the bank's/PSP's actual statement. If ₹1,00,000 flowed per our ledger but the bank says ₹99,500, we do **not** quietly edit anything — the mismatch goes to an **investigation queue**, a human traces it (a failed payout we recorded as sent? a bank-side reversal we never heard about?), and the fix is an explicit, labelled **adjustment entry** — append-only to the very end. The audit trail shows the error, the investigation, and the correction.
+- **Reconciliation mismatch with the bank.** Every night we compare our `bank_settlement` account against the bank's/PSP's actual statement. If they disagree, we do **not** quietly edit anything — the mismatch goes to an **investigation queue**, a human traces it, and the fix is an explicit, labelled **adjustment entry** — append-only to the very end. The audit trail shows the error, the investigation, and the correction.
 
 <Callout type="success">
 A useful mindset: in this system, failures are allowed to make money **pending** or **visibly inconsistent-and-flagged**. They are never allowed to make money silently wrong. Every mechanism above exists to convert "silent" into "visible."
 </Callout>
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 | Decision | Option A | Option B | Our pick and why |
 |---|---|---|---|
@@ -341,7 +368,8 @@ A useful mindset: in this system, failures are allowed to make money **pending**
 
 The theme, as always: there's no free correctness. Every guarantee (zero-sum, no-negative, exactly-once) is paid for in latency, locks, or complexity — the skill is spending only where the invariant demands it.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 - **Money = append-only double-entry ledger.** Every movement is ≥2 entries summing to zero; corrections are new reversing entries; nothing is ever updated or deleted.
 - **Balance = SUM of your entries**, served fast from a materialized row that's updated transactionally and re-verified nightly.
@@ -368,18 +396,22 @@ flowchart TB
     REC[Bank reconciliation] --> IQ[Investigation queue\nadjustment entries]
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 What interviewers actually probe on in a wallet question:
 
-- **The float trap.** Someone writes `balance: 99.99` and the interviewer pounces. Answer before they ask: *"All amounts are integers in minor units — paise or cents — because floats can't represent decimals exactly and rounding errors are lost money."* This one sentence signals you've touched real money systems.
-- **Idempotency mechanics, not just the word.** Don't stop at "I'd use idempotency keys." Explain *where* it's enforced (UNIQUE constraint in the DB, not an app-level check — races beat app checks), *what* a retry returns (the stored original response), and *why* it exists (exactly-once doesn't exist on a network; you build it from at-least-once + dedupe).
+- **The float trap.** Someone writes `balance: 99.99` and the interviewer pounces. Answer before they ask: *"All amounts are integers in minor units — paise or cents — because floats can't represent decimals exactly and rounding errors are lost money."* One sentence that signals you've touched real money systems.
+- **Idempotency mechanics, not just the word.** Explain *where* it's enforced (UNIQUE constraint in the DB, not an app-level check — races beat app checks), *what* a retry returns (the stored original response), and *why* it exists (exactly-once doesn't exist on a network; you build it from at-least-once + dedupe).
 - **The zero-sum invariant.** Say it explicitly: entries of one transaction sum to zero; money moves between accounts and never appears or disappears; even top-ups debit an internal `bank_settlement` account. Naming Pacioli's 500-year-old double-entry idea, or Square's/Uber's public ledger write-ups, shows depth.
 - **Negative balance under concurrency.** They *will* ask "two ₹400 spends on a ₹500 balance at the same millisecond." Have the conditional `UPDATE ... WHERE balance >= amount` ready, mention `SELECT FOR UPDATE` as the alternative, and volunteer the deadlock fix for transfers: lock accounts in a fixed id order.
 - **Audit and regulation.** Mention append-only entries, reversing corrections, the trial-balance job, and reconciliation with the bank. Interviewers at fintechs care about "can you explain this balance to an auditor" as much as TPS.
 - **Cross-shard transfers.** The senior-level follow-up. Show you know a single-shard transfer is one ACID transaction, and a cross-shard one becomes a saga with a `pending` hold and reversing entries on failure — and that you'd delay sharding as long as one database honestly holds.
 
 > One-line summary if you're asked to wrap up: *"It's a 500-year-old notebook with a UNIQUE constraint on it — append-only double-entry gives correctness and audit, idempotency keys give exactly-once on a retrying network, and everything else is caching and sharding around those two ideas."*
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

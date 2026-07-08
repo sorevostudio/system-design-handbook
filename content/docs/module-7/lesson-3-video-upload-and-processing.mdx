@@ -5,40 +5,31 @@ description: A book printed in every size and language — chunked uploads, tran
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  Video systems accept giant files **in small chunks**, then **transcode**
+  each video — convert it into many qualities and formats, cut into
+  few-second segments — so any device on any network can start playing it
+  in under a second.
+</Callout>
 
-Video systems accept giant files **in small chunks**, then **transcode**
-each video — convert it into many qualities and formats, cut into
-few-second segments — so any device on any network can start playing it in
-under a second.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
-Imagine an author finishes a **900-page handwritten manuscript** and brings
-it to a publisher.
+Imagine an author finishes a **900-page handwritten manuscript**. It's
+too heavy to mail in one go, so she posts it **one bundle of 50 pages at
+a time**. If bundle 12 gets lost in the post, she re-sends *only bundle
+12* — not the whole book. The publisher collects bundles in any order and
+assembles them at the end.
 
-First problem: **getting it there.** The manuscript is too heavy to carry
-in one trip, and the author lives far away. So she mails it **one bundle of
-50 pages at a time**. If bundle 12 gets lost in the post, she re-sends
-*only bundle 12* — not the whole book. The publisher collects bundles in
-any order and assembles them at the end.
-
-Second problem: **one manuscript fits nobody.** Readers are all different:
-
-- Some want a big hardcover with large print.
-- Some want a small paperback for the train.
-- Some want a pocket edition that fits anywhere.
-- Some read in Hindi, some in Tamil, some in English.
-- Some are blind and need the audiobook.
-
-So the publisher's workshop takes the ONE manuscript and produces **many
-editions** — every size, every language. And cleverly, they don't print
-each edition as one glued block: they print it **chapter by chapter**, so a
-reader can start reading chapter 1 while chapter 30 is still on the press —
-and a train reader who suddenly gets a proper desk can switch from the
-pocket edition to the hardcover **at the exact chapter she reached**.
+Second problem: **one manuscript fits nobody.** Readers want a
+large-print hardcover, a small paperback for the train, a pocket edition,
+Hindi or Tamil or English, or the audiobook. So the publisher's workshop
+takes the ONE manuscript and produces **many editions** — every size,
+every language. And cleverly, they print each edition **chapter by
+chapter**, so a reader can start chapter 1 while chapter 30 is still on
+the press — and switch from the pocket edition to the hardcover **at the
+exact chapter she reached**.
 
 - Mailing bundles = **chunked upload** (send a big file in resumable
   pieces).
@@ -50,9 +41,7 @@ pocket edition to the hardcover **at the exact chapter she reached**.
 **Video systems are a publishing house: receive the manuscript in bundles,
 print every edition, ship it chapter by chapter.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Video is just "image upload, but bigger," right? No — it's a different
 beast, and the vocabulary shows why:
@@ -79,9 +68,39 @@ transcode a few slices *at the same time*, and the results are stitched.
 That's how a platform can make a long video watchable within minutes of
 upload instead of many hours.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+```mermaid
+flowchart TB
+    U[Creator uploads video] -->|chunks, resumable| OS[Object Store\nraw originals]
+    OS --> Q[Job Queue]
+    Q --> S[Splitter\ncuts video into time slices]
+    S --> W1[Worker 1\ntranscodes slices]
+    S --> W2[Worker 2\ntranscodes slices]
+    S --> W3[Worker N\ntranscodes slices]
+    W1 --> A[Assembler\nstitches and segments]
+    W2 --> A
+    W3 --> A
+    A --> OUT[Object Store\n1080p 720p 480p segments\nplus manifest and thumbnails]
+    A --> DB[(Metadata DB\nstatus, qualities, keys)]
+    OUT --> CDN[CDN\nnext lesson]
+    CDN --> V[Viewer's player\npicks quality per segment]
+```
+
+<Callout title="Good to know">
+  Read the diagram top to bottom: one raw file in, a fan-out of parallel
+  workers in the middle, and a whole *family* of files out — every
+  quality, every segment, one manifest.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Why can't we just store the uploaded video file and let people download it?
 
@@ -104,34 +123,8 @@ Why can't we just store the uploaded video file and let people download it?
   upload day would take your whole app down — so it *must* live in its own
   worker fleet behind a queue (Module 6).
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-```mermaid
-flowchart TB
-    U[Creator uploads video] -->|chunks, resumable| OS[Object Store\nraw originals]
-    OS --> Q[Job Queue]
-    Q --> S[Splitter\ncuts video into time slices]
-    S --> W1[Worker 1\ntranscodes slices]
-    S --> W2[Worker 2\ntranscodes slices]
-    S --> W3[Worker N\ntranscodes slices]
-    W1 --> A[Assembler\nstitches and segments]
-    W2 --> A
-    W3 --> A
-    A --> OUT[Object Store\n1080p 720p 480p segments\nplus manifest and thumbnails]
-    A --> DB[(Metadata DB\nstatus, qualities, keys)]
-    OUT --> CDN[CDN\nnext lesson]
-    CDN --> V[Viewer's player\npicks quality per segment]
-```
-
-Read it top to bottom: one raw file in, a fan-out of parallel workers in
-the middle, and a whole *family* of files out — every quality, every
-segment, one manifest.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: a YouTube-style upload" id="flow">
 
 A YouTube-style upload, start to finish:
 
@@ -170,9 +163,8 @@ A YouTube-style upload, start to finish:
   and keeps playing instead of freezing. Quality degrades; playback
   survives.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: YouTube" id="company-example">
 
 **YouTube** receives hundreds of hours of video every minute — a number
 Google has cited publicly for years. Each upload is transcoded into a
@@ -195,9 +187,8 @@ The takeaway: at every scale, the shape is the same — **chunked in,
 parallel transcode, segmented out.** YouTube just runs it on custom
 silicon.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Single-shot uploads for big files.** A 2 GB upload as one request
   will fail on real-world networks and restart from zero. Always chunk,
@@ -222,9 +213,8 @@ silicon.
   stored separately so one audio file pairs with many video qualities).
   Teams testing with muted clips discover this embarrassingly late.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** a handful of uploads a day. One worker machine running
 FFmpeg (the standard open-source transcoding tool) pulled from a queue is
@@ -255,9 +245,8 @@ original's size, forever.
 - **Regional processing.** Creators upload to a nearby region to keep
   chunk uploads fast, and processing runs where compute is cheapest.
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **More qualities vs storage and CPU cost.** Every rung on the quality
   ladder improves someone's experience and permanently increases storage
@@ -277,9 +266,8 @@ original's size, forever.
   a system you operate at 3 AM. Start managed, build when the bill says
   so.
 
-## 11. Interview answer version
-
-<a id="interview" />
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 If an interviewer asks, *"Design video upload and processing for a
 YouTube-like platform"* — here's a clean, spoken answer:
@@ -305,9 +293,8 @@ Interviewers are listening for: **resumable chunked upload, asynchronous
 parallel transcoding, adaptive bitrate with segments and a manifest, and
 cost awareness** — video questions are secretly cost questions.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design (on paper) the video pipeline for an **online course platform**
 where teachers upload 30–60 minute lectures:
@@ -326,7 +313,10 @@ where teachers upload 30–60 minute lectures:
 There's no single correct answer — the goal is to practice thinking in
 **chunks, ladders, segments, and cost**.
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -339,16 +329,15 @@ tunnel. That's every video platform on Earth, in one sentence.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the publishing house story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the pipeline Mermaid diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The publishing house, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="CDN Delivery and Metadata — how Netflix gets those segments to your screen from around the corner."
+    title="Next: CDN Delivery and Metadata →"
+    description="How Netflix gets those segments to your screen from around the corner."
     href="/docs/module-7/lesson-4-cdn-delivery-and-metadata"
   />
 </Cards>

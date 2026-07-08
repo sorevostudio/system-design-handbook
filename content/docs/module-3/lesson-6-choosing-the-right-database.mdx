@@ -5,13 +5,13 @@ description: Fridge, spice rack, bookshelf — matching PostgreSQL, MySQL, Mongo
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  There is no "best database" — there are seven famous tools, each shaped
+  for a different **access pattern**, and choosing well means matching the
+  tool to how your data will actually be written and read.
+</Callout>
 
-There is no "best database" — there are seven famous tools, each shaped
-for a different **access pattern**, and choosing well means matching the
-tool to how your data will actually be written and read.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
@@ -20,8 +20,7 @@ in just one kind of container.**
 
 - **The steel dabba set** — neat, labelled, uniform containers for dal,
   rice, atta. Everything organized, everything findable, rules followed.
-- **The fridge** — for things you need *fresh and fast*, right now. Milk
-  doesn't live in the storeroom; the walk is too long and it would spoil.
+- **The fridge** — for things you need *fresh and fast*, right now.
 - **The big storeroom shelf** — huge sacks of rice and wheat. Not fancy,
   but it holds *enormous* amounts, and you mostly just add more sacks.
 - **The spice rack next to the stove** — tiny amounts, grabbed dozens of
@@ -30,9 +29,8 @@ in just one kind of container.**
   paneer?", you don't open every container; you search the notebook.
 
 Now imagine a family that stored *everything* in the fridge: sacks of
-rice (doesn't fit), the recipe notebook (why?), the steel dabbas (wasted
-cold space). Or a family with *only* dabbas: warm milk spoiling in a
-dabba, no way to search recipes.
+rice (doesn't fit), the recipe notebook (why?). Or a family with *only*
+dabbas: warm milk spoiling, no way to search recipes.
 
 **Silly in a kitchen — yet apps do this daily**, when they force every
 kind of data into whichever database the team already knew.
@@ -51,9 +49,7 @@ The seven databases in this lesson are kitchen containers:
 - **Elasticsearch** — the indexed recipe notebook: exists purely so you
   can *search*.
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 Each database, its family, and its home ground:
 
@@ -74,16 +70,41 @@ Jargon, immediately explained:
   lost on restart unless snapshotted — hence: cache, not vault.
 - **Managed** (DynamoDB) — the cloud provider runs the machines,
   replication, and sharding; you call an API and pay per use. You trade
-  control (and sometimes cost at huge volume) for freedom from
-  operations.
+  control (and sometimes cost at huge volume) for freedom from operations.
 - **Full-text search** (Elasticsearch) — regular databases match values
   exactly or by prefix; a search engine breaks text into words, builds an
   index from each word to every document containing it (an **inverted
   index** — the recipe notebook), and ranks results by relevance.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+One e-commerce app using four stores, each for what it's shaped for:
+
+```mermaid
+flowchart TB
+    U[User request] --> API[Backend API]
+    API --> PG[(PostgreSQL:\nusers, orders, payments\nthe source of truth)]
+    API --> RD[(Redis:\nsessions, cart cache\nsub-millisecond reads)]
+    API --> ES[(Elasticsearch:\nproduct search bar\ntypo-tolerant, ranked)]
+    API --> CA[(Cassandra:\nclickstream events\nflood of writes)]
+    PG -- sync product changes --> ES
+```
+
+<Callout title="Good to know">
+  Note the arrow from PostgreSQL to Elasticsearch: search indexes are
+  **derived data**, continuously fed from the source of truth — if
+  Elasticsearch is lost, it's rebuilt from Postgres, never the other way
+  around.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Why seven tools instead of one perfect database? Because Lessons 1–5 were
 a tour of **tradeoffs that cannot all be won at once**: strict schemas vs
@@ -105,30 +126,8 @@ term): one product, several stores, each doing the job it was shaped
 for — like one kitchen with dabbas, a fridge, a storeroom, and a spice
 rack.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-One e-commerce app using four stores, each for what it's shaped for:
-
-```mermaid
-flowchart TB
-    U[User request] --> API[Backend API]
-    API --> PG[(PostgreSQL:\nusers, orders, payments\nthe source of truth)]
-    API --> RD[(Redis:\nsessions, cart cache\nsub-millisecond reads)]
-    API --> ES[(Elasticsearch:\nproduct search bar\ntypo-tolerant, ranked)]
-    API --> CA[(Cassandra:\nclickstream events\nflood of writes)]
-    PG -- sync product changes --> ES
-```
-
-Note the arrow from PostgreSQL to Elasticsearch: search indexes are
-**derived data**, continuously fed from the source of truth — if
-Elasticsearch is lost, it's rebuilt from Postgres, never the other way
-around.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: one shopper, four databases" id="flow">
 
 One user shopping — watch each request land on the right container:
 
@@ -153,9 +152,8 @@ One user shopping — watch each request land on the right container:
 One user journey, four databases — and swapping any two of them would
 make something slow, fragile, or both.
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: Discord" id="company-example">
 
 **Discord** has publicly blogged its message-storage journey — a
 textbook case of shape-matching at scale. They started on **MongoDB**,
@@ -174,9 +172,8 @@ wasn't a mistake at small scale — and even famous companies re-choose;
 your first pick is not a life sentence, though migrations are expensive
 enough to make good early defaults worth having.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **Choosing by hype instead of access pattern.** "Netflix uses Cassandra,
   so we should" — Netflix has planet-scale write volume; your 5,000-user
@@ -201,9 +198,8 @@ enough to make good early defaults worth having.
   is *your* job — stale caches and missing search results are the
   classic bugs of polyglot systems.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** One PostgreSQL (or MySQL) database. Sessions in it, search
 with SQL `LIKE` queries, events in a plain table. Boring, correct, free.
@@ -224,9 +220,8 @@ sync pipelines, per-store monitoring and backups, and one clear answer —
 written down — to the question "which store is the source of truth for
 each piece of data?"
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Query flexibility vs scale-out simplicity.** Postgres/MySQL answer
   any question but make you work to scale writes; Cassandra/DynamoDB
@@ -244,12 +239,8 @@ each piece of data?"
   a theoretically better one they'll misconfigure. Boring technology is
   a legitimate engineering strategy.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How do you choose a database for a new
-system?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "I start from access patterns, not products: what's the read/write
 > ratio, does the data have fixed or varying shape, do I need
@@ -271,9 +262,8 @@ Interviewers are listening for: do you decide from **access patterns and
 tradeoffs**, default to **boring relational**, and treat extra databases
 as **costs to justify**, not badges to collect?
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 You're designing the storage for a Swiggy-like food delivery app. Here
 are six pieces of data — assign each to one of the seven databases from
@@ -291,7 +281,10 @@ Then the twist: **which single database could serve ALL six acceptably at
 10,000 users?** (Hint: it's relational, and this question is the whole
 lesson.)
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -306,16 +299,15 @@ matched to contents.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the kitchen containers story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="See the four-database e-commerce diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The kitchen containers, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Module 4: Caching — the spice rack, in full depth."
+    title="Next: Module 4 — Caching →"
+    description="The spice rack, in full depth."
     href="/docs/module-4"
   />
 </Cards>

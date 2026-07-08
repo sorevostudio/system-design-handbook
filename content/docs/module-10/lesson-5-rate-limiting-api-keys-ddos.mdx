@@ -5,54 +5,49 @@ description: Wristbands, a lifeguard counting heads, and what happens when ten t
 
 <a id="top" />
 
-## 1. One-line idea
+<Callout title="In one line">
+  **API keys** identify *which app* is calling you, **rate limiting** caps
+  *how often* anyone may call, and **DDoS protection** absorbs floods of
+  fake traffic far from your servers — **three layers with one shared
+  goal: keep the service alive and fair for real users.**
+</Callout>
 
-**API keys** identify *which app* is calling you, **rate limiting** caps
-*how often* anyone may call, and **DDoS protection** absorbs floods of
-fake traffic far from your servers — three layers with one shared goal:
-keep the service alive and fair for real users.
-
-## 2. Class 2 explanation
+## The story
 
 <a id="simple" />
 
 Picture a popular water park on a hot Sunday.
 
 **The wristband (API key).** At the entrance, every visitor gets a
-wristband with a number on it. It doesn't say much about *you* — it says
-*which ticket booked you in*: single-day pass, school group, VIP. From now
-on, everything you do in the park is tagged: "wristband #2041 went on the
-big slide 30 times today." If one wristband causes trouble, the park can
-cancel exactly that band without closing the park.
+numbered wristband. It doesn't say much about *you* — it says *which
+ticket booked you in*: single-day pass, school group, VIP. Everything you
+do is tagged: "wristband #2041 went on the big slide 30 times today." If
+one wristband causes trouble, the park cancels exactly that band without
+closing the park.
 
 **The lifeguard counting heads (rate limiting).** At the top of the big
-slide stands a lifeguard with one rule: **10 people per minute, no
-exceptions.** Not because the park is unfriendly — because that's what the
-slide can safely handle. When person #11 arrives within the same minute,
-the lifeguard says: *"Wait 20 seconds, then go."* Nobody drowns, the slide
-never jams, and one hyper-excited kid running up 50 times can't hog it —
-his wristband gets counted like everyone else's.
+slide, a lifeguard enforces one rule: **10 people per minute, no
+exceptions** — because that's what the slide can safely handle. Person
+#11 within the same minute hears: *"Wait 20 seconds, then go."* Nobody
+drowns, the slide never jams, and one hyper-excited kid running up 50
+times can't hog it.
 
 **The gate flood (DDoS).** Now the nightmare. A rival park hires ten
 thousand people to show up at once — not to swim, just to **stand in the
 entrance queue** so real families can't get in. Every fake visitor looks
-individually normal; there are just impossibly many of them. The ticket
-counters overwhelm, the parking lot jams, and the park is effectively
-closed *while being technically open*.
+individually normal; there are just impossibly many of them. The park is
+effectively closed *while being technically open*.
 
-The lifeguard at the slide can't fix this — the flood never reaches the
-slide. The defense must happen **far from the park**: checkpoints out on
-the highways, spotting and turning back busloads of fake visitors before
-they reach the neighborhood, so the road to the gate stays clear for real
-families.
+The lifeguard can't fix this — the flood never reaches the slide. The
+defense must happen **far from the park**: checkpoints out on the
+highways, turning back busloads of fake visitors before they reach the
+neighborhood, so the road to the gate stays clear for real families.
 
 **Wristband = who's calling. Lifeguard = how fast anyone may call.
 Highway checkpoints = surviving a flood of fakes. A safe park needs all
 three.**
 
-## 3. Real software meaning
-
-<a id="real-software" />
+## In real software
 
 | Water park piece | Software piece | What it does |
 |---|---|---|
@@ -76,13 +71,41 @@ The three classic rate-limit counting methods, in one line each:
 
 One distinction worth its own sentence: an API key says *which app* is
 calling (identification, like a name tag); it is **not** authentication
-of a *user* and carries no proof of who holds it — anyone who copies the
-key *is* the key. That's why keys must be treated like passwords: kept
-server-side, never shipped in frontend code, and rotated if leaked.
+of a *user* — anyone who copies the key *is* the key. That's why keys
+must be treated like passwords: kept server-side, never shipped in
+frontend code, and rotated if leaked.
 
-## 4. Why this exists
+## The diagram
 
-<a id="why" />
+<a id="diagram" />
+
+Layers of defense, outermost first — notice how little bad traffic should
+ever reach your actual servers:
+
+```mermaid
+flowchart TB
+    Bots[Botnet flood:\n50k fake clients] --> Edge
+    Real[Real users\nand API partners] --> Edge
+    Edge[Edge network / CDN:\nabsorbs floods,\nfilters obvious fakes] -- most attack traffic\ndropped here --> X[Dropped]
+    Edge -- clean traffic --> RL{Rate limiter:\ncheck this key or IP\nagainst its allowance}
+    RL -- over the limit --> R429[429 Too Many Requests\nplus Retry-After header]
+    RL -- within limit --> Auth[AuthN and AuthZ\nfrom Lessons 1 and 2]
+    Auth --> App[Your app servers:\nprotected, boring,\nhappily serving real users]
+```
+
+<Callout title="Good to know">
+  Reading it bottom-up is the design insight: your app servers should be
+  the **calmest** place in the system. Every layer above exists to make
+  sure only legitimate, reasonably-paced, identified traffic ever gets
+  there.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Why this exists" id="why">
 
 Because every server has a finite capacity, and without limits, capacity
 goes to whoever asks loudest:
@@ -108,32 +131,8 @@ goes to whoever asks loudest:
 Without these layers, your uptime is decided by your least competent
 integration partner and your most motivated enemy.
 
-## 5. Simple diagram
-
-<a id="diagram" />
-
-Layers of defense, outermost first — notice how little bad traffic should
-ever reach your actual servers:
-
-```mermaid
-flowchart TB
-    Bots[Botnet flood:\n50k fake clients] --> Edge
-    Real[Real users\nand API partners] --> Edge
-    Edge[Edge network / CDN:\nabsorbs floods,\nfilters obvious fakes] -- most attack traffic\ndropped here --> X[Dropped]
-    Edge -- clean traffic --> RL{Rate limiter:\ncheck this key or IP\nagainst its allowance}
-    RL -- over the limit --> R429[429 Too Many Requests\nplus Retry-After header]
-    RL -- within limit --> Auth[AuthN and AuthZ\nfrom Lessons 1 and 2]
-    Auth --> App[Your app servers:\nprotected, boring,\nhappily serving real users]
-```
-
-Reading it bottom-up is the design insight: your app servers should be
-the **calmest** place in the system. Every layer above exists to make
-sure only legitimate, reasonably-paced, identified traffic ever gets
-there.
-
-## 6. Step-by-step flow
-
-<a id="flow" />
+</Accordion>
+<Accordion title="Step by step: a weather API's good day and bad day" id="flow">
 
 A weather-data API on a normal day — and then on a bad one:
 
@@ -166,9 +165,8 @@ A weather-data API on a normal day — and then on a bad one:
    temporarily raising the challenge level site-wide. Degraded service —
    slower, more CAPTCHAs — but alive. **Alive is the win condition.**
 
-## 7. Real company example
-
-<a id="company-example" />
+</Accordion>
+<Accordion title="Real company example: GitHub and Cloudflare" id="company-example">
 
 **GitHub's public API** shows the whole toolkit in public documentation:
 unauthenticated calls get a small allowance (60 requests/hour per IP),
@@ -190,9 +188,8 @@ The pattern to steal: publish your limits, label your responses, be
 generous to identified callers and stingy to anonymous ones — and rent a
 bigger wall than you could ever build.
 
-## 8. Common mistakes
-
-<a id="mistakes" />
+</Accordion>
+<Accordion title="Common mistakes" id="mistakes">
 
 - **No rate limit on login and OTP endpoints.** The single worst
   omission: unlimited login attempts means unlimited password guessing.
@@ -218,9 +215,8 @@ bigger wall than you could ever build.
   post looks like an attack to a dumb limiter. Plan an override path
   before you rate-limit your own best day into the ground.
 
-## 9. Scaling problem
-
-<a id="scaling" />
+</Accordion>
+<Accordion title="From 100 users to 1 million" id="scaling">
 
 **100 users:** A rate-limit middleware in your web framework, counters in
 the app's memory, one sensible default (say 100/minute per IP) plus a
@@ -247,9 +243,8 @@ question stops being "can we block bad traffic?" and becomes **"how
 gracefully can we shed load while protecting the traffic that matters
 most?"**
 
-## 10. Tradeoffs
-
-<a id="tradeoffs" />
+</Accordion>
+<Accordion title="Tradeoffs" id="tradeoffs">
 
 - **Strictness vs friendliness.** Tight limits stop abuse and also break
   enthusiastic real integrations. Every limit is a small negotiation with
@@ -269,12 +264,8 @@ most?"**
   cheap — but the honest comparison is against the price of your worst
   day offline, including the customers who never came back.
 
-## 11. Interview answer version
-
-<a id="interview" />
-
-If an interviewer asked, *"How would you protect a public API from abuse
-and DDoS?"* — here's a clean, spoken answer:
+</Accordion>
+<Accordion title="Interview answer (say it out loud)" id="interview">
 
 > "Three layers. First, identification: every caller gets an API key, so
 > traffic is attributable — that enables per-caller quotas, billing
@@ -299,9 +290,8 @@ Interviewers are listening for: **layering** (edge → limiter → app), the
 strictness on **auth endpoints**, and the honesty that volumetric DDoS is
 solved by **someone else's giant network**, not your code.
 
-## 12. Mini assignment
-
-<a id="assignment" />
+</Accordion>
+<Accordion title="Mini assignment" id="assignment">
 
 Design the limits for a small food-delivery API on paper:
 
@@ -316,7 +306,10 @@ Design the limits for a small food-delivery API on paper:
    Which of your limits misfires first, and what's your pre-planned
    override so you don't rate-limit your own success?
 
-## 13. Final memory hook
+</Accordion>
+</Accordions>
+
+## Remember this
 
 <a id="memory-hook" />
 
@@ -330,16 +323,15 @@ thousand fake visitors to your door.
 
 ---
 
-### What do you want next?
+### What next?
 
 <Cards>
-  <Card title="① More simple explanation" description="Re-read the water park story." href="#simple" />
-  <Card title="② Deeper engineering version" description="Jump to the scaling walkthrough (100 → 1M users)." href="#scaling" />
-  <Card title="③ Interview version" description="See the clean, spoken interview answer." href="#interview" />
-  <Card title="④ Diagram only" description="Just look at the defense-layers diagram again." href="#diagram" />
+  <Card title="Re-read the story" description="The water park, one more time." href="#simple" />
+  <Card title="Go deeper" description="The 100 → 1M users walkthrough." href="#scaling" />
+  <Card title="Interview version" description="The clean, spoken answer." href="#interview" />
   <Card
-    title="⑤ Next Lesson →"
-    description="Fraud detection and payment security — the watchful shopkeeper and the locker receipt."
+    title="Next: Fraud & Payment Security →"
+    description="The watchful shopkeeper and the locker receipt."
     href="/docs/module-10/lesson-6-fraud-and-payment-security"
   />
 </Cards>

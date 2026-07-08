@@ -5,13 +5,13 @@ description: Messaging at world scale — persistent connections, delivery ticks
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
 WhatsApp is a messaging app. You type a message, tap send, and it appears
-on your friend's phone — usually in under a second, anywhere on Earth. It
-also handles group chats, photos, voice notes, delivery ticks (✓, ✓✓, blue
-✓✓), and "online / last seen" status. All of this must work for **billions
-of people at the same time**.
+on your friend's phone — usually in under a second, anywhere on Earth. Add
+group chats, photos, voice notes, delivery ticks (✓, ✓✓, blue ✓✓), and
+"online / last seen" — all of it working for **billions of people at the
+same time**.
 
 **Class-2 analogy:** WhatsApp is like a giant post office where every
 person has their own personal postman standing next to them all day. When
@@ -21,9 +21,57 @@ post office keeps the letter safely in a locker and delivers it the moment
 they wake up. The ticks are the postman shouting back: "I took it!" (✓),
 "I delivered it!" (✓✓), "They read it!" (blue ✓✓).
 
-## 2. Requirements
+## The architecture
 
-A good interview starts with a clarification dialogue. Here's how it goes:
+```mermaid
+flowchart TB
+    A[Sender phone] -->|persistent connection| CS1[Chat Server 1]
+    B[Recipient phone] -->|persistent connection| CS2[Chat Server 2]
+    CS1 --> REG[(Connection Registry\nuser to server map)]
+    CS1 --> MQ[Message Queue\nrouter between servers]
+    MQ --> CS2
+    CS1 --> INBOX[(Undelivered Inbox\nstore and forward)]
+    CS1 --> PUSH[Push Notification Service\nAPNs and FCM]
+    A -.upload media.-> MEDIA[Media Service]
+    MEDIA --> BLOB[(Blob Storage + CDN)]
+    B -.download media.-> BLOB
+```
+
+Walking through one message, "Hi" from Asha to Ben:
+
+1. Asha's phone holds a **persistent connection** (an always-open network
+   pipe) to Chat Server 1 and sends `sendMessage` over it.
+2. Server 1 writes the message to Ben's **undelivered inbox** first (so it
+   can never be lost), then acks Asha: **✓ sent**.
+3. Server 1 asks the **connection registry** which server holds Ben's
+   connection — answer: Chat Server 2.
+4. The message routes (via the message queue) to Server 2, which pushes it
+   down Ben's open connection.
+5. Ben's phone sends `ackDelivered`; the ack travels back to Asha
+   (**✓✓ delivered**) and the server deletes the message from the inbox.
+6. If Ben is **offline** (no registry entry), the message just sits in his
+   inbox and we fire a **push notification** through Apple/Google so his
+   phone wakes up and reconnects.
+7. Media never travels through chat servers: Asha uploads the photo to the
+   Media Service first, sends a tiny message containing only the
+   `mediaRef`, and Ben downloads the photo from the CDN.
+
+<Callout title="Good to know">
+  The golden rule of chat systems: **persist first, deliver second**. The
+  server writes every message to a durable inbox *before* acking "sent" to
+  the sender — so a crashed server, a stale registry entry, or an offline
+  phone can never lose a message. Store-and-forward is the safety net
+  behind every ✓.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
+
+A good interview starts with a clarification dialogue:
 
 > **You:** "Should I design 1-to-1 chat only, or also group chats?"
 >
@@ -62,9 +110,10 @@ A good interview starts with a clarification dialogue. Here's how it goes:
 - **High availability** — chat must work even when parts of the system fail
 - **Privacy** — servers should not be able to read message content
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
-Let's do the arithmetic slowly, step by step.
+Let's do the arithmetic step by step.
 
 **Users:**
 
@@ -98,8 +147,8 @@ Let's do the arithmetic slowly, step by step.
   (petabyte = 1,000 TB). Media is stored temporarily too, then expired.
 
 **Bandwidth:** 10 TB/day of text ≈ 10 TB ÷ 86,400 s ≈ **~120 MB/s**
-average for text — tiny. Media dominates bandwidth, which is why media
-goes through a separate path (upload once, download by reference).
+average — tiny. Media dominates bandwidth, which is why media goes through
+a separate path (upload once, download by reference).
 
 <Callout type="info">
 The big insight from the numbers: WhatsApp is not a *storage* problem
@@ -108,11 +157,11 @@ keeping hundreds of millions of open connections and routing a million
 messages per second to exactly the right phone.
 </Callout>
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 Real WhatsApp uses a persistent connection (originally a modified XMPP
-protocol), not plain HTTP for chat. But we can express the operations
-simply:
+protocol), not plain HTTP for chat. The operations, expressed simply:
 
 ```http title="API design"
 // Over a persistent WebSocket-style connection:
@@ -128,10 +177,11 @@ GET  /chats/{chatId}/messages?before=cursor   // history sync on new device
 
 Note `messageId` is generated **on the client**. That makes retries safe:
 if the network drops and the app resends, the server sees the same ID and
-does not create a duplicate. (This is called **idempotency** — doing the
-same operation twice has the same effect as doing it once.)
+does not create a duplicate (**idempotency** — doing the same operation
+twice has the same effect as doing it once).
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 Messages are transient, so the "database" is closer to a queue of
 undelivered mail plus small lookup tables.
@@ -159,48 +209,12 @@ media   (blob store like S3 + metadata)
 Note the `encrypted_payload`: with end-to-end encryption the server stores
 bytes it **cannot read** — only the recipient's device has the key.
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    A[Sender phone] -->|persistent connection| CS1[Chat Server 1]
-    B[Recipient phone] -->|persistent connection| CS2[Chat Server 2]
-    CS1 --> REG[(Connection Registry\nuser to server map)]
-    CS1 --> MQ[Message Queue\nrouter between servers]
-    MQ --> CS2
-    CS1 --> INBOX[(Undelivered Inbox\nstore and forward)]
-    CS1 --> PUSH[Push Notification Service\nAPNs and FCM]
-    A -.upload media.-> MEDIA[Media Service]
-    MEDIA --> BLOB[(Blob Storage + CDN)]
-    B -.download media.-> BLOB
-```
-
-Walking through one message, "Hi" from Asha to Ben:
-
-1. Asha's phone has a **persistent connection** (an always-open network
-   pipe) to Chat Server 1. She sends `sendMessage` over it.
-2. Chat Server 1 writes the message to Ben's **undelivered inbox** first
-   (so it can never be lost), then acks Asha: **✓ sent**.
-3. Server 1 asks the **connection registry**: "Which server is holding
-   Ben's connection?" Answer: Chat Server 2.
-4. The message is routed (via the message queue) to Server 2, which pushes
-   it down Ben's open connection.
-5. Ben's phone sends `ackDelivered`. That ack travels back to Asha:
-   **✓✓ delivered**. The server deletes the message from the inbox.
-6. If Ben is **offline** (no entry in the registry), the message just sits
-   in his inbox, and we fire a **push notification** through Apple/Google
-   so his phone wakes up and reconnects.
-7. Media never travels through chat servers: Asha uploads the photo to the
-   Media Service first, then sends a tiny message containing only the
-   `mediaRef`. Ben downloads the photo from the CDN using that reference.
-
-## 7. Deep dives
-
-### Deep dive 1: Holding millions of connections
+</Accordion>
+<Accordion title="Deep dive: holding millions of connections" id="deep-dive-1">
 
 A normal web server answers a request and hangs up. A chat server must
-**keep the phone line open** for every user — that's the only way the
-server can push a message to you instantly without you asking.
+**keep the phone line open** for every user — the only way it can push a
+message to you instantly without you asking.
 
 - Each connection is cheap by itself (a few KB of memory) but there are
   hundreds of millions of them.
@@ -225,7 +239,8 @@ sequenceDiagram
     Note over R: Ben is now "offline" for routing
 ```
 
-### Deep dive 2: The ticks — sent, delivered, read
+</Accordion>
+<Accordion title="Deep dive: the ticks — sent, delivered, read" id="deep-dive-2">
 
 The three ticks are just **three separate acknowledgment messages**
 flowing backwards:
@@ -249,7 +264,8 @@ back to Asha — who might have switched servers or gone offline meanwhile.
 So acks use the **same store-and-forward inbox system** as normal
 messages. One machine, one pattern, reused.
 
-### Deep dive 3: Group message fanout
+</Accordion>
+<Accordion title="Deep dive: group message fanout" id="deep-dive-3">
 
 A message to a 1,024-member group must become 1,024 deliveries. Where does
 the copying (**fanout** — one input becoming many outputs) happen?
@@ -269,11 +285,12 @@ flowchart LR
     I --> D2[Offline member waits]
 ```
 
-At 1M messages/sec, group fanout multiplies write load massively — this
+At 1M messages/sec, group fanout multiplies write load massively — which
 is why the inbox store must be a horizontally scalable write-optimized
 database (think Cassandra-style), sharded by recipient ID.
 
-### Deep dive 4: End-to-end encryption, in one breath
+</Accordion>
+<Accordion title="Deep dive: end-to-end encryption, in one breath" id="deep-dive-4">
 
 **End-to-end encryption (E2EE)** means the message is locked on the
 sender's phone and can only be unlocked on the recipient's phone. The
@@ -286,10 +303,11 @@ server carries a sealed box it cannot open.
   doesn't unlock past or future messages.
 - Design consequence: the server **cannot** do content search, content
   moderation by reading messages, or server-side chat backup in plain
-  text. Everything content-related must happen on the device. That's a
-  product tradeoff made deliberately for privacy.
+  text. Everything content-related must happen on the device — a product
+  tradeoff made deliberately for privacy.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 - **A chat server crashes** → 1–2 million phones lose their connection at
   once. Phones auto-reconnect (with **random delays** — jitter — so they
@@ -316,7 +334,8 @@ ack "sent" to the sender before the message is safely written down
 somewhere durable.
 </Callout>
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 - **Persistent connections vs HTTP polling.** Polling ("any new messages?"
   every few seconds) is far simpler but wastes battery, adds seconds of
@@ -334,7 +353,8 @@ somewhere durable.
   of short-lived writes/sec, sharded by user — a perfect fit for
   Cassandra-style stores; a single relational database could never keep up.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 One sentence: **hold every phone on an open line, look up which server
 holds the recipient, persist to an inbox first, deliver instantly if
@@ -354,7 +374,8 @@ flowchart TB
     P1 -.media.-> MS[Media Service] --> CDN[(Blob + CDN)]
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 Interviewers asking "Design WhatsApp" almost always probe on:
 
@@ -372,6 +393,9 @@ Interviewers asking "Design WhatsApp" almost always probe on:
   Saying "global ordering across all chats" is over-engineering.
 - **E2EE tradeoffs.** One or two sentences on Signal Protocol and what the
   server consequently *can't* do earns senior-level credit.
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

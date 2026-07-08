@@ -5,13 +5,13 @@ description: Video upload, chunked transcoding, adaptive streaming, and serving 
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
 YouTube lets anyone upload a video, and lets billions of people watch
-videos instantly — on a flagship phone with fiber internet or a cheap
-phone on a weak 3G connection. The two hard problems: turning one uploaded
-file into many watchable versions (**transcoding**), and delivering
-oceans of video bytes cheaply and smoothly (**streaming via CDN**).
+instantly — on a flagship phone with fiber or a cheap phone on weak 3G.
+The two hard problems: turning one uploaded file into many watchable
+versions (**transcoding**), and delivering oceans of video bytes cheaply
+and smoothly (**streaming via CDN**).
 
 **Class-2 analogy:** A chef (the uploader) hands the kitchen one giant
 family-size cake. The kitchen cuts it into slices of different sizes —
@@ -22,7 +22,54 @@ slices one at a time from the fridge nearest your house, so you never wait
 for delivery from the faraway main kitchen. If your appetite changes
 mid-meal, you just switch slice sizes.
 
-## 2. Requirements
+## The architecture
+
+```mermaid
+flowchart TB
+    UP[Uploader] -->|chunked upload| RAW[(Raw object storage)]
+    RAW --> Q[Processing Queue]
+    Q --> TC[Transcoding Workers\nsplit video into pieces]
+    TC --> OUT[(Transcoded outputs\nmany qualities)]
+    TC --> META[(Video metadata DB)]
+    OUT --> CDN[(CDN edge servers\nworldwide)]
+    V[Viewer] -->|manifest + segments| CDN
+    V -->|metadata, search| API[API Servers] --> META
+    V -->|view events| AN[Analytics pipeline] --> CNT[(View counts)]
+```
+
+**Upload flow:**
+
+1. Client initiates an upload; the server creates an upload session and
+   returns URLs for the file **chunks** (e.g., 10 MB pieces).
+2. Client uploads chunks in parallel, straight to object storage. Wi-Fi
+   drops at chunk 37 of 200? Resume at 37 — not from zero.
+3. On "complete," the video enters a **processing queue** with status
+   `processing`. The uploader can close the app.
+4. Transcoding workers produce all output qualities, thumbnails, and a
+   **manifest** (a menu of available qualities and segment URLs). Status
+   flips to `ready`.
+
+**Watch flow:**
+
+1. Player fetches metadata + manifest from the API.
+2. Player downloads video **segments** (2–10 second pieces) from the
+   nearest CDN edge, picking a quality per segment based on measured
+   network speed — that's **adaptive bitrate streaming**.
+
+<Callout title="Good to know">
+  Streaming here is just a manifest text file plus small video segments
+  served as **plain HTTP files** — which means any dumb HTTP cache can
+  serve video. That one design choice is what makes global CDN delivery
+  possible at all. And it's the **player**, not the server, that picks
+  the quality for each segment.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
 
 > **You:** "Core scope: upload video, watch video, search, comments,
 > recommendations?"
@@ -60,7 +107,8 @@ mid-meal, you just switch slice sizes.
 - **Cost matters enormously** — bandwidth and storage at this scale are
   the biggest bill in the company
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 **Uploads:**
 
@@ -96,7 +144,8 @@ Reading the numbers: uploads are a **compute** problem (transcoding
 The design splits cleanly along that line.
 </Callout>
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
 ```http title="API design"
 POST /videos/initiate-upload
@@ -118,7 +167,8 @@ POST /videos/{videoId}/view               // fired by player; counted async
 The key idea: uploads and playback both work in **chunks** (small pieces),
 never one giant file. Chunks make uploads resumable and playback adaptive.
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 ```text title="Data model"
 videos
@@ -141,43 +191,8 @@ view_events   (append-only log / analytics store)
 // The actual video bytes: object storage + CDN. Never in a database.
 ```
 
-## 6. High-level design
-
-```mermaid
-flowchart TB
-    UP[Uploader] -->|chunked upload| RAW[(Raw object storage)]
-    RAW --> Q[Processing Queue]
-    Q --> TC[Transcoding Workers\nsplit video into pieces]
-    TC --> OUT[(Transcoded outputs\nmany qualities)]
-    TC --> META[(Video metadata DB)]
-    OUT --> CDN[(CDN edge servers\nworldwide)]
-    V[Viewer] -->|manifest + segments| CDN
-    V -->|metadata, search| API[API Servers] --> META
-    V -->|view events| AN[Analytics pipeline] --> CNT[(View counts)]
-```
-
-**Upload flow:**
-
-1. Client asks to initiate an upload; server creates an upload session and
-   returns URLs for the file **chunks** (e.g., 10 MB pieces).
-2. Client uploads chunks in parallel, straight to object storage. Wi-Fi
-   drops at chunk 37 of 200? Resume at 37 — not from zero.
-3. On "complete," the video enters a **processing queue** with status
-   `processing`. The uploader can close the app; the pipeline runs on.
-4. Transcoding workers produce all output qualities, thumbnails, and a
-   **manifest** (a menu file listing available qualities and segment
-   URLs). Status flips to `ready`.
-
-**Watch flow:**
-
-1. Player fetches metadata + manifest from the API.
-2. Player downloads video **segments** (2–10 second pieces) from the
-   nearest CDN edge, picking a quality per segment based on measured
-   network speed. That's **adaptive bitrate streaming** — explained below.
-
-## 7. Deep dives
-
-### Deep dive 1: The transcoding pipeline
+</Accordion>
+<Accordion title="Deep dive: the transcoding pipeline" id="deep-dive-1">
 
 **Transcoding** = converting a video into different formats, resolutions,
 and compression levels so every device can play it. One 4K upload
@@ -209,7 +224,8 @@ ready in minutes. Each piece-task is idempotent and retryable — if worker
 queue**, and it's why status is `processing` rather than making the
 uploader wait.
 
-### Deep dive 2: Adaptive bitrate streaming
+</Accordion>
+<Accordion title="Deep dive: adaptive bitrate streaming" id="deep-dive-2">
 
 The player, not the server, is the smart one. Protocols: **HLS** or
 **MPEG-DASH** (both are just "a manifest text file + small video segments
@@ -234,7 +250,8 @@ sequenceDiagram
 - Because everything is plain HTTP files, **any dumb HTTP cache can serve
   video** — that's precisely what makes CDN delivery work.
 
-### Deep dive 3: Counting views honestly at 60k/sec
+</Accordion>
+<Accordion title="Deep dive: counting views honestly at 60k/sec" id="deep-dive-3">
 
 Naive `UPDATE views SET count = count + 1` per play would hammer one row
 per popular video (the hot-row problem again) — and would also count
@@ -248,7 +265,8 @@ lag and sometimes "freeze" on viral videos while stricter validation
 catches up. **Counting money-adjacent things (views drive ad revenue) is
 an analytics pipeline, not a database increment.**
 
-### Deep dive 4: Popular vs unpopular videos — the long tail
+</Accordion>
+<Accordion title="Deep dive: popular vs unpopular videos — the long tail" id="deep-dive-4">
 
 A tiny fraction of videos get most views (the head); billions get almost
 none (the **long tail**). Treat them differently:
@@ -263,7 +281,8 @@ none (the **long tail**). Treat them differently:
 Same product experience, wildly different cost per video. Mentioning the
 long tail marks you as someone who thinks about cost.
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 - **Upload dies mid-way** → chunked, resumable uploads; the session
   tracks received chunks; only missing chunks are re-sent. Expired
@@ -286,7 +305,8 @@ long tail marks you as someone who thinks about cost.
   Perfect isolation of the money path (analytics) from the product path
   (streaming) is deliberate.
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 - **Pre-transcode everything vs lazy transcode.** Everything: instant
   availability in all qualities, massive compute waste on tail videos.
@@ -303,7 +323,8 @@ long tail marks you as someone who thinks about cost.
   (counts, even "video is ready" propagation) — chosen consciously,
   because availability and smoothness are the product.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 One sentence: **upload in resumable chunks to object storage, fan the
 video out through a parallel transcoding pipeline into segments at many
@@ -322,7 +343,8 @@ flowchart TB
     W --> EV[View events] --> KAFKA[Log pipeline] --> CNT[(Counts + analytics)]
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 - **Say "chunks" early and often.** Resumable chunked uploads and
   segmented playback are the two load-bearing ideas; interviewers listen
@@ -339,6 +361,9 @@ flowchart TB
   accurate eventually."
 - Common trap: spending 20 minutes on recommendations/search. Confirm
   scope first — the meat is upload → transcode → deliver.
+
+</Accordion>
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />

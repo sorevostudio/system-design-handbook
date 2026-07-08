@@ -3,22 +3,23 @@ title: "Design a Logging System"
 description: "Collect, store, and search billions of log lines a day without drowning in them."
 ---
 
-Every server in a company constantly writes little notes about what it is
-doing — "user logged in", "payment failed", "disk is 90% full". These notes
-are called **logs**. In this case study we design the system that collects
-logs from thousands of servers, stores them cheaply, and lets an engineer
-search all of them in seconds.
+<Callout title="In one line">
+  Every server constantly writes little notes about what it is doing — "user
+  logged in", "payment failed", "disk is 90% full". These notes are **logs**,
+  and we design the system that collects them from thousands of servers,
+  stores them cheaply, and lets an engineer search all of them in seconds.
+</Callout>
 
 *This is a simplified educational version inspired by public architecture patterns and engineering blogs — not confidential internals.*
 
-## 1. What are we building?
+## What are we building?
 
-We are building a **central logging system** — like the open-source ELK
-stack (Elasticsearch + Logstash + Kibana), or paid products like Datadog
-and Splunk. Thousands of servers produce log lines all day. Our system must
-gather all of them into one place, keep them for some number of days, and
-let anyone search them fast: "show me every error from the payment service
-in the last hour."
+A **central logging system** — like the open-source ELK stack
+(Elasticsearch + Logstash + Kibana), or paid products like Datadog and
+Splunk. Thousands of servers produce log lines all day. Our system gathers
+them into one place, keeps them for some number of days, and lets anyone
+search them fast: "show me every error from the payment service in the last
+hour."
 
 **Class 2 explanation:** Imagine a big school where **every classroom
 writes a diary** of everything that happens — "9:05, Ravi asked a
@@ -26,11 +27,11 @@ question", "9:12, chalk broke". There are 1,000 classrooms, all writing
 diaries at the same time, all day long.
 
 Now the principal says: "Someone lost a water bottle around 11 AM. Find
-every diary sentence about water bottles, from every classroom, in the next
-ten seconds."
+every diary sentence about water bottles, from every classroom, in ten
+seconds."
 
-One librarian walking room to room, reading diaries page by page, would
-take weeks. So the school builds a system:
+One librarian walking room to room, reading page by page, would take
+weeks. So the school builds a system:
 
 - A **helper in each classroom** carries new diary pages to a central room
   every few minutes — the classroom never stops teaching to do this itself.
@@ -40,18 +41,81 @@ take weeks. So the school builds a system:
   classroom name and the time, and file it into a **card index** — a
   catalog where you can look up any word and instantly see which pages
   contain it.
-- Old pages that nobody searches anymore are moved to **boxes in the
-  basement** — cheap to keep, slow to fetch.
+- Old pages nobody searches anymore move to **boxes in the basement** —
+  cheap to keep, slow to fetch.
 - Really old boxes are **thrown away** after a fixed number of months.
 
 That is the entire design: agent (helper), queue (inbox tray), processor
 (stamping librarian), search index (card catalog), cold archive (basement),
-retention (throwing old boxes away). Now let's do it with computers.
+retention (throwing old boxes away). Now with computers.
 
-## 2. Requirements
+## The architecture
 
-An interviewer will say something like "Design a logging system." Never
-start drawing. Clarify first:
+```mermaid
+flowchart LR
+    A1[App server 1] --> AG1[Agent\nFluent Bit]
+    A2[App server 2] --> AG2[Agent\nFluent Bit]
+    A3[App server N] --> AG3[Agent\nFluent Bit]
+    AG1 --> K[(Kafka\nbuffer)]
+    AG2 --> K
+    AG3 --> K
+    K --> P[Processors\nparse + enrich]
+    P --> ES[(Hot store\nsearch index)]
+    P --> S3[(S3 archive\ncompressed)]
+    ES --> UI[Search UI\ndashboards]
+    ES --> AL[Alert engine]
+```
+
+Follow **one log line's journey**, start to finish:
+
+1. **Born.** The checkout app hits a payment timeout and writes one JSON
+   line to its local log file. The app's job is done — microseconds spent,
+   and it never talks to the logging system directly.
+2. **Picked up by the agent.** A small program on the same machine — an
+   **agent** like Fluent Bit or Filebeat (the classroom helper) — watches
+   the log file, notices the new line, and adds it to a small in-memory
+   batch. It remembers its position in the file (a byte offset), so a
+   restart resumes where it left off.
+3. **Shipped to Kafka.** Every second or so, the agent sends its batch to
+   **Kafka** — a message queue, a durable waiting line for data (the inbox
+   tray). Kafka writes the batch to disk on multiple machines and says
+   "got it." The line is now safe even if everything downstream is on fire.
+4. **Processed.** A fleet of **processor** workers reads from Kafka at its
+   own pace, parses the line into structured fields, and **enriches** it —
+   adds information the line didn't have, like which datacenter the host is
+   in (the librarian stamping the page).
+5. **Stored twice.** The processor bulk-writes the line into today's index
+   in the **hot store** — Elasticsearch or OpenSearch, a search engine that
+   builds the word-by-word card catalog — and appends the raw line to a
+   compressed file destined for **S3**, the cheap basement copy that
+   outlives the hot one.
+6. **Found.** Twenty seconds after being born, the line is searchable. An
+   on-call engineer types `service:checkout level:ERROR` in the UI and this
+   line is on their screen. Meanwhile the **alert engine** runs the same
+   kind of query every minute and pages someone if error counts cross a
+   threshold.
+
+Every arrow in that diagram is a place where one side can be slow or dead
+while the other keeps working. That looseness is the design.
+
+<Callout title="Good to know">
+  Logs are write-heavy, append-only data, and the **searchable** copy is
+  the expensive part — 7 hot days cost more than 90 archived days. So the
+  whole design is: never block the apps, buffer spikes through an
+  agent-and-queue pipeline, index only what people query, and tier then
+  expire storage by age — always whole days at a time.
+</Callout>
+
+## Go deeper
+
+Open only what you need — each panel is one layer deeper.
+
+<Accordions type="multiple">
+
+<Accordion title="Requirements (the interview dialogue)" id="requirements">
+
+An interviewer will say "Design a logging system." Never start drawing.
+Clarify first:
 
 **You:** How many servers are producing logs, and roughly how many log
 lines per second overall?
@@ -63,7 +127,7 @@ second at peak.
 at all?
 
 **Interviewer:** Searchable for 7 days. Kept somewhere cheap for 90 days
-for audits (official record-keeping checks).
+for audits.
 
 **You:** How fresh must logs be? If I write a log line, when should it show
 up in search?
@@ -75,43 +139,41 @@ trading system.
 crash or a big spike?
 
 **Interviewer:** Losing a tiny fraction is acceptable — logs are for
-debugging, not for money. But we should never lose big chunks silently,
-and we must never slow down the apps that produce the logs.
+debugging, not for money. But we should never lose big chunks silently, and
+we must never slow down the apps that produce the logs.
 
-That last answer is gold. It tells us **availability of the apps beats
-completeness of the logs** — a very different tradeoff than, say, a
-payments system.
+That last answer is gold: **availability of the apps beats completeness of
+the logs** — a very different tradeoff than a payments system.
 
 **Functional requirements:**
 
 - Collect log lines from ~10,000 servers automatically.
 - Search logs by time range, service name, log level, and free text.
-- Live tail — watch new logs from a service as they arrive (like watching
-  a diary being written).
-- Alerts — "tell me if the word ERROR appears more than 100 times in a
-  minute for the payment service."
+- Live tail — watch new logs from a service as they arrive.
+- Alerts — "tell me if ERROR appears more than 100 times in a minute for
+  the payment service."
 - Dashboards — charts like "errors per minute per service."
 
 **Non-functional requirements:**
 
-- Ingestion (taking data in): ~1 million lines/sec at peak, spiky.
+- Ingestion: ~1 million lines/sec at peak, spiky.
 - Search results in a few seconds, even over billions of lines.
 - Logs searchable within ~30 seconds of being written.
 - Hot search window: 7 days. Cheap archive: 90 days. Then delete.
 - Never block or slow the applications producing logs.
 - Losing a tiny fraction of logs is tolerable; duplicating a few is too.
 
-## 3. Scale estimation
+</Accordion>
+<Accordion title="Scale estimation" id="scale">
 
 Round numbers, step by step:
 
 - **Servers:** 10,000.
 - **Log lines per second:** 1,000,000 at peak. Average maybe 500,000/sec.
-- **Bytes per line:** a structured log line (JSON with timestamp, service,
-  message, a few fields) is roughly 500 bytes. Round to 500 B.
+- **Bytes per line:** a structured JSON log line is roughly 500 bytes.
 
 **Data per second (peak):**
-1,000,000 lines × 500 B = 500 MB/sec. That's half a gigabyte, every second.
+1,000,000 lines × 500 B = 500 MB/sec. Half a gigabyte, every second.
 
 **Data per day (using the average rate):**
 500,000 lines/sec × 500 B = 250 MB/sec
@@ -125,9 +187,9 @@ takes space too), but compression roughly cancels it — call it ~1x. With
 140 TB × 2 = **~280 TB in the hot cluster**.
 
 **Cold archive (90 days in object storage like S3):**
-Compressed logs shrink well — 10x is realistic for text. 20 TB/day ÷ 10 =
-2 TB/day compressed. 2 TB × 90 = **~180 TB in S3**. S3 keeps its own
-redundant copies, so we don't multiply again.
+Text compresses ~10x. 20 TB/day ÷ 10 = 2 TB/day compressed. 2 TB × 90 =
+**~180 TB in S3**. S3 keeps its own redundant copies, so no multiplying
+again.
 
 <Callout type="info">
 Notice the shape of the numbers: the **hot, searchable** copy of just 7
@@ -137,10 +199,11 @@ entire architecture — tiering, retention, and the Loki-style tradeoff we
 will meet later.
 </Callout>
 
-## 4. API design
+</Accordion>
+<Accordion title="API design" id="api">
 
-Four core endpoints. Note that the ingest endpoint is called by machines
-(agents), not humans.
+Four core endpoints. The ingest endpoint is called by machines (agents),
+not humans.
 
 **1. Ingest a batch of logs** (agents call this, always in batches — one
 HTTP call per log line would be 1M requests/sec):
@@ -182,7 +245,8 @@ The `202 Accepted` on ingest is deliberate: the system takes the batch and
 answers immediately, before indexing. That decoupling is the heart of the
 design.
 
-## 5. Data model
+</Accordion>
+<Accordion title="Data model" id="data-model">
 
 One log line becomes one **structured document** — JSON with named fields,
 not just a free-text sentence:
@@ -205,9 +269,9 @@ not just a free-text sentence:
   constantly.
 - **service / host / region** — where it came from. Added (enriched) by
   the pipeline if the app didn't include them.
-- **trace_id** — a shared ID that links all log lines from one user
-  request as it hops across services. This is how you follow one request
-  through ten microservices.
+- **trace_id** — a shared ID linking all log lines from one user request
+  as it hops across services — how you follow one request through ten
+  microservices.
 - **message** — the free text. Searched with full-text search.
 - **fields** — extra structured data specific to that service.
 
@@ -220,92 +284,36 @@ logs-search-2026.07.02
 ...
 ```
 
-Why per-day? Two huge wins. First, a query for "last 2 hours" only touches
-today's index — the system never even opens the other 6 days. Second,
-**deleting old logs becomes trivial**: retention is just "drop the whole
-index older than 7 days" — one instant metadata operation, instead of
-finding and deleting billions of individual documents (which would hammer
-the cluster for hours).
+Why per-day? Two huge wins. A query for "last 2 hours" only touches
+today's index — the other 6 days are never opened. And **deleting old logs
+becomes trivial**: retention is just "drop the whole index older than 7
+days" — one instant metadata operation, instead of deleting billions of
+individual documents.
 
 **Indexed vs merely stored:** `timestamp`, `level`, `service`, `host`,
 `trace_id` get exact-value indexes (cheap, tiny). `message` gets a
 full-text index (expensive — every word goes into the catalog). Fields
 inside `fields` that nobody searches can be **stored but not indexed**:
-you'll see them when a document matches, but you can't search *by* them.
-Every field you index costs write CPU and disk forever — index only what
-people actually query.
+visible when a document matches, but not searchable *by* them. Every
+indexed field costs write CPU and disk forever — index only what people
+actually query.
 
-## 6. High-level design
-
-```mermaid
-flowchart LR
-    A1[App server 1] --> AG1[Agent\nFluent Bit]
-    A2[App server 2] --> AG2[Agent\nFluent Bit]
-    A3[App server N] --> AG3[Agent\nFluent Bit]
-    AG1 --> K[(Kafka\nbuffer)]
-    AG2 --> K
-    AG3 --> K
-    K --> P[Processors\nparse + enrich]
-    P --> ES[(Hot store\nsearch index)]
-    P --> S3[(S3 archive\ncompressed)]
-    ES --> UI[Search UI\ndashboards]
-    ES --> AL[Alert engine]
-```
-
-Let's follow **one log line's journey**, start to finish:
-
-1. **Born.** The checkout app hits a payment timeout and writes one JSON
-   line to its local log file on disk. The app's job is now done — it
-   spent microseconds and moves on. It never talks to the logging system
-   directly.
-2. **Picked up by the agent.** A small program on the same machine — an
-   **agent** like Fluent Bit or Filebeat (this is exactly the classroom
-   helper) — watches the log file, notices the new line, and adds it to a
-   small in-memory batch. It remembers its position in the file (a byte
-   offset), so if the agent restarts it resumes where it left off instead
-   of re-reading everything.
-3. **Shipped to Kafka.** Every second or so, the agent sends its batch to
-   **Kafka** — a message queue, which is a durable waiting line for data
-   (the inbox tray). Kafka writes the batch to disk on multiple machines
-   and says "got it." The log line is now safe even if everything
-   downstream is on fire.
-4. **Processed.** A fleet of **processor** workers reads from Kafka at its
-   own pace. Each worker parses the line into structured fields, and
-   **enriches** it — adds information the line didn't have, like which
-   datacenter the host is in or which team owns the service (the librarian
-   stamping the page).
-5. **Stored twice.** The processor bulk-writes the line into today's index
-   in the **hot store** — Elasticsearch or OpenSearch, a search engine
-   that builds the word-by-word card catalog. It also appends the raw line
-   to a compressed file destined for **S3** — the cheap basement copy that
-   outlives the hot one.
-6. **Found.** Twenty seconds after being born, the line is searchable. An
-   on-call engineer types `service:checkout level:ERROR` in the UI, and
-   this line is on their screen. Meanwhile the **alert engine** runs the
-   same kind of query every minute and pages someone if error counts cross
-   a threshold.
-
-Every arrow in that diagram is a place where one side can be slow or dead
-while the other keeps working. That looseness is the design.
-
-## 7. Deep dives
-
-### 7a. Why apps never write to Elasticsearch directly — the Kafka buffer
+</Accordion>
+<Accordion title="Why apps never write to Elasticsearch directly — the Kafka buffer" id="deep-dive-1">
 
 The tempting shortcut: app → Elasticsearch, one HTTP call per log. Here is
 why every real pipeline puts a queue in the middle instead.
 
 **Log traffic is the spikiest traffic there is.** When something breaks,
-every service starts screaming ERROR at once — the moment of maximum log
-volume is exactly the moment your system is least healthy. A deploy gone
-wrong can multiply log volume 50x in one minute.
+every service starts screaming ERROR at once — maximum log volume arrives
+exactly when your system is least healthy. A deploy gone wrong can
+multiply log volume 50x in one minute.
 
-Elasticsearch indexes at a roughly fixed rate — building the card catalog
-costs real CPU per line. If input exceeds that rate with no buffer, ES
-starts rejecting writes, and now you're losing the very logs that explain
-the outage. Worse: if apps write logs synchronously (waiting for the
-logging system to answer before continuing), a slow logging system makes
-**every app slow**. Your logging pipeline just took down production.
+Elasticsearch indexes at a roughly fixed rate — the card catalog costs
+real CPU per line. If input exceeds that rate with no buffer, ES rejects
+writes, and now you're losing the very logs that explain the outage.
+Worse: if apps write logs synchronously, a slow logging system makes
+**every app slow** — your logging pipeline just took down production.
 Cloudflare's public postmortems are blunt about this class of failure:
 observability must never be in the request path.
 
@@ -317,22 +325,23 @@ flowchart LR
 ```
 
 Kafka fixes this because it does almost no work per message — it just
-appends bytes to disk files, which is enormously faster than indexing.
-It can swallow the 50x spike and hold it. Processors keep pulling at
-whatever rate ES can absorb. During the spike, logs get 5 minutes stale
-instead of getting **lost** — exactly the tradeoff we agreed to in
-requirements (30-second freshness is a goal, not a promise).
+appends bytes to disk files, enormously faster than indexing. It swallows
+the 50x spike and holds it while processors keep pulling at whatever rate
+ES can absorb. During the spike, logs get 5 minutes stale instead of
+**lost** — exactly the tradeoff agreed in requirements (30-second
+freshness is a goal, not a promise).
 
 Kafka also gives **replayability**: messages stay in Kafka for, say, 24
 hours even after being read. If a processor bug corrupts an hour of logs,
-you fix the bug and re-read that hour from Kafka. With direct writes,
-there is no second chance.
+fix the bug and re-read that hour. With direct writes, there is no second
+chance.
 
-### 7b. Hot-warm-cold tiering and the Loki tradeoff
+</Accordion>
+<Accordion title="Hot-warm-cold tiering and the Loki tradeoff" id="deep-dive-2">
 
-From section 3: the searchable copy is the expensive part. So we don't keep
-everything equally searchable — we move indices through **temperature
-tiers** as they age:
+The searchable copy is the expensive part, so we don't keep everything
+equally searchable — indices move through **temperature tiers** as they
+age:
 
 | Tier | Age | Hardware | What happens |
 |---|---|---|---|
@@ -343,12 +352,12 @@ tiers** as they age:
 
 Because indices are per-day, tiering is mechanical: every night, the index
 that turned 3 days old migrates to warm nodes; the one that turned 8 days
-old is dropped from the cluster (its raw copy already sits in S3); the S3
-files that turned 90 days old are deleted by a lifecycle rule. Nobody
-touches individual log lines, ever — we only ever move or drop whole days.
+old is dropped (its raw copy already sits in S3); the S3 files that turned
+90 days old are deleted by a lifecycle rule. Nobody touches individual log
+lines, ever — only whole days move or drop.
 
-There's a deeper question hiding here: **how much should we index at
-all?** Grafana Loki's publicly documented answer is "almost nothing":
+A deeper question hides here: **how much should we index at all?** Grafana
+Loki's publicly documented answer is "almost nothing":
 
 <CompareDiagrams>
 <CompareCol label="Index everything — Elasticsearch style">
@@ -377,21 +386,21 @@ flowchart TB
 </CompareDiagrams>
 
 Loki indexes only **labels** — a handful of fields like service and level —
-and stores message text as compressed chunks in object storage,
-unindexed. A text search first narrows by labels ("checkout, ERROR, last
-hour"), then brute-force scans just those chunks, like grep. Searches are
-slower — seconds instead of milliseconds — but the storage and write cost
-drops by an order of magnitude, because there's no giant word catalog to
-build and hold in RAM.
+and stores message text as compressed chunks in object storage, unindexed.
+A text search first narrows by labels ("checkout, ERROR, last hour"), then
+brute-force scans just those chunks, like grep. Searches are slower —
+seconds instead of milliseconds — but storage and write cost drop by an
+order of magnitude: no giant word catalog to build and hold in RAM.
 
 Neither answer is "right." If engineers search rich free text hundreds of
-times a day across everything, pay for Elasticsearch. If most queries are
-"show me recent errors from service X," Loki's tradeoff is a bargain.
+times a day, pay for Elasticsearch. If most queries are "show me recent
+errors from service X," Loki's tradeoff is a bargain.
 
-### 7c. Making search fast over terabytes
+</Accordion>
+<Accordion title="Making search fast over terabytes" id="deep-dive-3">
 
-A query hits 280 TB of hot data. How does it answer in seconds? By making
-sure it never actually looks at 280 TB. Three layers of narrowing:
+A query hits 280 TB of hot data. How does it answer in seconds? By never
+actually looking at 280 TB. Three layers of narrowing:
 
 1. **Narrow by time first.** Every query has a time range, and indices are
    per-day. "Last 2 hours" touches 1 index out of 7 — 86% of the data is
@@ -399,14 +408,14 @@ sure it never actually looks at 280 TB. Three layers of narrowing:
    non-negotiable for logs.
 2. **Narrow by cheap exact fields next.** `service:checkout` and
    `level:ERROR` use tiny exact-value indexes. Checkout might be 2% of all
-   logs; ERROR maybe 1% of those. We're now searching ~0.002% of the day.
+   logs; ERROR maybe 1% of those. Now we're searching ~0.002% of the day.
 3. **Full-text match last, in parallel.** Only now does the expensive
    free-text match for "payment timeout" run — and each index is split
    into **shards** (independent slices spread across machines), so 20
    machines each scan their small slice simultaneously and merge results.
 
 Same story as a database query plan: cheap filters first, expensive work
-last, and parallelize the expensive part.
+last, parallelize the expensive part.
 
 <Callout type="warn">
 The query that ruins everyone's day: a free-text search with **no service
@@ -416,7 +425,8 @@ timeouts, capped concurrent searches per user, and UIs that default the
 time range to 15 minutes instead of "all time."
 </Callout>
 
-### 7d. At-least-once delivery and duplicate logs
+</Accordion>
+<Accordion title="At-least-once delivery and duplicate logs" id="deep-dive-4">
 
 Distributed pipelines must pick a delivery promise:
 
@@ -427,26 +437,25 @@ Distributed pipelines must pick a delivery promise:
 - **Exactly-once:** the dream — and across a multi-hop pipeline like
   agent → Kafka → processor → ES, prohibitively complex in practice.
 
-Logging pipelines choose **at-least-once**. Here's how duplicates are
-born: a processor reads 5,000 lines from Kafka, writes them into ES, and
-crashes *before* telling Kafka "I finished that batch" (called committing
-the offset). Kafka, having heard nothing, hands the same batch to another
-processor. Those 5,000 lines are now in ES twice.
+Logging pipelines choose **at-least-once**. How duplicates are born: a
+processor reads 5,000 lines from Kafka, writes them into ES, and crashes
+*before* telling Kafka "I finished that batch" (committing the offset).
+Kafka, having heard nothing, hands the same batch to another processor.
+Those 5,000 lines are now in ES twice.
 
 The standard fix is cheap: give every log line a **deterministic ID** —
-for example a hash (a fixed fingerprint computed from the content) of
-`host + file + byte-offset`, or a UUID the agent assigns once at pickup.
-Write to ES using that ID. When the retry writes the same ID, ES
-overwrites the existing document instead of adding a second one. The
-retry becomes harmless. This trick has a name — **idempotent writes**:
-doing the same operation twice leaves the same result as doing it once.
+say a hash of `host + file + byte-offset`, or a UUID the agent assigns
+once at pickup. Write to ES using that ID. When the retry writes the same
+ID, ES overwrites the existing document instead of adding a second one.
+This trick has a name — **idempotent writes**: doing the same operation
+twice leaves the same result as doing it once.
 
 The remaining risks are honest and small: the agent's machine dying before
 logs leave its disk (lost lines — accepted in requirements), and duplicate
-raw lines in the S3 archive (rarely worth deduplicating — consumers of
-archives tolerate it).
+raw lines in the S3 archive (rarely worth deduplicating).
 
-## 8. What breaks and how we handle it
+</Accordion>
+<Accordion title="What breaks and how we handle it" id="failures">
 
 **Kafka backlog grows and grows.** Processors fall behind — a spike, or ES
 is slow. Consumer lag (how far behind readers are) is the single most
@@ -457,9 +466,9 @@ drop DEBUG lines first, keep ERRORs. Stale logs beat lost errors.
 
 **Elasticsearch goes red** (some data slices have no live copy — writes to
 them fail). Kafka is the safety net: logs pile up in the queue while the
-cluster recovers or a node is replaced, then processors drain the backlog.
-Users see delayed logs, not dropped logs. Without the queue, this outage
-would mean permanent loss.
+cluster recovers, then processors drain the backlog. Users see delayed
+logs, not dropped logs. Without the queue, this outage would mean
+permanent loss.
 
 **One service gets stuck in a log loop** — an exception inside a retry
 loop printing 50,000 identical lines/sec, starving everyone (a noisy
@@ -467,10 +476,9 @@ neighbor). Response: **per-service quotas at ingestion**. Each service
 gets a budget, say 10,000 lines/sec; beyond it, the pipeline samples —
 keeps 1 in 100 — and injects a synthetic marker line: "checkout exceeded
 quota, sampling 1%". Engineers still see *that* the flood happened and
-what the lines look like, without the flood drowning the pipeline.
-Publicly documented pipelines at Netflix scale lean heavily on exactly
-this kind of prioritized sampling — at trillions of events per day,
-keeping every line is neither possible nor useful.
+what the lines look like, without it drowning the pipeline. Publicly
+documented pipelines at Netflix scale lean heavily on exactly this kind of
+prioritized sampling.
 
 **Disks fill up.** On app servers: agents can't ship (network partition),
 local files grow — agents must cap their buffer and delete oldest-first
@@ -480,12 +488,12 @@ early-drop the oldest day's index (its S3 copy exists). Retention shrinks
 from 7 days to 6 for a while; nothing is truly lost.
 
 **The deepest choice: lose logs or push back?** When everything is
-saturated, you either apply **backpressure** — make log producers slow
-down or block — or you **drop**. For payments you'd block. For logs,
-blocking means the observability system degrades the product it observes.
-So: never block the app; buffer at every hop; when buffers are truly full,
-drop lowest-severity first — and always *count and report* what was
-dropped, so the loss is visible instead of silent.
+saturated, you either apply **backpressure** — make producers slow down or
+block — or you **drop**. For payments you'd block. For logs, blocking
+means the observability system degrades the product it observes. So: never
+block the app; buffer at every hop; when buffers are truly full, drop
+lowest-severity first — and always *count and report* what was dropped, so
+the loss is visible instead of silent.
 
 <Callout type="success">
 The theme across all five failures: every layer protects the layer before
@@ -494,7 +502,8 @@ pipeline from one bad service. S3 protects against hot-cluster loss.
 Design the failure story hop by hop and the whole system falls out.
 </Callout>
 
-## 9. Tradeoffs and alternatives
+</Accordion>
+<Accordion title="Tradeoffs and alternatives" id="tradeoffs">
 
 **Storage engine — three public schools of thought:**
 
@@ -512,10 +521,10 @@ expensive — columnar scans over compressed data turned out fast *enough*.
 Same insight as Loki, different tool.
 
 **Sampling vs keeping everything.** Keep 100% and pay for it, or sample
-(keep INFO at 1-in-10, DEBUG at 1-in-100, ERROR always at 100%). Sampling
-cuts cost enormously; the price is the one INFO line you needed being the
-one that was sampled away. A good middle path: sample the *hot indexed*
-copy, keep 100% in the cheap S3 archive.
+(INFO at 1-in-10, DEBUG at 1-in-100, ERROR always at 100%). Sampling cuts
+cost enormously; the price is the one INFO line you needed being sampled
+away. A good middle path: sample the *hot indexed* copy, keep 100% in the
+cheap S3 archive.
 
 **Structured JSON vs plain text logs.** JSON logs parse trivially and
 filter precisely (`latency_ms > 3000`), but are ~2x more bytes and need
@@ -525,14 +534,14 @@ converged on structured — pay a little at write time, win at every read.
 
 **Buy vs build.** Datadog or Splunk: excellent, integrated, zero pipeline
 engineers needed — and priced by volume, which at 20 TB/day reaches
-eye-watering monthly bills (volume-based pricing is the most common public
-complaint). Self-hosted ELK/Loki/ClickHouse: a fraction of the
-infrastructure cost, but now you run a 280 TB stateful cluster and its
+eye-watering monthly bills. Self-hosted ELK/Loki/ClickHouse: a fraction of
+the infrastructure cost, but now you run a 280 TB stateful cluster and its
 3 AM pages. Rough honest rule: small team, buy — engineer time is your
-scarce resource. Log volume in tens of TB/day with a platform team, build
-— the SaaS bill exceeds the team's salary.
+scarce resource. Tens of TB/day with a platform team, build — the SaaS
+bill exceeds the team's salary.
 
-## 10. Final architecture summary
+</Accordion>
+<Accordion title="Final architecture summary" id="summary">
 
 - **Agents** (Fluent Bit/Filebeat) on every server tail local log files
   and ship batches — apps never talk to the logging system and never block
@@ -569,7 +578,8 @@ flowchart TB
     HOT --> AL[Alert engine\nscheduled queries]
 ```
 
-## 11. Interview tips
+</Accordion>
+<Accordion title="Interview tips" id="interview">
 
 - **"Is it OK to drop logs?" — ask this before drawing anything.** It's
   the question that defines the whole design. Logs usually tolerate small
@@ -580,7 +590,7 @@ flowchart TB
   system is sickest; Kafka appends cheaply while indexing is expensive, so
   it converts "spike = lost logs" into "spike = slightly stale logs" —
   and adds replay for free. If you can't defend the Kafka box, it looks
-  like cargo-culting (copying a pattern without knowing why).
+  like cargo-culting.
 - **Do the retention cost math out loud.** 500 B/line × rate → TB/day →
   hot × replicas vs cold ÷ compression. Interviewers love hearing that 7
   searchable days cost more than 90 archived days — it shows you know
@@ -599,6 +609,10 @@ flowchart TB
   Cloudflare's published choice) signals you know the space has multiple
   right answers depending on query patterns and budget — which is the
   whole point of system design.
+
+</Accordion>
+
+</Accordions>
 
 <Cards>
   <Card title="← All case studies" description="Back to the Module 14 case study list." href="/docs/module-14" />
